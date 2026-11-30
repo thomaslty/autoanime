@@ -4,7 +4,7 @@ import pytest
 REFERENCE = {
     "language": 3, "anime_status": 3, "anime_season_download_mode": 2, "anime_episode_state": 10,
     "anime_episode_event_type": 3, "release_source": 4, "torrent_state": 7, "subgroup_source": 3,
-    "error_reason": 7, "data_migration_source": 2, "data_migration_state": 5,
+    "error_reason": 9, "data_migration_source": 2, "data_migration_state": 5,
 }
 
 

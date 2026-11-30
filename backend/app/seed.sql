@@ -66,7 +66,9 @@ INSERT INTO error_reason (code, label_en, label_zh_tw) VALUES
   ('torrent_error', 'Torrent error', '種子錯誤'),
   ('copy_failed', 'Could not copy into the library', '無法複製到媒體庫'),
   ('sonarr_unreachable', 'Sonarr did not answer', 'Sonarr 沒有回應'),
-  ('legacy_import_failed', 'Old data import failed', '舊資料匯入失敗')
+  ('legacy_import_failed', 'Old data import failed', '舊資料匯入失敗'),
+  ('library_unreachable', 'The library folder is not reachable', '媒體庫連不上'),
+  ('tmdb_unreachable', 'TMDB did not answer', 'TMDB 沒有回應')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO data_migration_source (code, label_en, label_zh_tw) VALUES
