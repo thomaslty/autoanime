@@ -1,0 +1,56 @@
+import os
+import uuid
+
+import psycopg
+import pytest
+
+ADMIN_URL = os.environ.get("TEST_ADMIN_DATABASE_URL", "postgresql://autoanime:autoanime@127.0.0.1:55432/autoanime_test")
+TEST_DB = f"autoanime_t_{uuid.uuid4().hex[:8]}"
+TEST_URL = ADMIN_URL.rsplit("/", 1)[0] + f"/{TEST_DB}"
+os.environ["DATABASE_URL"] = TEST_URL
+os.environ["START_ENGINE"] = "false"
+os.environ["START_WORKER"] = "false"
+os.environ["RUN_MIGRATION"] = "false"
+
+DATA_TABLES = (
+    "anime_episode_event, torrent, anime_season_release, anime_season_link, anime_episode, anime_season, anime, "
+    "subgroup, app_setting, data_migration_step, procrastinate_events, procrastinate_jobs"
+)
+
+
+def pytest_sessionstart(session):
+    with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{TEST_DB}"')
+    from app.bootstrap import upgrade_and_seed
+
+    upgrade_and_seed(TEST_URL)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
+        conn.execute(f'DROP DATABASE IF EXISTS "{TEST_DB}" WITH (FORCE)')
+
+
+@pytest.fixture(autouse=True)
+def clean_db():
+    """Every test starts from the seed: reference rows, preset subgroups, one app_setting row."""
+    from app.bootstrap import BACKEND
+
+    with psycopg.connect(TEST_URL, autocommit=True) as conn:
+        conn.execute(f"TRUNCATE {DATA_TABLES} RESTART IDENTITY CASCADE")
+        conn.execute((BACKEND / "app" / "seed.sql").read_text())
+    yield
+
+
+@pytest.fixture
+def db():
+    with psycopg.connect(TEST_URL, autocommit=True) as conn:
+        yield conn
+
+
+@pytest.fixture
+async def session():
+    from app.db import SessionLocal
+
+    async with SessionLocal() as s:
+        yield s
