@@ -68,6 +68,16 @@ test-results/
 .playwright-mcp/
 frontend/test/screenshots/
 
+# openspec
+openspec/
+
+# reference
+reference/
+# dev suite
+/dev/
+/plan/
+/mockup/
+
 # python
 __pycache__/
 .venv/

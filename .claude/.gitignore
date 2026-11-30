@@ -1,0 +1,6 @@
+# git worktrees (project-local, used by superpowers subagent workflow)
+.worktrees/
+
+# OpenSpec skill / command scaffolding (local-only, not part of the project)
+commands/opsx/
+skills/openspec-*/
