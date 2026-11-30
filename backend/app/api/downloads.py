@@ -194,7 +194,12 @@ async def _jobs(session: AsyncSession, queue_name: str, status: str, ids: list[i
 
 @router.post("/jobs/{job_id}/retry")
 async def retry_job(job_id: int, session: AsyncSession = Depends(get_session)):
-    await queue.proc_app.job_manager.retry_job_by_id_async(job_id, retry_at=queue.now())
+    # A job between automatic tries waits in todo; retrying it now moves its next try to now.
+    waiting = await session.execute(_sql("UPDATE procrastinate_jobs SET scheduled_at = now() WHERE id = :id AND status = 'todo'"),
+                                    {"id": job_id})
+    await session.commit()
+    if not waiting.rowcount:
+        await queue.proc_app.job_manager.retry_job_by_id_async(job_id, retry_at=queue.now())
     return (await _jobs(session, "all", "all", [job_id]) or [{}])[0]
 
 

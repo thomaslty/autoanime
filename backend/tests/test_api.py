@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from app import queue
 from app.config import get_settings
@@ -182,6 +182,24 @@ async def test_queues_and_jobs_list(api, feeds):
     cancelled = await api.post(f"/api/jobs/{jobs[0]['id']}/cancel")
     assert cancelled.status_code == 200
     assert (await api.get("/api/jobs", params={"queue": "download", "status": "todo"})).json() == []
+
+
+async def test_retry_runs_a_job_that_waits_for_its_next_try_now(api, feeds):
+    await track(api, feeds)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+    job_id = await queue.defer("download_episode", lock=f"download-{ep.id}", episode_id=ep.id)
+    async with SessionLocal() as session:
+        await session.execute(text("UPDATE procrastinate_jobs SET attempts = 2, scheduled_at = now() + interval '20 minutes' WHERE id = :id"),
+                              {"id": job_id})
+        await session.commit()
+    waiting = (await api.get("/api/jobs", params={"queue": "download"})).json()[0]
+    assert waiting["status"] == "failed" and waiting["nextRetryAt"] is not None
+    r = await api.post(f"/api/jobs/{job_id}/retry")
+    assert r.status_code == 200
+    async with SessionLocal() as session:
+        due = await session.scalar(text("SELECT scheduled_at <= now() FROM procrastinate_jobs WHERE id = :id"), {"id": job_id})
+    assert due
 
 
 async def test_match_job_shows_how_many_releases_were_found(api, feeds):
