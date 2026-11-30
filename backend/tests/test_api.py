@@ -6,13 +6,13 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app import queue
 from app.config import get_settings
 from app.db import SessionLocal
 from app.main import create_app
-from app.models import Anime, AnimeEpisode, AnimeSeasonRelease
+from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonRelease
 from app.services import catalog, dmhy, finder, tmdb, tvdb
 from tests.factories import TAIKONG, weekly
 from tests.feed_server import FeedServer
@@ -182,6 +182,18 @@ async def test_queues_and_jobs_list(api, feeds):
     cancelled = await api.post(f"/api/jobs/{jobs[0]['id']}/cancel")
     assert cancelled.status_code == 200
     assert (await api.get("/api/jobs", params={"queue": "download", "status": "todo"})).json() == []
+
+
+async def test_match_job_shows_how_many_releases_were_found(api, feeds):
+    await track(api, feeds)
+    async with SessionLocal() as session:
+        season = await session.scalar(select(AnimeSeason))
+        releases = await session.scalar(select(func.count()).select_from(AnimeSeasonRelease)
+                                        .where(AnimeSeasonRelease.anime_season_id == season.id))
+    await queue.defer("match_season", lock=f"match-{season.id}-test", season_id=season.id)
+    jobs = (await api.get("/api/jobs", params={"queue": "match"})).json()
+    assert releases > 0
+    assert jobs[0]["target"]["season"] == 1 and jobs[0]["target"]["found"] == releases
 
 
 async def test_events_stream_sends_episode_updated(api, feeds):

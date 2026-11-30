@@ -1,6 +1,6 @@
 """The downloads page (the built-in engine's torrents) and the job queue page (Procrastinate)."""
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import queue
@@ -135,6 +135,8 @@ async def _target(session: AsyncSession, task: str, args: dict) -> dict:
         extra["linkKeyword"] = link.keyword if link else None
     elif "season_id" in args:
         season = await session.get(AnimeSeason, args["season_id"])
+        extra["found"] = await session.scalar(select(func.count()).select_from(AnimeSeasonRelease)
+                                              .where(AnimeSeasonRelease.anime_season_id == args["season_id"]))
     elif "episode_id" in args:
         ep = await session.get(AnimeEpisode, args["episode_id"])
         season = await session.get(AnimeSeason, ep.anime_season_id) if ep else None
