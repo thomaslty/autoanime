@@ -1,0 +1,235 @@
+"""One durable queue per stage, on Procrastinate (jobs live in Postgres, survive restarts, retry with backoff).
+
+  fetch    fetch_feed(link_id)          a season's RSS link → releases
+  match    match_season(season_id)      releases → the chosen release per episode
+  download download_episode(episode_id) the chosen release → a torrent in the engine
+  import   import_episode(torrent_id)   a finished torrent → the file in /media, named the Sonarr way
+"""
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import procrastinate
+from procrastinate import RetryStrategy
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.db import SessionLocal
+from app.events import hub
+from app.models import (
+    Anime,
+    AnimeEpisode,
+    AnimeEpisodeEvent,
+    AnimeSeason,
+    AnimeSeasonLink,
+    AnimeSeasonRelease,
+    Torrent,
+)
+from app.services import catalog, dmhy, library, matcher, settings_row, subgroups
+from app.services.engine import engine
+
+log = logging.getLogger(__name__)
+QUEUES = ["fetch", "match", "download", "import"]
+RETRY = RetryStrategy(max_attempts=5, exponential_wait=6)
+job_errors: dict[int, dict] = {}  # last error per job id, shown on the queue page
+
+proc_app = procrastinate.App(connector=procrastinate.PsycopgConnector(conninfo=get_settings().database_url),
+                             import_paths=["app.queue"])
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def defer(task_name: str, lock: str | None = None, **kwargs) -> int | None:
+    """Queue a job unless the same target already waits in the queue."""
+    task = proc_app.tasks[task_name]
+    try:
+        return await task.configure(queueing_lock=lock).defer_async(**kwargs)
+    except procrastinate.exceptions.AlreadyEnqueued:
+        return None
+
+
+def _remember_error(context, code: str, **detail) -> None:
+    if context and context.job:
+        job_errors[context.job.id] = {"code": code, "detail": detail}
+
+
+@proc_app.task(name="fetch_feed", queue="fetch", retry=RETRY, pass_context=True)
+async def fetch_feed(context, link_id: int) -> int:
+    async with SessionLocal() as session:
+        link = await session.get(AnimeSeasonLink, link_id)
+        if link is None:
+            return 0
+        try:
+            items = await dmhy.fetch(link.url)
+        except dmhy.FeedError as e:
+            link.error_reason_code, link.error_http_status_number = e.code, e.http_status
+            link.last_fetched_time = now()
+            await session.commit()
+            hub.publish("season.updated", {"seasonId": link.anime_season_id})
+            _remember_error(context, e.code, status=e.http_status)
+            raise
+        matched = await matcher.store_items(session, link, items)
+        link.error_reason_code = link.error_http_status_number = None
+        link.last_fetched_time = now()
+        season = await session.get(AnimeSeason, link.anime_season_id)
+        season.last_checked_time = now()
+        await session.commit()
+        season_id = season.id
+    await defer("match_season", lock=f"match-{season_id}", season_id=season_id)
+    hub.publish("season.updated", {"seasonId": season_id})
+    return matched
+
+
+@proc_app.task(name="match_season", queue="match", retry=RETRY)
+async def match_season(season_id: int) -> int:
+    async with SessionLocal() as session:
+        season = await session.get(AnimeSeason, season_id)
+        if season is None:
+            return 0
+        queued = await matcher.choose_releases(session, season)
+        await session.commit()
+    for episode_id in queued:
+        await defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
+    hub.publish("season.updated", {"seasonId": season_id})
+    return len(queued)
+
+
+@proc_app.task(name="download_episode", queue="download", retry=RETRY, pass_context=True)
+async def download_episode(context, episode_id: int) -> None:
+    from app.services import downloads
+
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, episode_id)
+        if ep is None or ep.anime_season_release_id is None:
+            return
+        if ep.anime_episode_state_code not in ("queued", "available", "failed", "downloading"):
+            return
+        if not engine.running:
+            _remember_error(context, "engine_unavailable")
+            raise RuntimeError("engine not running")
+        await downloads.start_download(session, ep)
+        hub.publish("episode.updated", {"episodeId": ep.id, "state": "downloading"})
+
+
+@proc_app.task(name="import_episode", queue="import", retry=RETRY, pass_context=True)
+async def import_episode(context, torrent_id: int) -> str | None:
+    async with SessionLocal() as session:
+        t = await session.get(Torrent, torrent_id)
+        if t is None:
+            return None
+        release = await session.get(AnimeSeasonRelease, t.anime_season_release_id)
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
+        if ep is None or ep.anime_episode_state_code not in ("importing", "downloading", "failed"):
+            return None  # the release was replaced, or the episode is already in the library
+        season = await session.get(AnimeSeason, ep.anime_season_id)
+        anime = await session.get(Anime, season.anime_id)
+        picked = library.pick_video(engine.files(t.id))
+        if picked is None:
+            _remember_error(context, "copy_failed", path=t.save_path)
+            raise RuntimeError("no video file in torrent")
+        source = Path(t.save_path) / picked[0]
+        dest = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title],
+                                    library.quality_of(release.title), source.suffix)
+        try:
+            size = library.copy_in(source, dest)
+        except library.LibraryUnreachable:
+            _remember_error(context, "library_unreachable", path=str(get_settings().library_dir))
+            raise
+        except OSError as e:
+            _remember_error(context, "copy_failed", path=str(dest))
+            raise RuntimeError(str(e)) from e
+        ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(dest), size
+        learned = await subgroups.learn(session, release.title)
+        await session.commit()
+        hub.publish("episode.updated", {"episodeId": ep.id, "state": "in_library"})
+        if learned:
+            hub.publish("subgroup.learned", {"id": learned.id, "name": learned.name})
+        return str(dest)
+
+
+# --- periodic ticks -------------------------------------------------------------------
+
+@proc_app.periodic(cron="* * * * *", periodic_id="feeds")
+@proc_app.task(name="tick_feeds", queue="fetch", queueing_lock="tick_feeds")
+async def tick_feeds(timestamp: int) -> int:
+    """Fetch every link of a season that still waits for episodes, once per feed interval."""
+    async with SessionLocal() as session:
+        s = await settings_row.load(session)
+        due = now() - timedelta(minutes=s.feed_interval_minutes)
+        waiting = select(AnimeEpisode.anime_season_id).where(AnimeEpisode.anime_episode_state_code.in_(("not_aired", "wanted")))
+        links = (await session.scalars(select(AnimeSeasonLink).where(
+            AnimeSeasonLink.anime_season_id.in_(waiting),
+            (AnimeSeasonLink.last_fetched_time.is_(None)) | (AnimeSeasonLink.last_fetched_time < due)))).all()
+        ids = [l.id for l in links]
+    for link_id in ids:
+        await defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+    return len(ids)
+
+
+@proc_app.periodic(cron="*/10 * * * *", periodic_id="aired")
+@proc_app.task(name="tick_aired", queue="match", queueing_lock="tick_aired")
+async def tick_aired(timestamp: int) -> int:
+    async with SessionLocal() as session:
+        n = await catalog.mark_aired(session)
+        await session.commit()
+    return n
+
+
+@proc_app.periodic(cron="* * * * *", periodic_id="seeding")
+@proc_app.task(name="tick_seeding", queue="download", queueing_lock="tick_seeding")
+async def tick_seeding(timestamp: int) -> int:
+    """Stop seeding at the ratio or after the days in Settings, then delete the /downloads copy (never before import)."""
+    stopped = 0
+    async with SessionLocal() as session:
+        s = await settings_row.load(session)
+        rows = (await session.scalars(select(Torrent).where(Torrent.torrent_state_code == "seeding"))).all()
+        for t in rows:
+            release = await session.get(AnimeSeasonRelease, t.anime_season_release_id)
+            ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
+            if ep is not None and ep.anime_episode_state_code == "importing":
+                continue
+            status = engine.status(t.id)
+            size = status.size_bytes if status and status.size_bytes else (release.size_bytes or 0)
+            uploaded = status.uploaded_bytes if status else t.uploaded_bytes
+            ratio_met = size > 0 and uploaded / size >= float(s.seeding_ratio)
+            days_met = t.seed_start_time is not None and now() - t.seed_start_time >= timedelta(days=s.seeding_days)
+            if ratio_met or days_met:
+                engine.remove(t.id, delete_files=True)
+                t.torrent_state_code, t.copy_deleted, t.uploaded_bytes = "finished", True, uploaded
+                stopped += 1
+        await session.commit()
+    return stopped
+
+
+@proc_app.periodic(cron="*/15 * * * *", periodic_id="library")
+@proc_app.task(name="tick_library", queue="import", queueing_lock="tick_library")
+async def tick_library(timestamp: int) -> int:
+    """A file you deleted on disk marks its episode 已移除. With /media away, nothing changes."""
+    return await reconcile_library()
+
+
+async def reconcile_library() -> int:
+    async with SessionLocal() as session:
+        rows = (await session.scalars(select(AnimeEpisode).where(
+            AnimeEpisode.anime_episode_state_code == "in_library", AnimeEpisode.file_path.is_not(None)))).all()
+        if not rows or not library.root_reachable(expect_files=True):
+            return 0
+        removed = 0
+        for ep in rows:
+            if not library.file_present(ep.file_path):
+                session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="file_deleted",
+                                              description=ep.file_path))
+                ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "removed", None, None
+                removed += 1
+        await session.commit()
+    return removed
+
+
+async def retry_stalled_jobs() -> int:
+    """Jobs left 'doing' by a process that died are put back in the queue once."""
+    stalled = list(await proc_app.job_manager.get_stalled_jobs(seconds_since_heartbeat=30))
+    for job in stalled:
+        await proc_app.job_manager.retry_job_by_id_async(job.id, retry_at=now())
+    return len(stalled)
