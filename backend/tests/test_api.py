@@ -280,3 +280,12 @@ async def test_a_magnet_libtorrent_refuses_keeps_the_episode_file(api, feeds, me
     r = await api.put(f"/api/episodes/{ep.id}/release", json={"magnet": pasted})
     assert r.status_code == 400 and r.json()["code"] == "invalid_magnet"
     assert file.exists()
+
+
+async def test_tracking_with_a_bangumi_id_the_schedule_never_stored_keeps_no_link(api, db):
+    r = await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual", "bangumiId": 999999})
+    assert r.status_code == 200, r.text
+    assert db.execute("SELECT bangumi_subject_id FROM anime_season").fetchone()[0] is None
+    db.execute("INSERT INTO bangumi_subject (id, name_zh, name_ja) VALUES (999999, '太空船', '宇宙船')")
+    r = await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual", "bangumiId": 999999})
+    assert db.execute("SELECT bangumi_subject_id FROM anime_season").fetchone()[0] == 999999
