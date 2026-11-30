@@ -1,0 +1,16 @@
+---
+paths:
+  - "frontend/**"
+---
+
+# Frontend conventions
+
+Learned by dev-convention-learner. Edit freely — your edits win.
+
+## Screens
+- Every code a reference table holds that the UI shows (like `torrent_state` in `backend/app/seed.sql`) has a label in both languages in `frontend/src/i18n/messages.js` and a place in the screen's state lists, like `queued` in `frontend/src/pages/DownloadsPage.jsx` `GROUPS` — seen 2, code, 2026-11-30
+- Every `{placeholder}` in a message is filled by the API payload it is used with, like `found` in `queue.task.match_season` from the job target in `backend/app/api/downloads.py` `_target` — seen 2, code, 2026-11-30
+- TheTVDB's credit stays on every screen (their licence terms): `<TvdbAttribution short />` in the sidebar footer of `frontend/src/components/Layout.jsx`, and the full one under the Schedule wall and in Settings — seen 3, human, 2026-11-30
+
+## Layout
+- A card in a shadcn grid (`RadioGroup`, lists) that holds a `truncate` line gets `min-w-0` on the card itself, or the grid column grows to the full title and pushes badges off screen, like `CandidateCard` in `frontend/src/components/anime/ReleaseFinder.jsx` — seen 1, code, 2026-11-30
