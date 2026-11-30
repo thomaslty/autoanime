@@ -549,6 +549,8 @@ function AddLinkDialog({ open, onOpenChange, anime, season, onAdded }) {
   const previous = anime.seasons.filter((s) => s.number < season.number).reduce((n, s) => n + s.episodeCount, 0)
   const query = useMemo(
     () => ({
+      tmdbId: anime.tmdbId,
+      tvdbId: anime.tvdbId,
       nameZh: anime.nameZh + (season.number > 1 ? ` 第${"一二三四五六"[season.number - 1]}季` : ""),
       nameOriginal: anime.nameOriginal,
       seasonNumber: season.number,

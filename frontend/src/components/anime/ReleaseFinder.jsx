@@ -293,7 +293,7 @@ function CandidateCard({ c, selected, isBackup, recommended, allowBackup, onTogg
       htmlFor={c.id}
       data-testid={`candidate-${c.id}`}
       className={cn(
-        "flex cursor-pointer gap-3 rounded-lg border bg-background p-3 transition-colors hover:bg-accent/40",
+        "flex min-w-0 cursor-pointer gap-3 rounded-lg border bg-background p-3 transition-colors hover:bg-accent/40",
         selected && "border-primary ring-1 ring-primary",
         isBackup && "border-dashed border-primary/60",
       )}
