@@ -267,3 +267,28 @@ async def test_a_job_left_doing_by_a_crashed_process_comes_back_within_a_minute(
     assert await queue.tick_stalled(timestamp=0) == 1
     job = list(await queue.proc_app.job_manager.list_jobs_async(id=job_id))[0]
     assert job.status == "todo"
+
+
+async def test_a_release_switched_during_the_copy_keeps_the_old_file_out_of_the_library(stack, db, tmp_path, monkeypatch):
+    original = library.copy_in
+    copied = []
+
+    def copy_while_the_user_switches(source, dest):
+        # The user picks another release while this file is still copying.
+        db.execute("UPDATE anime_episode SET anime_season_release_id = NULL, anime_episode_state_code = 'wanted' WHERE episode_number = 1")
+        copied.append(dest)
+        return original(source, dest)
+
+    monkeypatch.setattr(library, "copy_in", copy_while_the_user_switches)
+    link_id, _ = await show(stack.url("/rss.xml"))
+    await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+    for _ in range(200):
+        await run_worker()
+        if copied:
+            break
+        await asyncio.sleep(0.25)
+    await run_worker()
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+    assert copied and ep.anime_episode_state_code == "wanted" and ep.file_path is None
+    assert not copied[0].exists()

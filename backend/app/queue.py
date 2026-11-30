@@ -155,6 +155,7 @@ async def import_episode(context, torrent_id: int) -> str | None:
         source = Path(t.save_path) / picked[0]
         dest = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title],
                                     library.quality_of(release.title), source.suffix)
+        state = ep.anime_episode_state_code
         try:
             size = await asyncio.to_thread(library.copy_in, source, dest)
         except library.LibraryUnreachable:
@@ -163,6 +164,10 @@ async def import_episode(context, torrent_id: int) -> str | None:
         except OSError as e:
             _remember_error(context, "copy_failed", path=str(dest))
             raise RuntimeError(str(e)) from e
+        await session.refresh(ep)
+        if ep.anime_season_release_id != release.id or ep.anime_episode_state_code != state:
+            library.delete_file(str(dest))  # the user switched release or skipped the episode during the copy
+            return None
         ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(dest), size
         learned = await subgroups.learn(session, release.title)
         await session.commit()
