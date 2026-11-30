@@ -60,7 +60,7 @@ const zhTW = {
     nextWithoutLink: "先不加連結", backfill: "立即下載已播出的 {n} 集",
     summary: "確認", sumAnime: "作品", sumLinks: "RSS 連結", sumNoLink: "暫無（開播後再找）", sumFolder: "存放位置",
     submit: "開始追蹤", done: "已追蹤「{name}」", doneQueued: "已排入 {n} 集下載", doneWaiting: "有新集數就會自動下載",
-    doneNoLink: "還沒有連結，記得之後新增", open: "前往動畫管理",
+    doneNoLink: "還沒有連結，記得之後新增", doneManual: "手動：要哪一集就在那一集按「下載」", open: "前往動畫管理",
   },
   finder: {
     searching: "正在幫「{name}」找資源…",
@@ -337,7 +337,7 @@ const en = {
     nextWithoutLink: "Skip for now", backfill: "Download the {n} aired episodes now",
     summary: "Summary", sumAnime: "Show", sumLinks: "RSS links", sumNoLink: "None yet (search after it airs)", sumFolder: "Folder",
     submit: "Start tracking", done: "Tracking “{name}”", doneQueued: "{n} episodes queued", doneWaiting: "New episodes download on their own",
-    doneNoLink: "No link yet — add one later", open: "Open",
+    doneNoLink: "No link yet — add one later", doneManual: "Manual: press Download on the episodes you want", open: "Open",
   },
   finder: {
     searching: "Finding releases for “{name}”…",

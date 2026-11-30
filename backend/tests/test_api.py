@@ -227,3 +227,11 @@ async def test_a_paused_migration_step_keeps_the_import_running(api, db):
     m = (await api.get("/api/system/status")).json()["migration"]
     assert m["state"] == "running" and m["finishedAt"] is None
     assert m["steps"][1]["state"] == "failed" and m["steps"][1]["error"]["code"] == "sonarr_unreachable" and m["steps"][1]["nextRetryAt"]
+
+
+async def test_pasting_a_new_link_url_shows_its_keyword(api, feeds):
+    tracked = await track(api, feeds)
+    link = (await api.get(f"/api/anime/{tracked['animeId']}")).json()["seasons"][0]["links"][0]
+    pasted = feeds.url("/ani.xml") + "?keyword=ani+%E5%A4%AA%E7%A9%BA%E8%88%B9"
+    season = (await api.patch(f"/api/links/{link['id']}", json={"url": pasted, "filter": ANI_FILTER})).json()
+    assert season["links"][0]["url"] == pasted and season["links"][0]["keyword"] == "ani 太空船"

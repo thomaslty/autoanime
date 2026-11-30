@@ -107,7 +107,7 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
       toast({
         variant: "success",
         title: t("track.done", { name: title(candidate) }),
-        description: r.queued ? t("track.doneQueued", { n: r.queued }) : link ? t("track.doneWaiting") : t("track.doneNoLink"),
+        description: r.queued ? t("track.doneQueued", { n: r.queued }) : !link ? t("track.doneNoLink") : mode === "manual" ? t("track.doneManual") : t("track.doneWaiting"),
         action: { label: t("track.open"), onClick: () => navigate(`/anime/${r.animeId}`) },
       })
       onTracked?.(r)

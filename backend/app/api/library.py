@@ -361,6 +361,9 @@ async def update_season_link(link_id: int, body: LinkPatch, session: AsyncSessio
         link.episode_filter = body.filter
     if body.url:
         link.url = body.url
+        if body.keyword is None:  # the card shows the keyword of the link you pasted
+            from urllib.parse import parse_qs, urlparse
+            link.keyword = parse_qs(urlparse(body.url).query).get("keyword", [""])[0]
     if body.keyword is not None:
         link.keyword = body.keyword
     season = await _season(session, link.anime_season_id)
