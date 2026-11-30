@@ -250,6 +250,6 @@ async def migration_json(session: AsyncSession) -> dict:
     finished = all(x["state"] in ("done", "skipped") for x in out)
     started = min((s.created_time for s in steps.values()), default=None)
     ended = max((s.updated_time for s in steps.values()), default=None) if finished and steps else None
-    failed = any(x["state"] == "failed" for x in out)
-    return {"state": "done" if finished else "failed" if failed else "running", "startedAt": iso(started),
+    # A failed step only pauses the import until its retry, so the import as a whole is still running.
+    return {"state": "done" if finished else "running", "startedAt": iso(started),
             "finishedAt": iso(ended), "legacyTablesKept": legacy, "steps": out}

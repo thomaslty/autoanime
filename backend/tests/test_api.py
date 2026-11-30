@@ -217,3 +217,13 @@ async def test_system_status(api):
     r = (await api.get("/api/system/status")).json()
     assert r["database"] == "ok" and r["library"]["state"] == "ok" and r["downloads"]["state"] == "ok"
     assert [s["id"] for s in r["migration"]["steps"]] == ["autoanime", "sonarr"]
+
+
+async def test_a_paused_migration_step_keeps_the_import_running(api, db):
+    db.execute("INSERT INTO data_migration_step (data_migration_source_code, data_migration_state_code, shows_total, shows_done) "
+               "VALUES ('autoanime', 'done', 3, 3)")
+    db.execute("INSERT INTO data_migration_step (data_migration_source_code, data_migration_state_code, error_reason_code, next_retry_time) "
+               "VALUES ('sonarr', 'failed', 'sonarr_unreachable', now() + interval '60 seconds')")
+    m = (await api.get("/api/system/status")).json()["migration"]
+    assert m["state"] == "running" and m["finishedAt"] is None
+    assert m["steps"][1]["state"] == "failed" and m["steps"][1]["error"]["code"] == "sonarr_unreachable" and m["steps"][1]["nextRetryAt"]
