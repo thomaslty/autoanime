@@ -17,7 +17,7 @@ from app.models import (
     Subgroup,
     Torrent,
 )
-from app.services import library, titles
+from app.services import images, library, titles
 from app.services.engine import engine
 
 
@@ -196,7 +196,7 @@ def files_of(seasons: list[SeasonData]) -> dict:
 
 def anime_fields(a: Anime) -> dict:
     return {"id": a.id, "tmdbId": a.tmdb_id, "tvdbId": a.tvdb_id, "nameZh": a.name_zh, "nameOriginal": a.name_original,
-            "nameEn": a.name_en, "year": a.first_air_year, "hue": hue_of(a.id), "posterUrl": a.poster_url,
+            "nameEn": a.name_en, "year": a.first_air_year, "hue": hue_of(a.id), "posterUrl": images.poster_src(a.poster_url),
             "status": a.anime_status_code, "folder": a.library_folder, "overview": a.overview}
 
 

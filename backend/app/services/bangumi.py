@@ -22,7 +22,7 @@ class WallEntry:
     name_ja: str
     weekday: int | None
     premiere: str | None
-    image: str | None
+    cover_path: str | None
     score: float | None
 
 
@@ -45,6 +45,14 @@ def season_index(today: date) -> list[dict]:
     return out
 
 
+def _cover_path(images: dict) -> str | None:
+    """The large cover's path after /pic/, like cover/l/52/fe/418229_gcFij.jpg. The image route asks Bangumi's resizer
+    for it at 400 px: the 'common' cover is 150 px wide, blurry on the Schedule page's cards."""
+    large = images.get("large") or ""
+    host, _, path = large.partition("//lain.bgm.tv/pic/")
+    return path if host in ("http:", "https:") and path.startswith("cover/l/") else None
+
+
 def _entry(x: dict) -> WallEntry:
     images = x.get("images") or {}
     rating = x.get("rating") or {}
@@ -56,7 +64,7 @@ def _entry(x: dict) -> WallEntry:
         except ValueError:
             weekday = None
     return WallEntry(bangumi_id=x["id"], name_zh=to_taiwan(x.get("name_cn") or x.get("name") or ""), name_ja=x.get("name") or "",
-                     weekday=weekday, premiere=premiere or None, image=images.get("common") or images.get("medium"),
+                     weekday=weekday, premiere=premiere or None, cover_path=_cover_path(images),
                      score=rating.get("score"))
 
 

@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     library_dir: Path = Path("/media")
     downloads_dir: Path = Path("/downloads")
-    config_dir: Path = Path("/config")
+    data_dir: Path = Path("/data")
     frontend_dir: Path = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
     # Off in tests that drive the pieces themselves.

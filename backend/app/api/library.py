@@ -32,7 +32,7 @@ from app.models import (
     Subgroup,
     Torrent,
 )
-from app.services import catalog, dmhy, finder, library, matcher, settings_row, subgroups, titles, tmdb, tvdb
+from app.services import catalog, dmhy, finder, images, library, matcher, settings_row, subgroups, titles, tmdb, tvdb
 
 router = APIRouter(prefix="/api")
 ROWS = ("airing", "files", "mode", "year")
@@ -136,7 +136,7 @@ async def _candidate(show: tmdb.TmdbShow, library_ids: dict[int, int]) -> dict:
             pass
     return {"tmdbId": full.tmdb_id, "tvdbId": full.tvdb_id, "tvdbName": tvdb_name or library.sonarr_clean(full.name_en or full.name_original),
             "nameZh": full.name_zh, "nameOriginal": full.name_original, "nameEn": full.name_en, "firstAirYear": full.first_air_year,
-            "overview": full.overview, "posterUrl": full.poster_url, "hue": hue_of(full.tmdb_id), "seasons": seasons,
+            "overview": full.overview, "posterUrl": images.poster_src(full.poster_url), "hue": hue_of(full.tmdb_id), "seasons": seasons,
             "status": status, "inLibrary": library_ids.get(full.tmdb_id)}
 
 

@@ -12,7 +12,7 @@ from app.api.library import _candidate, library_ids
 from app.api.shapes import ApiError, hue_of, load_seasons, summary_json
 from app.db import get_session
 from app.models import Anime, AnimeSeason
-from app.services import bangumi, tmdb
+from app.services import bangumi, images, tmdb
 from app.services.finder import base_name
 from app.services.names import normalize
 
@@ -92,7 +92,7 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
                       "downloading": s["downloading"], "attention": s["attention"], "newThisWeek": new}
         rows.append({"bangumiId": e.bangumi_id, "animeId": status.get("animeId"), "nameZh": e.name_zh, "nameJa": e.name_ja,
                      "weekday": e.weekday, "time": None, "premiere": e.premiere, "tags": [], "total": None,
-                     "hue": hue_of(e.bangumi_id), "posterUrl": e.image, "score": e.score, "status": status})
+                     "hue": hue_of(e.bangumi_id), "posterUrl": images.cover_src(e.cover_path), "score": e.score, "status": status})
     season_meta = next((s for s in bangumi.season_index(today) if s["key"] == key), None)
     if season_meta is None:
         y, m = (int(p) for p in key.split("-"))
@@ -131,5 +131,5 @@ async def match_schedule_entry(bangumi_id: int, session: AsyncSession = Depends(
         c["confidence"] = "high" if close and same_name else "medium" if close or same_name else "low"
     candidates.sort(key=lambda c: {"high": 0, "medium": 1, "low": 2}[c["confidence"]])
     return {"entry": {"bangumiId": entry.bangumi_id, "nameZh": entry.name_zh, "nameJa": entry.name_ja, "weekday": entry.weekday,
-                      "premiere": entry.premiere, "hue": hue_of(entry.bangumi_id), "posterUrl": entry.image, "tags": []},
+                      "premiere": entry.premiere, "hue": hue_of(entry.bangumi_id), "posterUrl": images.cover_src(entry.cover_path), "tags": []},
             "candidates": candidates}

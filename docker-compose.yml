@@ -16,7 +16,7 @@ services:
     volumes:
       - ./media:/media
       - ./downloads:/downloads
-      - ./config:/config
+      - ./data:/data
     depends_on:
       postgres:
         condition: service_healthy

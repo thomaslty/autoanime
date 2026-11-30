@@ -76,4 +76,4 @@ __pycache__/
 # docker compose volumes
 /media/
 /downloads/
-/config/
+/data/

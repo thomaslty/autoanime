@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import queue
 from app.api import downloads as downloads_api
+from app.api import images as images_api
 from app.api import library as library_api
 from app.api import schedule, settings, system
 from app.bootstrap import upgrade_and_seed
@@ -33,7 +34,7 @@ async def lifespan(app: FastAPI):
             from app.services import migration
             await migration.start()
         if env.start_engine:
-            for d in (env.downloads_dir, env.config_dir):
+            for d in (env.downloads_dir, env.data_dir):
                 d.mkdir(parents=True, exist_ok=True)
             await downloads.start()
         if env.start_worker:
@@ -69,7 +70,7 @@ def create_app() -> FastAPI:
     async def validation_error(request: Request, exc: RequestValidationError):
         return JSONResponse({"code": "invalid_request", "detail": {"errors": [e.get("msg") for e in exc.errors()][:5]}}, status_code=422)
 
-    for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router):
+    for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router, images_api.router):
         app.include_router(router)
 
     dist: Path = get_settings().frontend_dir
