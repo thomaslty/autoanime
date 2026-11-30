@@ -1,24 +1,25 @@
-import { Routes, Route } from 'react-router'
-import { HomePage } from './pages/HomePage'
-import { SeriesDetailPage } from './pages/SeriesDetailPage'
-import { RSSPage } from './pages/RSSPage'
-import { RSSSourcesPage } from './pages/RSSSourcesPage'
-import { RSSItemsPage } from './pages/RSSItemsPage'
-import { RSSAnimeConfigsPage } from './pages/RSSAnimeConfigsPage'
-import { SettingsPage } from './pages/SettingsPage'
+import { Route, Routes } from "react-router"
+import { Layout } from "@/components/Layout"
+import { SchedulePage } from "@/pages/SchedulePage"
+import { LibraryPage } from "@/pages/LibraryPage"
+import { AnimeDetailPage } from "@/pages/AnimeDetailPage"
+import { SearchPage } from "@/pages/SearchPage"
+import { DownloadsPage } from "@/pages/DownloadsPage"
+import { QueuePage } from "@/pages/QueuePage"
+import { SettingsPage } from "@/pages/SettingsPage"
 
-function App() {
+export default function App() {
   return (
-    <Routes>
-      <Route path="/" element={<HomePage />} />
-      <Route path="/series/:id" element={<SeriesDetailPage />} />
-      <Route path="/rss" element={<RSSPage />} />
-      <Route path="/rss/sources" element={<RSSSourcesPage />} />
-      <Route path="/rss/:id/items" element={<RSSItemsPage />} />
-      <Route path="/rss/anime-configs" element={<RSSAnimeConfigsPage />} />
-      <Route path="/settings" element={<SettingsPage />} />
-    </Routes>
+    <Layout>
+      <Routes>
+        <Route path="/" element={<SchedulePage />} />
+        <Route path="/anime" element={<LibraryPage />} />
+        <Route path="/anime/:id" element={<AnimeDetailPage />} />
+        <Route path="/search" element={<SearchPage />} />
+        <Route path="/downloads" element={<DownloadsPage />} />
+        <Route path="/queue" element={<QueuePage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Routes>
+    </Layout>
   )
 }
-
-export default App
