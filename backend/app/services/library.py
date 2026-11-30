@@ -118,5 +118,17 @@ def delete_file(path: str | None) -> None:
         Path(path).unlink(missing_ok=True)
 
 
+def rename_episode_file(old: str, new: Path) -> bool:
+    """Rename a library file inside its own folder. Refused while the library root is away; False when the file is gone,
+    the new name is taken, or the new name is in another folder."""
+    if not root_reachable(expect_files=True):
+        raise LibraryUnreachable(str(get_settings().library_dir))
+    src = Path(old)
+    if src.parent != new.parent or not src.is_file() or new.exists():
+        return False
+    os.rename(src, new)
+    return True
+
+
 def file_present(path: str) -> bool:
     return Path(path).is_file()

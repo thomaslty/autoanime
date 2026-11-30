@@ -1,13 +1,16 @@
 """Shows, seasons and episodes in the database, built from TMDB and TheTVDB."""
-from datetime import date
+import asyncio
+from datetime import date, datetime, timezone
+from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import Anime, AnimeEpisode, AnimeSeason, BangumiSubject
+from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, AnimeSeasonRelease, BangumiSubject
 from app.services import library
-from app.services.tvdb import TvdbEpisode
+from app.services.tmdb import TmdbShow
+from app.services.tvdb import TvdbEpisode, TvdbSeries
 
 
 def today() -> date:
@@ -67,6 +70,64 @@ async def refresh_episodes(session: AsyncSession, season: AnimeSeason, episodes:
             ep.title = tv.title or ep.title
             ep.air_date = tv.air_date or ep.air_date
     await session.flush()
+
+
+async def refresh_anime(session: AsyncSession, anime: Anime, show: TmdbShow, series: TvdbSeries | None) -> None:
+    """Bring a show up to date from TMDB and TheTVDB: names, overview, poster, status, other names, and every tracked
+    season's episodes and earlier-episode count. A value a site leaves blank never erases ours; a Chinese name you set
+    stays."""
+    anime.name_original = show.name_original or anime.name_original
+    anime.overview = show.overview or anime.overview
+    anime.poster_url = show.poster_url or anime.poster_url
+    anime.tvdb_id = anime.tvdb_id or show.tvdb_id
+    if show.name_zh and not anime.name_zh_set_by_user:
+        anime.name_zh = show.name_zh
+    anime.name_en = (series.name_en if series else None) or show.name_en or anime.name_en
+    if series:
+        anime.anime_status_code = series.status
+    # TheTVDB's names first, then TMDB's, in the sites' order: the finder takes the first romaji name it meets.
+    names = list(dict.fromkeys(n.strip() for n in (series.aliases if series else []) + show.alt_titles if n and n.strip()))
+    await session.execute(delete(AnimeAlias).where(AnimeAlias.anime_id == anime.id, AnimeAlias.name.not_in(names)))
+    have = set((await session.scalars(select(AnimeAlias.name).where(AnimeAlias.anime_id == anime.id))).all())
+    session.add_all(AnimeAlias(anime_id=anime.id, name=n) for n in names if n not in have)
+    if series:
+        for season in (await session.scalars(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id))).all():
+            await refresh_episodes(session, season, series.season(season.season_number))
+            season.previous_episode_count = sum(len(series.season(n)) for n in series.season_numbers if 0 < n < season.season_number)
+    anime.last_fetched_time = datetime.now(timezone.utc)
+    await session.flush()
+
+
+async def rename_tba_files(session: AsyncSession, anime_id: int) -> list[int]:
+    """A library file the app named with TBA gets its episode's title once TheTVDB has one, the way Sonarr names it.
+    A file with any other name, like one Sonarr named before the first-start import, stays as it is; so does everything
+    while /media is away. Returns the renamed episodes."""
+    rows = (await session.execute(
+        select(AnimeEpisode, AnimeSeason, Anime, AnimeSeasonRelease).join(AnimeSeason, AnimeEpisode.anime_season_id == AnimeSeason.id)
+        .join(Anime, AnimeSeason.anime_id == Anime.id)
+        .join(AnimeSeasonRelease, AnimeEpisode.anime_season_release_id == AnimeSeasonRelease.id)
+        .where(Anime.id == anime_id, AnimeEpisode.anime_episode_state_code == "in_library",
+               AnimeEpisode.title.is_not(None), AnimeEpisode.file_path.is_not(None)))).all()
+    due = []
+    for ep, season, anime, release in rows:
+        quality, ext = library.quality_of(release.title), Path(ep.file_path).suffix
+        old = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [None], quality, ext)
+        if str(old) == ep.file_path:
+            due.append((ep, old, library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title], quality, ext)))
+    if not due or not library.root_reachable(expect_files=True):
+        return []
+    renamed = []
+    for ep, old, new in due:
+        try:
+            moved = await asyncio.to_thread(library.rename_episode_file, str(old), new)
+        except library.LibraryUnreachable:
+            break
+        await session.refresh(ep)  # you may have deleted or replaced the file while it was renamed
+        if moved and ep.file_path == str(old):
+            ep.file_path = str(new)
+            await session.commit()
+            renamed.append(ep.id)
+    return renamed
 
 
 async def mark_aired(session: AsyncSession) -> list[int]:

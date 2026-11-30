@@ -9,7 +9,10 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from app.models import Subgroup
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, Subgroup
 from app.services import dmhy, llm, subgroups, titles
 from app.services.names import has_cjk, normalize
 
@@ -259,6 +262,20 @@ def preview(episode_filter: str, offset: int, sample: list[dict]) -> list[dict]:
         m = titles.match(episode_filter, row["title"], offset)
         out.append({**row, "matched": bool(m), "rssNumber": m[0] if m else row.get("rssNumber"), "episode": m[1] if m else None})
     return out
+
+
+async def season_query_from_db(session: AsyncSession, anime: Anime, season: AnimeSeason, *, name_zh: str | None = None,
+                               keywords_: list[str] | None = None) -> SeasonQuery:
+    """The same query for a tracked season, from what the 12-hourly fetch stored: no TMDB or TheTVDB call."""
+    eps = (await session.scalars(select(AnimeEpisode).where(AnimeEpisode.anime_season_id == season.id)
+                                 .order_by(AnimeEpisode.episode_number))).all()
+    aliases = (await session.scalars(select(AnimeAlias.name).where(AnimeAlias.anime_id == anime.id).order_by(AnimeAlias.id))).all()
+    today = date.today()
+    return SeasonQuery(
+        name_zh=name_zh or anime.name_zh, name_original=anime.name_original, name_en=anime.name_en, season_number=season.season_number,
+        episode_count=len(eps) or 12, premiere=eps[0].air_date if eps else None, previous_season_episodes=season.previous_episode_count,
+        aliases=list(aliases), keywords=keywords_ or None, aired=sum(1 for e in eps if e.air_date and e.air_date <= today),
+    )
 
 
 async def season_query(tmdb_id: int, season_number: int, *, name_zh: str | None = None, tvdb_id: int | None = None,

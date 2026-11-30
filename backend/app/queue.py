@@ -13,7 +13,7 @@ from pathlib import Path
 
 import procrastinate
 from procrastinate import RetryStrategy
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.api.shapes import library_offline, publish_episode
 from app.config import get_settings
@@ -28,7 +28,7 @@ from app.models import (
     AnimeSeasonRelease,
     Torrent,
 )
-from app.services import catalog, dmhy, library, matcher, settings_row, subgroups
+from app.services import catalog, dmhy, library, matcher, settings_row, subgroups, tmdb, tvdb
 from app.services.engine import engine
 
 log = logging.getLogger(__name__)
@@ -243,6 +243,43 @@ async def tick_seeding(timestamp: int) -> int:
 async def tick_stalled(timestamp: int) -> int:
     """Jobs left running by a process that died come back within a minute, even after a quick restart."""
     return await retry_stalled_jobs()
+
+
+@proc_app.periodic(cron="7 * * * *", periodic_id="metadata")
+@proc_app.task(name="tick_metadata", queue="fetch", queueing_lock="tick_metadata")
+async def tick_metadata(timestamp: int) -> int:
+    """Every hour: shows not ended and fetched over 12 h ago get their titles, dates and names again (Sonarr's interval)."""
+    return await refresh_due_shows()
+
+
+REFETCH_AFTER = timedelta(hours=12)
+
+
+async def refresh_due_shows(limit: int = 20) -> int:
+    """At most 20 shows a run, oldest first, so the server's 242 shows spread over the hours. A site that fails leaves
+    the show due, for the next run."""
+    async with SessionLocal() as session:
+        ids = (await session.scalars(select(Anime.id).where(
+            Anime.anime_status_code != "ended",
+            or_(Anime.last_fetched_time.is_(None), Anime.last_fetched_time < now() - REFETCH_AFTER),
+        ).order_by(Anime.last_fetched_time.asc().nulls_first(), Anime.id).limit(limit))).all()
+        done = 0
+        for anime_id in ids:
+            anime = await session.get(Anime, anime_id)
+            try:
+                show = await tmdb.details(anime.tmdb_id)
+                tvdb_id = anime.tvdb_id or show.tvdb_id
+                series = await tvdb.series(tvdb_id) if tvdb_id else None
+            except (tmdb.TmdbError, tvdb.TvdbError) as e:
+                log.warning("fetching show %s again failed: %s", anime_id, e)
+                continue
+            await session.refresh(anime)  # you may have renamed it while the sites answered
+            await catalog.refresh_anime(session, anime, show, series)
+            await session.commit()
+            for episode_id in await catalog.rename_tba_files(session, anime_id):
+                await publish_episode(session, episode_id)
+            done += 1
+    return done
 
 
 @proc_app.periodic(cron="*/15 * * * *", periodic_id="library")

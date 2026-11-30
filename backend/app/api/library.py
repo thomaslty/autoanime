@@ -114,7 +114,7 @@ class AnimePatch(BaseModel):
 async def update_anime(anime_id: int, body: AnimePatch, session: AsyncSession = Depends(get_session)):
     a = await _anime(session, anime_id)
     if body.nameZh and body.nameZh.strip():
-        a.name_zh = body.nameZh.strip()
+        a.name_zh, a.name_zh_set_by_user = body.nameZh.strip(), True
     await session.commit()
     return next(c for c in await _cards(session) if c["id"] == a.id)
 
@@ -228,9 +228,12 @@ async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session
         session, tmdb_id=show.tmdb_id, tvdb_id=tvdb_id, name_zh=body.nameZh or show.name_zh, name_original=show.name_original,
         name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
         overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing")
+    if body.nameZh and body.nameZh.strip() != show.name_zh and anime.name_zh == body.nameZh:
+        anime.name_zh_set_by_user = True
     episodes = series.season(body.seasonNumber) if series else []
     season = await catalog.ensure_season(session, anime, body.seasonNumber, episodes, mode=body.mode, offset=body.offset,
                                          bangumi_id=body.bangumiId)
+    await catalog.refresh_anime(session, anime, show, series)
     link = await _add_link(session, season, body.link) if body.link else None
     if link:
         await _fetch_now(session, link)
@@ -265,7 +268,12 @@ class FindIn(BaseModel):
 @router.post("/seasons/find-releases")
 async def find_releases(body: FindIn, session: AsyncSession = Depends(get_session)):
     try:
-        if body.tmdbId:
+        anime = await session.scalar(select(Anime).where(Anime.tmdb_id == body.tmdbId)) if body.tmdbId else None
+        season = await session.scalar(select(AnimeSeason).where(
+            AnimeSeason.anime_id == anime.id, AnimeSeason.season_number == body.seasonNumber)) if anime and anime.last_fetched_time else None
+        if season:
+            q = await finder.season_query_from_db(session, anime, season, name_zh=body.nameZh, keywords_=body.keywords)
+        elif body.tmdbId:
             q = await finder.season_query(body.tmdbId, body.seasonNumber, name_zh=body.nameZh, tvdb_id=body.tvdbId, keywords_=body.keywords)
         else:
             q = finder.SeasonQuery(name_zh=body.nameZh, name_original=body.nameOriginal, season_number=body.seasonNumber,
