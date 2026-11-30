@@ -4,6 +4,7 @@
 
 A missing or empty library root is "unknown", never "gone": nothing is marked removed while it is away.
 """
+import hashlib
 import os
 import re
 import shutil
@@ -94,12 +95,13 @@ def disk_usage(path: Path) -> dict | None:
 
 
 def copy_in(source: Path, dest: Path) -> int:
-    """Copy a finished download into the library: write `<name>.partial`, check the size, then rename."""
+    """Copy a finished download into the library: write a short hidden `.partial` file, check the size, then rename.
+    The name is a hash, so it fits even when the episode's name uses all 255 bytes."""
     if not root_reachable(expect_files=False):
         raise LibraryUnreachable(str(get_settings().library_dir))
     size = source.stat().st_size
     dest.parent.mkdir(parents=True, exist_ok=True)
-    partial = dest.with_name(dest.name + ".partial")
+    partial = dest.with_name(f".{hashlib.sha1(dest.name.encode()).hexdigest()}.partial")
     shutil.copyfile(source, partial)
     if partial.stat().st_size != size:
         partial.unlink(missing_ok=True)

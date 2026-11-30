@@ -44,13 +44,15 @@ def test_imported_folder_keeps_its_name():
     assert library.series_title("/media/Re ZERO, Starting Life in Another World (2016) [tvdb-305089]") == "Re ZERO, Starting Life in Another World"
 
 
-def test_copy_in_writes_the_file_with_its_size(media, tmp_path):
+def test_copy_in_writes_the_file_with_its_size_even_at_255_bytes(media, tmp_path):
     src = tmp_path / "dl.mp4"
     src.write_bytes(b"x" * 4096)
-    dest = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E01 - TBA WEBDL-1080p.mp4"
+    name = library.episode_path("/media/Show (2026) [tvdb-1]", 1, [1], ["x" * 300], "WEBDL-1080p", ".mp4").name
+    assert len(name.encode()) == 255
+    dest = media / "Show (2026) [tvdb-1]" / "Season 01" / name
     assert library.copy_in(src, dest) == 4096
     assert dest.read_bytes() == src.read_bytes()
-    assert not dest.with_name(dest.name + ".partial").exists()
+    assert list(dest.parent.iterdir()) == [dest]
 
 
 def test_missing_root_is_unknown_not_gone(media, monkeypatch, tmp_path):
