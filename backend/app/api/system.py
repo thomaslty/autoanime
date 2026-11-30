@@ -4,37 +4,15 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.shapes import ApiError, iso, library_offline
+from app.api.shapes import ApiError, library_offline, migration_json
 from app.config import get_settings
 from app.db import get_session
 from app.events import hub
-from app.models import DataMigrationStep, Torrent
+from app.models import Torrent
 from app.services import library
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
-
-
-async def migration_json(session: AsyncSession) -> dict:
-    steps = {s.data_migration_source_code: s for s in (await session.scalars(select(DataMigrationStep))).all()}
-    legacy = bool(await session.scalar(text("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'legacy\\_%'")))
-    env = get_settings()
-    out = []
-    for source in ("autoanime", "sonarr"):
-        s = steps.get(source)
-        state = s.data_migration_state_code if s else "waiting"
-        out.append({"id": source, "state": state, "done": s.shows_done if s else 0, "total": s.shows_total if s else 0,
-                    "links": s.links_imported if s else 0, "episodes": s.episodes_imported if s else 0,
-                    "added": s.shows_added if s else 0, "updated": s.shows_updated if s else 0,
-                    **({"url": env.migrate_sonarr_url or None} if source == "sonarr" else {}),
-                    "error": {"code": s.error_reason_code, "detail": {"url": env.migrate_sonarr_url}} if s and s.error_reason_code else None,
-                    "nextRetryAt": iso(s.next_retry_time) if s else None})
-    finished = all(x["state"] in ("done", "skipped") for x in out)
-    started = min((s.created_time for s in steps.values()), default=None)
-    ended = max((s.updated_time for s in steps.values()), default=None) if finished and steps else None
-    any_failed = any(x["state"] == "failed" for x in out)
-    return {"state": "done" if finished else "failed" if any_failed else "running", "startedAt": iso(started),
-            "finishedAt": iso(ended), "legacyTablesKept": legacy, "steps": out}
 
 
 @router.get("/system/status")

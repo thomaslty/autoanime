@@ -5,6 +5,8 @@
   download download_episode(episode_id) the chosen release → a torrent in the engine
   import   import_episode(torrent_id)   a finished torrent → the file in /media, named the Sonarr way
 """
+import asyncio
+import functools
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +15,7 @@ import procrastinate
 from procrastinate import RetryStrategy
 from sqlalchemy import select
 
+from app.api.shapes import publish_episode
 from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
@@ -50,12 +53,26 @@ async def defer(task_name: str, lock: str | None = None, **kwargs) -> int | None
         return None
 
 
+def announced(fn):
+    """Tell the queue page when a job starts and when it ends (after Procrastinate has written its status)."""
+    @functools.wraps(fn)
+    async def run(context, **kwargs):
+        job = {"id": context.job.id, "queue": context.job.queue}
+        hub.publish("job.updated", {**job, "status": "doing"})
+        try:
+            return await fn(context, **kwargs)
+        finally:
+            asyncio.get_running_loop().call_later(0.5, hub.publish, "job.updated", job)
+    return run
+
+
 def _remember_error(context, code: str, **detail) -> None:
     if context and context.job:
         job_errors[context.job.id] = {"code": code, "detail": detail}
 
 
 @proc_app.task(name="fetch_feed", queue="fetch", retry=RETRY, pass_context=True)
+@announced
 async def fetch_feed(context, link_id: int) -> int:
     async with SessionLocal() as session:
         link = await session.get(AnimeSeasonLink, link_id)
@@ -82,8 +99,9 @@ async def fetch_feed(context, link_id: int) -> int:
     return matched
 
 
-@proc_app.task(name="match_season", queue="match", retry=RETRY)
-async def match_season(season_id: int) -> int:
+@proc_app.task(name="match_season", queue="match", retry=RETRY, pass_context=True)
+@announced
+async def match_season(context, season_id: int) -> int:
     async with SessionLocal() as session:
         season = await session.get(AnimeSeason, season_id)
         if season is None:
@@ -97,6 +115,7 @@ async def match_season(season_id: int) -> int:
 
 
 @proc_app.task(name="download_episode", queue="download", retry=RETRY, pass_context=True)
+@announced
 async def download_episode(context, episode_id: int) -> None:
     from app.services import downloads
 
@@ -110,10 +129,11 @@ async def download_episode(context, episode_id: int) -> None:
             _remember_error(context, "engine_unavailable")
             raise RuntimeError("engine not running")
         await downloads.start_download(session, ep)
-        hub.publish("episode.updated", {"episodeId": ep.id, "state": "downloading"})
+        await publish_episode(session, ep.id)
 
 
 @proc_app.task(name="import_episode", queue="import", retry=RETRY, pass_context=True)
+@announced
 async def import_episode(context, torrent_id: int) -> str | None:
     async with SessionLocal() as session:
         t = await session.get(Torrent, torrent_id)
@@ -143,7 +163,7 @@ async def import_episode(context, torrent_id: int) -> str | None:
         ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(dest), size
         learned = await subgroups.learn(session, release.title)
         await session.commit()
-        hub.publish("episode.updated", {"episodeId": ep.id, "state": "in_library"})
+        await publish_episode(session, ep.id)
         if learned:
             hub.publish("subgroup.learned", {"id": learned.id, "name": learned.name})
         return str(dest)
@@ -181,7 +201,9 @@ async def tick_aired(timestamp: int) -> int:
 @proc_app.task(name="tick_seeding", queue="download", queueing_lock="tick_seeding")
 async def tick_seeding(timestamp: int) -> int:
     """Stop seeding at the ratio or after the days in Settings, then delete the /downloads copy (never before import)."""
-    stopped = 0
+    from app.services import downloads
+
+    stopped, done = 0, []
     async with SessionLocal() as session:
         s = await settings_row.load(session)
         rows = (await session.scalars(select(Torrent).where(Torrent.torrent_state_code == "seeding"))).all()
@@ -199,7 +221,10 @@ async def tick_seeding(timestamp: int) -> int:
                 engine.remove(t.id, delete_files=True)
                 t.torrent_state_code, t.copy_deleted, t.uploaded_bytes = "finished", True, uploaded
                 stopped += 1
+                done.append(t)
         await session.commit()
+        for t in done:
+            await downloads.publish_torrent(session, t)
     return stopped
 
 

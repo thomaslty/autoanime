@@ -10,13 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
-from app.models import AnimeEpisode, AnimeSeasonRelease, Torrent
+from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonRelease, Torrent
 from app.services import settings_row
 from app.services.engine import AddRequest, TorrentStatus, engine
+from app.api.shapes import publish_episode
 
 log = logging.getLogger(__name__)
 ACTIVE = ("metadata", "queued", "downloading", "paused", "seeding", "error")
 _last_write: dict[int, tuple[float, str]] = {}
+_where: dict[int, dict] = {}  # torrent id → {animeId, seasonId, episodeId}, so live events say which screen they belong to
 _loop: asyncio.AbstractEventLoop | None = None
 
 
@@ -26,6 +28,23 @@ def now() -> datetime:
 
 async def episode_of_torrent(session: AsyncSession, torrent: Torrent) -> AnimeEpisode | None:
     return await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == torrent.anime_season_release_id))
+
+
+async def where(session: AsyncSession, t: Torrent) -> dict:
+    """The anime, season and episode a torrent belongs to, remembered for the engine's status events."""
+    release = await session.get(AnimeSeasonRelease, t.anime_season_release_id)
+    season = await session.get(AnimeSeason, release.anime_season_id) if release else None
+    ep = await episode_of_torrent(session, t)
+    _where[t.id] = {"animeId": season.anime_id if season else None, "seasonId": season.id if season else None,
+                    "episodeId": ep.id if ep else None}
+    return _where[t.id]
+
+
+async def publish_torrent(session: AsyncSession, t: Torrent) -> None:
+    from app.api.downloads import torrent_rows
+    rows = await torrent_rows(session, [t.id])
+    if rows:
+        hub.publish("torrent.updated", rows[0])
 
 
 def add_request(t: Torrent, release: AnimeSeasonRelease) -> AddRequest:
@@ -52,13 +71,16 @@ async def start_download(session: AsyncSession, episode: AnimeEpisode) -> Torren
             engine.add(add_request(t, release))
         except RuntimeError as e:  # libtorrent: duplicate torrent
             log.warning("add torrent %s: %s", t.id, e)
-    hub.publish("torrent.updated", {"id": t.id, "state": t.torrent_state_code, "episodeId": episode.id})
+    await where(session, t)
+    await publish_torrent(session, t)
     return t
 
 
 async def stop_torrent(session: AsyncSession, t: Torrent, delete_files: bool) -> None:
     engine.remove(t.id, delete_files=delete_files)
+    _where.pop(t.id, None)
     await session.delete(t)
+    hub.publish("torrent.removed", {"id": t.id})
 
 
 # --- engine callbacks (called on the libtorrent thread) ---------------------------
@@ -70,9 +92,10 @@ def _run(coro) -> None:
 
 def on_status(statuses: list[TorrentStatus]) -> None:
     for s in statuses:
-        hub.publish_threadsafe("torrent.updated", {"id": s.torrent_id, "state": s.state, "progress": s.progress,
-                                                   "downRate": s.down_rate, "upRate": s.up_rate, "peers": s.peers,
-                                                   "seeds": s.seeds, "sizeBytes": s.size_bytes, "uploadedBytes": s.uploaded_bytes})
+        hub.publish_threadsafe("torrent.updated", {"id": s.torrent_id, **_where.get(s.torrent_id, {}), "state": s.state,
+                                                   "progress": s.progress, "downRate": s.down_rate, "upRate": s.up_rate,
+                                                   "peers": s.peers, "seeds": s.seeds, "sizeBytes": s.size_bytes,
+                                                   "uploadedBytes": s.uploaded_bytes})
     import time
     due = []
     for s in statuses:
@@ -116,9 +139,9 @@ async def _finished(torrent_id: int) -> None:
         if needs_import:
             ep.anime_episode_state_code = "importing"
         await session.commit()
-        hub.publish("torrent.updated", {"id": t.id, "state": "seeding", "progress": 1})
+        await publish_torrent(session, t)
         if ep is not None:
-            hub.publish("episode.updated", {"episodeId": ep.id, "state": ep.anime_episode_state_code})
+            await publish_episode(session, ep.id)
     if needs_import:
         await queue.defer("import_episode", torrent_id=torrent_id, lock=f"import-{torrent_id}")
 
@@ -150,7 +173,9 @@ async def _error(torrent_id: int, message: str) -> None:
         if ep is not None and ep.anime_episode_state_code == "downloading":
             ep.anime_episode_state_code = "failed"
         await session.commit()
-        hub.publish("torrent.updated", {"id": t.id, "state": "error"})
+        await publish_torrent(session, t)
+        if ep is not None:
+            await publish_episode(session, ep.id)
 
 
 # --- start and stop ---------------------------------------------------------------
@@ -169,6 +194,7 @@ async def start(interface: str = "0.0.0.0", dht: bool = True, listen_port: int |
         rows = (await session.execute(select(Torrent, AnimeSeasonRelease).join(AnimeSeasonRelease)
                                       .where(Torrent.torrent_state_code.in_(ACTIVE)))).all()
         for t, release in rows:
+            await where(session, t)
             try:
                 engine.add(add_request(t, release))
             except Exception:

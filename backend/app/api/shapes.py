@@ -3,12 +3,13 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     Anime,
     AnimeEpisode,
+    DataMigrationStep,
     AnimeEpisodeEvent,
     AnimeSeason,
     AnimeSeasonLink,
@@ -214,3 +215,41 @@ async def library_offline(session: AsyncSession) -> bool:
 
 def seeding_ends_at(t: Torrent, days: int) -> str | None:
     return iso(t.seed_start_time + timedelta(days=days)) if t.seed_start_time else None
+
+
+async def publish_episode(session: AsyncSession, episode_id: int) -> dict | None:
+    """Send `episode.updated` with the episode as the detail page shows it."""
+    from app.events import hub
+    ep = await session.get(AnimeEpisode, episode_id)
+    if ep is None:
+        return None
+    await session.refresh(ep)
+    data = (await load_seasons(session, [ep.anime_season_id]))[ep.anime_season_id]
+    out = episode_json(data, ep, await library_offline(session))
+    hub.publish("episode.updated", {"animeId": data.season.anime_id, "seasonId": ep.anime_season_id, "episode": out})
+    return out
+
+
+async def migration_json(session: AsyncSession) -> dict:
+    from app.config import get_settings
+    steps = {s.data_migration_source_code: s for s in (await session.scalars(select(DataMigrationStep))).all()}
+    legacy = bool(await session.scalar(text(
+        "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'legacy\\_%'")))
+    env = get_settings()
+    out = []
+    for source in ("autoanime", "sonarr"):
+        s = steps.get(source)
+        out.append({"id": source, "state": s.data_migration_state_code if s else "waiting",
+                    "done": s.shows_done if s else 0, "total": s.shows_total if s else 0,
+                    "links": s.links_imported if s else 0, "episodes": s.episodes_imported if s else 0,
+                    "added": s.shows_added if s else 0, "updated": s.shows_updated if s else 0,
+                    **({"url": env.migrate_sonarr_url or None} if source == "sonarr" else {}),
+                    "error": {"code": s.error_reason_code, "detail": {"url": env.migrate_sonarr_url, "path": str(env.library_dir)}}
+                    if s and s.error_reason_code else None,
+                    "nextRetryAt": iso(s.next_retry_time) if s else None})
+    finished = all(x["state"] in ("done", "skipped") for x in out)
+    started = min((s.created_time for s in steps.values()), default=None)
+    ended = max((s.updated_time for s in steps.values()), default=None) if finished and steps else None
+    failed = any(x["state"] == "failed" for x in out)
+    return {"state": "done" if finished else "failed" if failed else "running", "startedAt": iso(started),
+            "finishedAt": iso(ended), "legacyTablesKept": legacy, "steps": out}

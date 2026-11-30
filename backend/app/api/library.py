@@ -12,11 +12,11 @@ from app.api.shapes import (
     ApiError,
     anime_fields,
     card_json,
-    episode_json,
     hue_of,
     library_offline,
     load_groups,
     load_seasons,
+    publish_episode,
     release_json,
     season_json,
 )
@@ -431,11 +431,7 @@ async def _episode(session: AsyncSession, episode_id: int) -> AnimeEpisode:
 
 
 async def _episode_out(session: AsyncSession, ep: AnimeEpisode) -> dict:
-    await session.refresh(ep)
-    data = (await load_seasons(session, [ep.anime_season_id]))[ep.anime_season_id]
-    out = episode_json(data, ep, await library_offline(session))
-    hub.publish("episode.updated", {"animeId": data.season.anime_id, "seasonId": ep.anime_season_id, "episode": out})
-    return out
+    return await publish_episode(session, ep.id)
 
 
 @router.post("/episodes/{episode_id}/download")

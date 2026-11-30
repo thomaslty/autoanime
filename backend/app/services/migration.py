@@ -125,6 +125,7 @@ async def run_pending() -> float | None:
             code = "legacy_import_failed" if source == "autoanime" else "sonarr_unreachable"
             await _set(source, state="failed", error=code, retry_at=now() + RETRY_AFTER)
             return RETRY_AFTER.total_seconds()
+        await publish()
     return None
 
 
@@ -141,7 +142,13 @@ async def _set(source: str, *, state: str | None = None, error: str | None = "",
         for k, v in counts.items():
             setattr(step, k, v)
         await session.commit()
-    hub.publish("migration.updated", {"step": source, "state": state})
+    await publish()
+
+
+async def publish() -> None:
+    from app.api.shapes import migration_json
+    async with SessionLocal() as session:
+        hub.publish("migration.updated", await migration_json(session))
 
 
 async def _finish_in(session: AsyncSession, source: str, state: str = "done", **counts) -> None:
@@ -157,6 +164,7 @@ async def drop_legacy_tables() -> None:
         for t in LEGACY_TABLES:
             await session.execute(text(f'DROP TABLE IF EXISTS public."legacy_{t}" CASCADE'))
         await session.commit()
+    await publish()
 
 
 # --- TMDB names ---------------------------------------------------------------------
@@ -277,7 +285,6 @@ async def import_legacy() -> None:
         await _finish_in(session, "autoanime", shows_done=len(series), shows_added=added, shows_updated=len(series) - added,
                          links_imported=links, episodes_imported=imported)
         await session.commit()
-    hub.publish("migration.updated", {"step": "autoanime", "state": "done"})
 
 
 async def _legacy_link(session, season, config, items, groups) -> AnimeSeasonLink | None:
@@ -373,7 +380,6 @@ async def import_sonarr() -> None:
             new_episodes += await _sonarr_episodes(session, anime, s, episodes, {f["id"]: f for f in files})
         await _finish_in(session, "sonarr", shows_done=len(fetched), shows_added=added, shows_updated=updated, episodes_imported=new_episodes)
         await session.commit()
-    hub.publish("migration.updated", {"step": "sonarr", "state": "done"})
 
 
 def _library_path(anime: Anime, series_path: str | None, file: dict) -> Path:
