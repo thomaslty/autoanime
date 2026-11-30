@@ -70,3 +70,12 @@ def test_empty_root_with_files_expected_is_unreachable(media):
 def test_pick_video_takes_the_largest_video():
     files = [("Show/readme.txt", 10), ("Show/ep.mkv", 900), ("Show/sample.mkv", 20), ("Show/font.ttf", 5000)]
     assert library.pick_video(files) == ("Show/ep.mkv", 900)
+
+
+def test_a_long_episode_title_is_shortened_so_the_file_name_fits_255_bytes():
+    folder = "/media/I Was Reincarnated as the 7th Prince so I Can Take My Time Perfecting My Magical Ability (2024) [tvdb-433082]"
+    title = "Everyone Knows What It's Like When Nothing Goes Right, but What Do I Do When That Happens! Why, It's Obvious! I Run and Scream My Head Off! (Part 1)"
+    name = library.episode_path(folder, 1, [1], [title], "WEBDL-1080p", ".mp4").name
+    assert len(name.encode()) <= 255
+    assert name.startswith("I Was Reincarnated as the 7th Prince so I Can Take My Time Perfecting My Magical Ability - S01E01 - Everyone Knows")
+    assert name.endswith("... WEBDL-1080p.mp4")

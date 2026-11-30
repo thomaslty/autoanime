@@ -53,7 +53,12 @@ def episode_file_name(series: str, season: int, numbers: list[int], episode_titl
     code = f"S{season:02d}" + "-".join(f"E{n:02d}" for n in numbers)
     names = [t for t in episode_titles if t]
     title = sonarr_clean(" + ".join(names)) if names else "TBA"
-    return f"{series} - {code} - {title} {quality}{ext}"
+    name = f"{series} - {code} - {title} {quality}{ext}"
+    over = len(name.encode()) - 255  # Linux's limit for one file name; Sonarr shortens the episode title to fit
+    if over > 0:
+        title = title.encode()[: max(len(title.encode()) - over - 3, 0)].decode(errors="ignore").rstrip(" .") + "..."
+        name = f"{series} - {code} - {title} {quality}{ext}"
+    return name
 
 
 def episode_path(library_folder: str, season: int, numbers: list[int], episode_titles: list[str | None], quality: str, ext: str) -> Path:
