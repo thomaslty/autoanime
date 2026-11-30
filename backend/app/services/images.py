@@ -7,6 +7,7 @@ A new poster is a new file name on both sites, so a saved file never goes out of
 """
 import asyncio
 import io
+import logging
 import os
 import re
 import uuid
@@ -18,6 +19,7 @@ from PIL import Image
 from app.config import get_settings
 from app.services.http import client
 
+log = logging.getLogger(__name__)
 MAX_BYTES = 10 * 1024 * 1024
 QUALITY = 75
 TMDB = "https://image.tmdb.org/t/p/"
@@ -60,16 +62,20 @@ async def fetch(site: str, path: str) -> Path | None:
     try:
         async with client().stream("GET", SITES[site][1] + path, headers={"Accept": "image/webp,image/*"}) as r:
             if r.status_code != 200:
+                log.warning("image %s/%s: the site answered %s", site, path, r.status_code)
                 return None
             async for chunk in r.aiter_bytes():
                 body += chunk
                 if len(body) > MAX_BYTES:
+                    log.warning("image %s/%s: larger than %s bytes", site, path, MAX_BYTES)
                     return None
-    except httpx.HTTPError:
+    except httpx.HTTPError as e:
+        log.warning("image %s/%s: %r", site, path, e)
         return None
     try:
         await asyncio.to_thread(_save_webp, bytes(body), dest)
-    except (OSError, ValueError, Image.DecompressionBombError):
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        log.warning("image %s/%s: not saved: %r", site, path, e)
         return None
     return dest
 

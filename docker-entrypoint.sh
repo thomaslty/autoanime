@@ -5,8 +5,8 @@ PUID=${PUID:-1000}
 PGID=${PGID:-1000}
 
 # Only the top folders: /media and /downloads can be large network shares.
-mkdir -p /config /downloads /media
-chown "$PUID:$PGID" /config /downloads /media 2>/dev/null || true
+mkdir -p /data /downloads /media
+chown "$PUID:$PGID" /data /downloads /media 2>/dev/null || true
 
 echo "Starting AutoAnime as UID $PUID, GID $PGID"
 cd /app/backend
