@@ -24,7 +24,7 @@ npm run db:reset     # Reset database
 ```bash
 cd backend
 npm test                              # Run all tests
-npm test -- --testPathPattern=regex   # Run tests matching pattern
+npm test -- --testPathPatterns=regex  # Run tests matching pattern
 npm test -- test/utils/regexHelper    # Run a specific test file
 npm run test:watch                    # Watch mode
 ```
@@ -48,7 +48,7 @@ Requires the app running on `http://localhost:3000` (Docker production build).
 
 ### Docker
 ```bash
-docker compose down && docker compose up --build   # Rebuild and test (standard dev procedure)
+docker compose down && docker compose up --build -d   # Rebuild and test (standard dev procedure)
 ```
 
 ### Add shadcn components
@@ -66,7 +66,7 @@ cd frontend && npx shadcn@latest add <component-name>
 | CSS | Tailwind CSS (component-scoped, never modify `index.css`) |
 
 - Minimize new package installations — ask user before adding any
-- API docs: Sonarr v3 at `/api_docs/sonarr_v3.json`, qBittorrent v5 at `/api_docs/WebUI-API-(qBittorrent-5.0).md`
+- API docs (repo root): Sonarr v3 at `api_docs/sonarr_v3.json`, qBittorrent v5 at `api_docs/WebUI-API-(qBittorrent-5.0).md`
 
 ## Architecture
 
@@ -93,8 +93,7 @@ Express.js MVC pattern: `routes/` → `controllers/` → `services/` → `db/`
 
 **WebSocket** (`socket.js`): Socket.IO events:
 - `services:status` — Broadcast service health (sent on connect + on state change)
-- `watch:series` / `unwatch:series` — Client joins/leaves room `series:${seriesId}`
-- `download:status-updated` — Real-time download progress to series rooms
+- `watch:series` / `unwatch:series` — Client joins/leaves room `series:${seriesId}` (nothing is emitted to these rooms at present)
 
 ### Frontend (`frontend/src/`)
 
@@ -102,7 +101,7 @@ React SPA with React Router (`App.jsx`):
 - `pages/` — Full page views (Home, SeriesDetail, RSS*, Settings)
 - `components/Layout.jsx` — Sidebar + connection status alert (WebSocket-driven)
 - `hooks/useSocket.js` — Socket.IO singleton with auto-reconnect (1s→5s backoff)
-- `hooks/useDownloadStatus.js` — Real-time download updates per series via Socket.IO rooms
+- `hooks/useDownloadPolling.js` — Polls `GET /api/sonarr/series/:id/episodes/download-status` for per-series download progress (used by `SeriesDetailPage`; the Socket.IO hook `useDownloadStatus.js` is currently unused)
 - `components/ui/` — shadcn/ui components
 
 ### Database (PostgreSQL via Drizzle ORM)
@@ -119,7 +118,7 @@ Key relationships:
 - `series_seasons.rss_config_id` → `rss_config.id` (season-level override)
 - `series_episodes.rss_item_id` → `rss_item.id` (matched RSS item)
 
-> ⚠️ **Never write SQL migration files manually** — always use `npx drizzle-kit generate` after editing the schema, then `npm run db:migrate`
+> ⚠️ **Never write SQL migration files manually** — `npm run db:migrate` applies only the migrations listed in `backend/drizzle/meta/_journal.json`, which `drizzle-kit generate` writes along with the schema snapshot. After editing the schema, run `npm run db:generate`, then `npm run db:migrate` (both in `backend/`).
 
 > ⚠️ **Drizzle ORM `.where()` replacement bug**: Chaining multiple `.where()` calls does **NOT** AND them together — the second `.where()` **replaces** the first. Always combine conditions in a single `.where(and(...))` call:
 > ```js
@@ -140,7 +139,7 @@ The main feature is a 4-phase pipeline running on scheduled intervals:
 1. **Fetch** (rssFetchSchedulerService) — Fetch RSS feeds, parse XML with pluggable parsers, store new items
 2. **Match** (rssMatchingSchedulerService) — For each series/season with an `rss_config`, convert custom regex to standard regex, test against RSS items, extract episode numbers, apply offset, link matched items to episodes
 3. **Trigger** (downloadSchedulerService) — Find episodes with RSS matches but no downloads, send magnet links to qBittorrent, create download records
-4. **Sync** (downloadSyncSchedulerService) — Poll qBittorrent for torrent status, update DB, broadcast progress to WebSocket clients
+4. **Sync** (downloadSyncSchedulerService) — Poll qBittorrent for torrent status, update DB; the frontend polls the download-status endpoint for progress (the WebSocket broadcast is disabled in `qbittorrentService.js`)
 
 ## Custom Regex Syntax
 
@@ -153,9 +152,9 @@ RSS configs use a simplified regex syntax (NOT standard regex), defined in `util
 - RSS → Sonarr: `actualEpisode = rssEpisode - offset`
 - Sonarr → RSS: `effectiveEpisode = sonarrEpisode + offset`
 
-## E2E Pipeline Test (Playwright)
+## E2E Pipeline Test (Playwright) — planned, not yet written
 
-Full auto-download pipeline test in `frontend/test/e2e-pipeline.spec.js`. Tests run sequentially (`test.describe.serial()`) — each phase builds on the previous.
+Spec for a full auto-download pipeline test, to be written as `frontend/test/e2e-pipeline.spec.js` (the file does not exist yet). Tests run sequentially (`test.describe.serial()`) — each phase builds on the previous.
 
 **Prerequisites:** Docker stack running, all services healthy (PostgreSQL, Sonarr, qBittorrent), Sonarr has "Frieren: Beyond Journey's End" in library, Playwright installed.
 
@@ -163,8 +162,8 @@ Full auto-download pipeline test in `frontend/test/e2e-pipeline.spec.js`. Tests 
 ```bash
 docker compose down && docker compose up --build -d
 # Reset DB to clean state
-docker exec autoanime node scripts/db-reset.js --force
-docker exec autoanime node scripts/migrate.js
+docker exec autoanime node backend/scripts/db-reset.js --force
+docker exec autoanime node backend/scripts/migrate.js
 ```
 
 **Test phases (sequential):**
@@ -190,21 +189,15 @@ docker exec autoanime node scripts/migrate.js
 - Tests must run in serial mode (state accumulates intentionally)
 - Use Postgres MCP `execute_sql` for independent DB verification
 - Use `waitForLoadState('networkidle')` and explicit `waitForSelector`/`waitForResponse` for async operations
-- Increase Playwright global timeout to 120s; per-test `test.setTimeout()` for download tests (300s)
+- Raise the Playwright global timeout from its current 30s (`frontend/playwright.config.js`) to 120s; per-test `test.setTimeout()` for download tests (300s)
 
-**Test file structure:**
-```
-frontend/test/
-├── e2e-pipeline.spec.js          # Full pipeline test (serial)
-├── settings-connection.spec.js   # Connection settings tests
-└── homepage-filters.spec.js      # Filter persistence tests
-```
+Existing Playwright specs live in `frontend/test/`, one `*.spec.js` per feature area.
 
 ## Dev Procedure
 
 After finishing coding, rebuild and test with Docker:
 ```bash
-docker compose down && docker compose up --build
+docker compose down && docker compose up --build -d
 ```
 
 ## Visual Verification & Screenshots
