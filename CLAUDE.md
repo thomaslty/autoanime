@@ -67,6 +67,7 @@ cd frontend && npx shadcn@latest add <component-name>
 
 - Minimize new package installations — ask user before adding any
 - API docs (repo root): Sonarr v3 at `api_docs/sonarr_v3.json`, qBittorrent v5 at `api_docs/WebUI-API-(qBittorrent-5.0).md`
+- Library docs: use the `context7` tools
 
 ## Architecture
 
