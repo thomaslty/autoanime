@@ -40,7 +40,7 @@ def search_url(keyword: str, team_id: int | None = None) -> str:
 
 
 def info_hash_of(magnet: str) -> str | None:
-    m = re.search(r"urn:btih:([a-zA-Z0-9]{32,40})", magnet or "")
+    m = re.search(r"urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})(?![0-9A-Za-z])", magnet or "")
     if not m:
         return None
     value = m.group(1)

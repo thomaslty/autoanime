@@ -35,3 +35,11 @@ async def test_http_error_carries_the_status():
     with pytest.raises(dmhy.FeedError) as e:
         await dmhy.fetch("https://share.dmhy.org/no-such-page-xyz")
     assert (e.value.code, e.value.http_status) == ("feed_http_error", 404)
+
+
+def test_info_hash_only_takes_a_full_hex_or_base32_hash():
+    good = "fadd96fbf72520d5fce81b11f2af400bd19732a1"
+    assert dmhy.info_hash_of(f"magnet:?xt=urn:btih:{good}&dn=x") == good
+    assert dmhy.info_hash_of(f"magnet:?xt=urn:btih:{good[:-1]}&dn=x") is None  # one character lost
+    assert dmhy.info_hash_of(f"magnet:?xt=urn:btih:{good[:-1]}g&dn=x") is None  # a typo outside hex
+    assert dmhy.info_hash_of("magnet:?xt=urn:btih:7LOZN67XEUQNL7HIDMI7FL2ABPIZOMV1") is None  # 1 is not base32
