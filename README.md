@@ -48,7 +48,7 @@ Volumes in `docker-compose.yml`:
 |---|---|
 | `/media` | your library (the Sonarr-style show folders) |
 | `/downloads` | torrents while they download and seed |
-| `/config` | app state outside the database |
+| `/data` | covers and posters as WebP under `images/` (safe to delete: they download again) |
 
 Port 6881 (TCP and UDP) is the torrent port. `PUID`/`PGID` set the owner of the files AutoAnime writes.
 

@@ -240,3 +240,16 @@ async def test_a_new_name_already_taken_is_not_overwritten(session, sites, media
     await queue.refresh_due_shows()
     await session.refresh(ep9)
     assert ep9.file_path == str(old) and old.exists() and taken.read_bytes() == b"other"
+
+
+async def test_a_failed_fetch_logs_the_status_but_never_the_key(session, sites, monkeypatch, caplog):
+    await tracked(session)
+    request = httpx.Request("GET", "https://api.themoviedb.org/3/tv/283692?api_key=SECRETKEY123&language=zh-TW")
+    cause = httpx.HTTPStatusError(f"Client error '404 Not Found' for url '{request.url}'", request=request,
+                                  response=httpx.Response(404, request=request))
+
+    async def details(tmdb_id):
+        raise tmdb.TmdbError(str(cause)) from cause
+    monkeypatch.setattr(tmdb, "details", details)
+    assert await queue.refresh_due_shows() == 0
+    assert "SECRETKEY123" not in caplog.text and "404" in caplog.text

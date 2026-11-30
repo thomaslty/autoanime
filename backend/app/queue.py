@@ -271,7 +271,9 @@ async def refresh_due_shows(limit: int = 20) -> int:
                 tvdb_id = anime.tvdb_id or show.tvdb_id
                 series = await tvdb.series(tvdb_id) if tvdb_id else None
             except (tmdb.TmdbError, tvdb.TvdbError) as e:
-                log.warning("fetching show %s again failed: %s", anime_id, e)
+                # Never the error text: httpx puts the whole address in it, TMDB's api_key included.
+                status = getattr(getattr(e.__cause__, "response", None), "status_code", None)
+                log.warning("fetching show %s again failed: %s, %s", anime_id, e.code, status or type(e.__cause__).__name__)
                 continue
             await session.refresh(anime)  # you may have renamed it while the sites answered
             await catalog.refresh_anime(session, anime, show, series)
