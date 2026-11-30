@@ -18,7 +18,7 @@ import { formatAgo, formatBytes, formatEta, formatRate, pad2 } from "@/lib/forma
 import { cn } from "@/lib/utils"
 
 const GROUPS = {
-  active: ["metadata", "downloading", "paused", "error"],
+  active: ["metadata", "queued", "downloading", "paused", "error"],
   seeding: ["seeding"],
   finished: ["finished"],
   error: ["error"],
@@ -26,6 +26,7 @@ const GROUPS = {
 
 const STATE_CLS = {
   metadata: "text-muted-foreground",
+  queued: "text-muted-foreground",
   downloading: "text-blue-700 dark:text-blue-300",
   paused: "text-muted-foreground",
   seeding: "text-emerald-700 dark:text-emerald-400",
