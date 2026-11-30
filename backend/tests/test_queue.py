@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import UTC, date, datetime
 
 import pytest
@@ -7,8 +8,8 @@ from sqlalchemy import func, select
 from app import queue
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import AnimeEpisode, AnimeSeasonLink, AnimeSeasonRelease, Torrent
-from app.services import catalog, downloads
+from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Torrent
+from app.services import catalog, downloads, library
 from app.services.engine import engine
 from app.services.tvdb import TvdbEpisode
 from tests.feed_server import FeedServer, rss
@@ -133,3 +134,136 @@ async def test_the_resume_data_saved_at_shutdown_is_in_the_database_when_stop_re
             task.cancel()
     async with SessionLocal() as session:
         assert (await session.get(Torrent, torrent_id)).fastresume == b"saved at shutdown"
+
+
+async def download_until_importing(stack):
+    link_id, folder = await show(stack.url("/rss.xml"))
+    await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+    for _ in range(200):
+        await run_worker()
+        async with SessionLocal() as session:
+            ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        if ep.anime_episode_state_code in ("importing", "in_library"):
+            return ep, folder
+        await asyncio.sleep(0.25)
+    raise AssertionError(f"episode 1 stuck at {ep.anime_episode_state_code}")
+
+
+async def test_an_import_never_copies_into_an_empty_library_while_the_database_has_files(stack, tmp_path):
+    link_id, folder = await show(stack.url("/rss.xml"))
+    async with SessionLocal() as session:
+        ep2 = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 2))
+        ep2.anime_episode_state_code, ep2.file_path = "in_library", f"{folder}/Season 01/ep2.mp4"
+        await session.commit()
+    await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+    for _ in range(200):
+        await run_worker()
+        async with SessionLocal() as session:
+            ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        if ep.anime_episode_state_code not in ("wanted", "queued", "downloading"):
+            break
+        await asyncio.sleep(0.25)
+    assert ep.anime_episode_state_code == "importing"
+    assert list((tmp_path / "media").iterdir()) == []  # the unmounted share stays empty
+
+
+async def test_the_copy_into_the_library_leaves_the_app_answering(stack, monkeypatch):
+    original = library.copy_in
+    ticks, during_copy = 0, []
+
+    def slow_copy(source, dest):
+        before = ticks
+        time.sleep(1)
+        during_copy.append(ticks - before)
+        return original(source, dest)
+
+    monkeypatch.setattr(library, "copy_in", slow_copy)
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            ticks += 1
+            await asyncio.sleep(0.05)
+
+    running = asyncio.create_task(ticker())
+    try:
+        ep, _ = await download_until_importing(stack)
+        for _ in range(20):
+            if during_copy:
+                break
+            await run_worker()
+    finally:
+        running.cancel()
+    assert during_copy and during_copy[0] >= 10  # a 1-second copy on the event loop would allow 0
+
+
+async def test_an_aired_episode_with_a_release_downloads_in_auto_mode(stack):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    async with SessionLocal() as session:
+        link = await session.get(AnimeSeasonLink, link_id)
+        season = await session.get(AnimeSeason, link.anime_season_id)
+        season.download_mode_code = "auto"
+        ep2 = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 2))
+        release = AnimeSeasonRelease(anime_season_id=season.id, anime_season_link_id=link.id, anime_episode_id=ep2.id,
+                                     release_source_code="rss", title=TITLE.replace(" 01 ", " 02 "), info_hash="b" * 40,
+                                     published_time=datetime.now(UTC))
+        session.add(release)
+        await session.flush()
+        ep2.anime_season_release_id, ep2.air_date = release.id, date.today()  # posted the night before its air date
+        await session.commit()
+        ep2_id = ep2.id
+    await queue.tick_aired(timestamp=0)
+    async with SessionLocal() as session:
+        assert (await session.get(AnimeEpisode, ep2_id)).anime_episode_state_code == "queued"
+    jobs = list(await queue.proc_app.job_manager.list_jobs_async(task="download_episode"))
+    assert [j.task_kwargs["episode_id"] for j in jobs] == [ep2_id]
+
+
+async def test_download_again_on_a_removed_episode_whose_torrent_still_seeds_imports_the_copy(stack):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    async with SessionLocal() as session:
+        link = await session.get(AnimeSeasonLink, link_id)
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        seeding = AnimeSeasonRelease(anime_season_id=link.anime_season_id, release_source_code="rss", title=TITLE,
+                                     info_hash="c" * 40, magnet_uri="magnet:?xt=urn:btih:" + "c" * 40, published_time=datetime.now(UTC))
+        session.add(seeding)
+        await session.flush()
+        t = Torrent(anime_season_release_id=seeding.id, torrent_state_code="seeding", save_path="/downloads")
+        session.add(t)
+        ep.anime_season_release_id, ep.anime_episode_state_code = seeding.id, "removed"
+        await session.commit()
+        await downloads.start_download(session, ep)
+        assert ep.anime_episode_state_code == "importing"
+        torrent_id = t.id
+    jobs = list(await queue.proc_app.job_manager.list_jobs_async(task="import_episode"))
+    assert [j.task_kwargs["torrent_id"] for j in jobs] == [torrent_id]
+
+
+async def test_download_again_after_seeding_ended_starts_a_fresh_torrent(stack):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    async with SessionLocal() as session:
+        link = await session.get(AnimeSeasonLink, link_id)
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        release = AnimeSeasonRelease(anime_season_id=link.anime_season_id, release_source_code="rss", title=TITLE,
+                                     info_hash="d" * 40, magnet_uri="magnet:?xt=urn:btih:" + "d" * 40, published_time=datetime.now(UTC))
+        session.add(release)
+        await session.flush()
+        old = Torrent(anime_season_release_id=release.id, torrent_state_code="finished", save_path="/downloads", copy_deleted=True)
+        session.add(old)
+        ep.anime_season_release_id, ep.anime_episode_state_code = release.id, "removed"
+        await session.commit()
+        old_id = old.id
+        fresh = await downloads.start_download(session, ep)
+        assert fresh.id != old_id and fresh.torrent_state_code == "metadata"
+        assert ep.anime_episode_state_code == "downloading"
+        assert await session.get(Torrent, old_id) is None
+
+
+async def test_a_job_left_doing_by_a_crashed_process_comes_back_within_a_minute(stack, db):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    job_id = await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+    worker = db.execute("INSERT INTO procrastinate_workers (last_heartbeat) VALUES (now() - interval '40 seconds') RETURNING id").fetchone()[0]
+    db.execute("UPDATE procrastinate_jobs SET status = 'doing', worker_id = %s WHERE id = %s", (worker, job_id))
+    assert await queue.tick_stalled(timestamp=0) == 1
+    job = list(await queue.proc_app.job_manager.list_jobs_async(id=job_id))[0]
+    assert job.status == "todo"

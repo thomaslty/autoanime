@@ -15,7 +15,7 @@ import procrastinate
 from procrastinate import RetryStrategy
 from sqlalchemy import select
 
-from app.api.shapes import publish_episode
+from app.api.shapes import library_offline, publish_episode
 from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
@@ -149,11 +149,14 @@ async def import_episode(context, torrent_id: int) -> str | None:
         if picked is None:
             _remember_error(context, "copy_failed", path=t.save_path)
             raise RuntimeError("no video file in torrent")
+        if await library_offline(session):
+            _remember_error(context, "library_unreachable", path=str(get_settings().library_dir))
+            raise library.LibraryUnreachable(str(get_settings().library_dir))
         source = Path(t.save_path) / picked[0]
         dest = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title],
                                     library.quality_of(release.title), source.suffix)
         try:
-            size = library.copy_in(source, dest)
+            size = await asyncio.to_thread(library.copy_in, source, dest)
         except library.LibraryUnreachable:
             _remember_error(context, "library_unreachable", path=str(get_settings().library_dir))
             raise
@@ -192,9 +195,11 @@ async def tick_feeds(timestamp: int) -> int:
 @proc_app.task(name="tick_aired", queue="match", queueing_lock="tick_aired")
 async def tick_aired(timestamp: int) -> int:
     async with SessionLocal() as session:
-        n = await catalog.mark_aired(session)
+        queued = await catalog.mark_aired(session)
         await session.commit()
-    return n
+    for episode_id in queued:
+        await defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
+    return len(queued)
 
 
 @proc_app.periodic(cron="* * * * *", periodic_id="seeding")
@@ -226,6 +231,13 @@ async def tick_seeding(timestamp: int) -> int:
         for t in done:
             await downloads.publish_torrent(session, t)
     return stopped
+
+
+@proc_app.periodic(cron="* * * * *", periodic_id="stalled")
+@proc_app.task(name="tick_stalled", queue="match", queueing_lock="tick_stalled")
+async def tick_stalled(timestamp: int) -> int:
+    """Jobs left running by a process that died come back within a minute, even after a quick restart."""
+    return await retry_stalled_jobs()
 
 
 @proc_app.periodic(cron="*/15 * * * *", periodic_id="library")

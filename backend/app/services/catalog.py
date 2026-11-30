@@ -67,10 +67,18 @@ async def refresh_episodes(session: AsyncSession, season: AnimeSeason, episodes:
     await session.flush()
 
 
-async def mark_aired(session: AsyncSession) -> int:
-    """not_aired → wanted once the air date has come."""
-    rows = (await session.scalars(select(AnimeEpisode).where(
+async def mark_aired(session: AsyncSession) -> list[int]:
+    """not_aired → wanted once the air date has come; one whose release came early is queued in auto mode, available in manual.
+    Returns the episodes to download."""
+    rows = (await session.execute(select(AnimeEpisode, AnimeSeason.download_mode_code).join(AnimeSeason).where(
         AnimeEpisode.anime_episode_state_code == "not_aired", AnimeEpisode.air_date <= today()))).all()
-    for ep in rows:
-        ep.anime_episode_state_code = "available" if ep.anime_season_release_id else "wanted"
-    return len(rows)
+    queued = []
+    for ep, mode in rows:
+        if not ep.anime_season_release_id:
+            ep.anime_episode_state_code = "wanted"
+        elif mode == "auto":
+            ep.anime_episode_state_code = "queued"
+            queued.append(ep.id)
+        else:
+            ep.anime_episode_state_code = "available"
+    return queued
