@@ -265,3 +265,18 @@ async def test_pasting_a_new_link_url_shows_its_keyword(api, feeds):
     pasted = feeds.url("/ani.xml") + "?keyword=ani+%E5%A4%AA%E7%A9%BA%E8%88%B9"
     season = (await api.patch(f"/api/links/{link['id']}", json={"url": pasted, "filter": ANI_FILTER})).json()
     assert season["links"][0]["url"] == pasted and season["links"][0]["keyword"] == "ani 太空船"
+
+
+async def test_a_magnet_libtorrent_refuses_keeps_the_episode_file(api, feeds, media):
+    await track(api, feeds)
+    file = media / "Show (2026) [tvdb-459942]" / "Season 01" / "ep1.mp4"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"x" * 10)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(file), 10
+        await session.commit()
+    pasted = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111。"  # copied from a chat line ending in a full stop
+    r = await api.put(f"/api/episodes/{ep.id}/release", json={"magnet": pasted})
+    assert r.status_code == 400 and r.json()["code"] == "invalid_magnet"
+    assert file.exists()

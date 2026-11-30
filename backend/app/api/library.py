@@ -511,6 +511,11 @@ async def set_episode_release(episode_id: int, request: Request, session: AsyncS
             return out
         magnet = (body.get("magnet") or "").strip()
         info_hash = dmhy.info_hash_of(magnet) if magnet.startswith("magnet:?") else None
+        try:
+            import libtorrent as lt
+            lt.parse_magnet_uri(magnet)  # libtorrent must accept it before the old release and file go
+        except Exception:
+            info_hash = None
         if not info_hash:
             raise ApiError("invalid_magnet")
         import urllib.parse
