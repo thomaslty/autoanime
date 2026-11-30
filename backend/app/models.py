@@ -101,12 +101,63 @@ class Anime(Base):
     poster_url: Mapped[str | None] = mapped_column(Text)
     anime_status_code: Mapped[str] = mapped_column(ForeignKey("anime_status.code"))
     library_folder: Mapped[str] = mapped_column(Text, unique=True)
+    # NULL until the hourly tick fetches the show again from TMDB and TheTVDB.
+    last_fetched_time: Mapped[datetime | None] = mapped_column(TZ)
+    # A Chinese name you typed is never overwritten by a later fetch.
+    name_zh_set_by_user: Mapped[bool] = mapped_column(Boolean, server_default="false")
     created_time: Mapped[datetime] = created()
     updated_time: Mapped[datetime] = updated()
 
     seasons: Mapped[list["AnimeSeason"]] = relationship(
         back_populates="anime", order_by="AnimeSeason.season_number", cascade="all, delete-orphan", passive_deletes=True
     )
+
+
+class AnimeAlias(Base):
+    """Other names of a show from TheTVDB and TMDB, for the release finder's search."""
+    __tablename__ = "anime_alias"
+    __table_args__ = (UniqueConstraint("anime_id", "name"),)
+    id: Mapped[int] = pk()
+    anime_id: Mapped[int] = mapped_column(ForeignKey("anime.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(Text)
+    created_time: Mapped[datetime] = created()
+
+
+class BangumiSeason(Base):
+    """One Schedule season fetched from Bangumi; updated_time is the last successful fetch."""
+    __tablename__ = "bangumi_season"
+    __table_args__ = (UniqueConstraint("year", "month"),)
+    id: Mapped[int] = pk()
+    year: Mapped[int] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class BangumiSubject(Base):
+    """One Bangumi show; the key is Bangumi's own subject id."""
+    __tablename__ = "bangumi_subject"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    name_zh: Mapped[str] = mapped_column(Text)
+    name_ja: Mapped[str] = mapped_column(Text)
+    air_weekday: Mapped[int | None] = mapped_column(Integer)
+    premiere_date: Mapped[date | None]
+    score: Mapped[Decimal | None] = mapped_column(Numeric(3, 1))
+    cover_path: Mapped[str | None] = mapped_column(Text)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class BangumiSeasonSubject(Base):
+    """Which shows are on which season's Schedule page, in Bangumi's order."""
+    __tablename__ = "bangumi_season_subject"
+    __table_args__ = (UniqueConstraint("bangumi_season_id", "bangumi_subject_id"),)
+    id: Mapped[int] = pk()
+    bangumi_season_id: Mapped[int] = mapped_column(ForeignKey("bangumi_season.id", ondelete="CASCADE"))
+    bangumi_subject_id: Mapped[int] = mapped_column(ForeignKey("bangumi_subject.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
 
 
 class AnimeSeason(Base):
@@ -117,7 +168,10 @@ class AnimeSeason(Base):
     season_number: Mapped[int] = mapped_column(Integer)
     download_mode_code: Mapped[str] = mapped_column(ForeignKey("anime_season_download_mode.code"))
     episode_offset: Mapped[int] = mapped_column(Integer, server_default="0")
-    bangumi_subject_id: Mapped[int | None] = mapped_column(Integer)
+    bangumi_subject_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bangumi_subject.id", ondelete="SET NULL", name="fk_anime_season_bangumi_subject"))
+    # Episodes in all earlier TheTVDB seasons, for the finder's absolute numbering.
+    previous_episode_count: Mapped[int] = mapped_column(Integer, server_default="0")
     last_checked_time: Mapped[datetime | None] = mapped_column(TZ)
     created_time: Mapped[datetime] = created()
     updated_time: Mapped[datetime] = updated()
