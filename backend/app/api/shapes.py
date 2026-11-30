@@ -1,0 +1,216 @@
+"""The JSON the screens read, in the shapes of mockup/autoanime-revamp/src/api/mock.js (camelCase)."""
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (
+    Anime,
+    AnimeEpisode,
+    AnimeEpisodeEvent,
+    AnimeSeason,
+    AnimeSeasonLink,
+    AnimeSeasonRelease,
+    Subgroup,
+    Torrent,
+)
+from app.services import library, titles
+from app.services.engine import engine
+
+
+class ApiError(HTTPException):
+    def __init__(self, code: str, status: int = 400, **detail):
+        super().__init__(status_code=status, detail={"code": code, "detail": detail})
+
+
+def iso(value: datetime | date | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def hue_of(n: int) -> int:
+    return (n * 47) % 360
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def group_name(g: Subgroup | None, fallback: str | None = None) -> str:
+    if g is None:
+        return fallback or "自訂"
+    return g.name or f"dmhy team {g.dmhy_team_id}"
+
+
+def release_json(r: AnimeSeasonRelease, episode_number: int | None, groups: dict[int, Subgroup]) -> dict:
+    g = groups.get(r.subgroup_id) if r.subgroup_id else None
+    raw = titles.group_of(r.title)
+    return {"id": r.id, "linkId": r.anime_season_link_id, "group": group_name(g, raw or ("手動" if r.release_source_code in ("magnet", "torrent") else None)),
+            "title": r.title, "episode": episode_number, "rssNumber": r.rss_episode_number, "infoHash": r.info_hash,
+            "sizeBytes": r.size_bytes, "pubDate": iso(r.published_time), "source": r.release_source_code}
+
+
+def link_error(link: AnimeSeasonLink) -> dict | None:
+    if not link.error_reason_code:
+        return None
+    detail = {"status": link.error_http_status_number} if link.error_http_status_number else {}
+    return {"code": link.error_reason_code, "detail": detail}
+
+
+def torrent_error(t: Torrent | None) -> dict | None:
+    if t is None or not t.error_reason_code:
+        return None
+    from app.config import get_settings
+    return {"code": t.error_reason_code, "detail": {"path": str(get_settings().downloads_dir), "message": t.error_message}}
+
+
+class SeasonData:
+    """Everything one season's screens need, loaded in a few queries."""
+
+    def __init__(self, season: AnimeSeason, episodes, links, releases, torrents, events, groups):
+        self.season, self.episodes, self.links, self.releases = season, episodes, links, releases
+        self.torrents = torrents  # release id → Torrent
+        self.events = events      # episode id → [event]
+        self.groups = groups
+
+
+async def load_groups(session: AsyncSession) -> dict[int, Subgroup]:
+    return {g.id: g for g in (await session.scalars(select(Subgroup))).all()}
+
+
+async def load_seasons(session: AsyncSession, season_ids: list[int], groups=None) -> dict[int, SeasonData]:
+    if not season_ids:
+        return {}
+    groups = groups if groups is not None else await load_groups(session)
+    seasons = {s.id: s for s in (await session.scalars(select(AnimeSeason).where(AnimeSeason.id.in_(season_ids)))).all()}
+    eps, links, rels = defaultdict(list), defaultdict(list), defaultdict(list)
+    for e in (await session.scalars(select(AnimeEpisode).where(AnimeEpisode.anime_season_id.in_(season_ids)).order_by(AnimeEpisode.episode_number))).all():
+        eps[e.anime_season_id].append(e)
+    for l in (await session.scalars(select(AnimeSeasonLink).where(AnimeSeasonLink.anime_season_id.in_(season_ids)).order_by(AnimeSeasonLink.position))).all():
+        links[l.anime_season_id].append(l)
+    all_rels = (await session.scalars(select(AnimeSeasonRelease).where(AnimeSeasonRelease.anime_season_id.in_(season_ids)))).all()
+    for r in all_rels:
+        rels[r.anime_season_id].append(r)
+    rel_ids = [r.id for r in all_rels]
+    torrents = {t.anime_season_release_id: t for t in (await session.scalars(select(Torrent).where(Torrent.anime_season_release_id.in_(rel_ids)))).all()} if rel_ids else {}
+    ep_ids = [e.id for v in eps.values() for e in v]
+    events = defaultdict(list)
+    if ep_ids:
+        for ev in (await session.scalars(select(AnimeEpisodeEvent).where(AnimeEpisodeEvent.anime_episode_id.in_(ep_ids)).order_by(AnimeEpisodeEvent.created_time))).all():
+            events[ev.anime_episode_id].append(ev)
+    return {sid: SeasonData(seasons[sid], eps[sid], links[sid], rels[sid], torrents, events, groups) for sid in season_ids if sid in seasons}
+
+
+def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict:
+    by_id = {r.id: r for r in d.releases}
+    rel = by_id.get(ep.anime_season_release_id)
+    t = d.torrents.get(rel.id) if rel else None
+    st = engine.status(t.id) if t else None
+    state = ep.anime_episode_state_code
+    if library_offline and state in ("in_library", "removed"):
+        state = "unknown"
+    alternatives = sum(1 for r in d.releases if r.anime_episode_id == ep.id and r.id != ep.anime_season_release_id)
+    progress = (st.progress if st else float(t.progress)) if t else (1 if state == "in_library" else 0)
+    return {
+        "id": ep.id, "seasonId": ep.anime_season_id, "number": ep.episode_number, "title": ep.title,
+        "rssNumber": ep.episode_number + d.season.episode_offset, "airDate": iso(ep.air_date), "state": state,
+        "releaseId": ep.anime_season_release_id, "torrentId": t.id if t else None,
+        "file": {"path": ep.file_path, "sizeBytes": ep.file_size_bytes} if ep.file_path else None,
+        "error": torrent_error(t) if state == "failed" else None,
+        "history": [{"at": iso(ev.created_time), "kind": ev.anime_episode_event_type_code, "detail": ev.description} for ev in d.events.get(ep.id, [])],
+        "release": release_json(rel, ep.episode_number, d.groups) if rel else None,
+        "alternativesCount": alternatives, "progress": progress,
+        "downRate": st.down_rate if st and st.state == "downloading" else 0,
+    }
+
+
+def summary_json(d: SeasonData, today: date | None = None) -> dict:
+    today = today or date.today()
+    eps = d.episodes
+    aired = [e for e in eps if e.anime_episode_state_code != "not_aired"]
+    owned = sum(1 for e in eps if e.anime_episode_state_code == "in_library")
+    nxt = next((e for e in eps if e.anime_episode_state_code == "not_aired"), None)
+    attention = None
+    if any(l.error_reason_code for l in d.links):
+        attention = {"code": "feed_error"}
+    elif any(e.anime_episode_state_code == "failed" for e in eps):
+        attention = {"code": "download_failed"}
+    elif d.season.download_mode_code == "auto" and not d.links and any(e.anime_episode_state_code == "wanted" for e in eps):
+        attention = {"code": "no_link"}
+    elif d.season.download_mode_code == "auto" and d.links:
+        late = next((e for e in eps if e.anime_episode_state_code == "wanted" and e.air_date and (today - e.air_date).days > 2), None)
+        if late:
+            attention = {"code": "no_match", "detail": {"episode": late.episode_number}}
+    return {"aired": len(aired), "owned": owned, "total": len(eps),
+            "downloading": sum(1 for e in eps if e.anime_episode_state_code in ("downloading", "queued", "importing")),
+            "nextEpisode": {"number": nxt.episode_number, "airDate": iso(nxt.air_date)} if nxt else None, "attention": attention}
+
+
+def link_json(d: SeasonData, link: AnimeSeasonLink) -> dict:
+    g = d.groups.get(link.subgroup_id) if link.subgroup_id else None
+    items = [r for r in d.releases if r.anime_season_link_id == link.id]
+    return {"id": link.id, "position": link.position, "url": link.url, "keyword": link.keyword, "group": group_name(g),
+            "teamId": g.dmhy_team_id if g else None, "filter": link.episode_filter,
+            "status": "error" if link.error_reason_code else "ok", "lastFetchedAt": iso(link.last_fetched_time),
+            "itemCount": len(items), "matchedCount": sum(1 for r in items if r.anime_episode_id), "error": link_error(link)}
+
+
+def season_json(d: SeasonData, library_offline: bool, suggested_offset: int | None = None) -> dict:
+    s = d.season
+    packs = []
+    for r in d.releases:
+        p = titles.parse(r.title)
+        if p.is_pack:
+            g = d.groups.get(r.subgroup_id) if r.subgroup_id else None
+            packs.append({"id": r.id, "title": r.title, "group": group_name(g, p.group), "range": list(p.episode_range),
+                          "sizeBytes": r.size_bytes, "pubDate": iso(r.published_time)})
+    premiere = min((e.air_date for e in d.episodes if e.air_date), default=None)
+    return {"id": s.id, "animeId": s.anime_id, "number": s.season_number, "episodeCount": len(d.episodes),
+            "premiere": iso(premiere), "mode": s.download_mode_code, "offset": s.episode_offset,
+            "offsetSuggested": s.episode_offset if suggested_offset is None else suggested_offset,
+            "lastCheckedAt": iso(s.last_checked_time), "links": [link_json(d, l) for l in d.links], "packs": packs,
+            "summary": summary_json(d), "episodes": [episode_json(d, e, library_offline) for e in d.episodes]}
+
+
+def airing_of(anime: Anime, seasons: list[SeasonData]) -> str:
+    eps = [e for d in seasons for e in d.episodes]
+    if not any(e.anime_episode_state_code != "not_aired" for e in eps):
+        return "upcoming"
+    for d in seasons:
+        states = {e.anime_episode_state_code for e in d.episodes}
+        if "not_aired" in states and states - {"not_aired"}:
+            return "airing"
+    return "ended" if anime.anime_status_code == "ended" else "between"
+
+
+def files_of(seasons: list[SeasonData]) -> dict:
+    eps = [e for d in seasons for e in d.episodes if e.anime_episode_state_code not in ("not_aired", "skipped")]
+    owned = sum(1 for e in eps if e.anime_episode_state_code == "in_library")
+    downloading = sum(1 for e in eps if e.anime_episode_state_code in ("downloading", "queued", "importing"))
+    missing = len(eps) - owned - downloading
+    state = None if not eps else "missing" if missing > 0 else "downloading" if downloading else "complete"
+    return {"aired": len(eps), "owned": owned, "downloading": downloading, "missing": missing, "state": state}
+
+
+def anime_fields(a: Anime) -> dict:
+    return {"id": a.id, "tmdbId": a.tmdb_id, "tvdbId": a.tvdb_id, "nameZh": a.name_zh, "nameOriginal": a.name_original,
+            "nameEn": a.name_en, "year": a.first_air_year, "hue": hue_of(a.id), "posterUrl": a.poster_url,
+            "status": a.anime_status_code, "folder": a.library_folder, "overview": a.overview}
+
+
+def card_json(a: Anime, seasons: list[SeasonData]) -> dict:
+    latest = seasons[-1] if seasons else None
+    return {**anime_fields(a), "airing": airing_of(a, seasons), "files": files_of(seasons),
+            "mode": latest.season.download_mode_code if latest else "manual", "seasonCount": len(seasons),
+            "latestSeason": latest.season.season_number if latest else None,
+            "summary": summary_json(latest) if latest else {"aired": 0, "owned": 0, "total": 0, "downloading": 0, "nextEpisode": None, "attention": None}}
+
+
+async def library_offline(session: AsyncSession) -> bool:
+    has_files = await session.scalar(select(func.count()).select_from(AnimeEpisode).where(AnimeEpisode.anime_episode_state_code == "in_library"))
+    return not library.root_reachable(expect_files=bool(has_files))
+
+
+def seeding_ends_at(t: Torrent, days: int) -> str | None:
+    return iso(t.seed_start_time + timedelta(days=days)) if t.seed_start_time else None

@@ -1,0 +1,594 @@
+"""My Anime, the detail page, seasons, links and episodes; tracking; TMDB search; the release finder."""
+import asyncio
+from datetime import date
+
+from fastapi import APIRouter, Depends, Request, UploadFile
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import queue
+from app.api.shapes import (
+    ApiError,
+    anime_fields,
+    card_json,
+    episode_json,
+    hue_of,
+    library_offline,
+    load_groups,
+    load_seasons,
+    release_json,
+    season_json,
+)
+from app.db import get_session
+from app.events import hub
+from app.models import (
+    Anime,
+    AnimeEpisode,
+    AnimeEpisodeEvent,
+    AnimeSeason,
+    AnimeSeasonLink,
+    AnimeSeasonRelease,
+    Subgroup,
+    Torrent,
+)
+from app.services import catalog, dmhy, finder, library, matcher, settings_row, subgroups, titles, tmdb, tvdb
+
+router = APIRouter(prefix="/api")
+ROWS = ("airing", "files", "mode", "year")
+SHOWN_YEARS = 6
+
+
+# --- library ------------------------------------------------------------------------
+
+async def _cards(session: AsyncSession) -> list[dict]:
+    animes = (await session.scalars(select(Anime))).all()
+    seasons = (await session.scalars(select(AnimeSeason).order_by(AnimeSeason.season_number))).all()
+    data = await load_seasons(session, [s.id for s in seasons])
+    by_anime: dict[int, list] = {}
+    for s in seasons:
+        by_anime.setdefault(s.anime_id, []).append(data[s.id])
+    return [card_json(a, by_anime.get(a.id, [])) for a in sorted(animes, key=lambda a: -a.id)]
+
+
+@router.get("/anime")
+async def list_anime(airing: str = "all", files: str = "all", mode: str = "all", year: str = "all", q: str = "",
+                     session: AsyncSession = Depends(get_session)):
+    cards = await _cards(session)
+    total = len(cards)
+    years = sorted({c["year"] for c in cards}, reverse=True)
+    cutoff = years[min(len(years), SHOWN_YEARS) - 1] if years else 0
+    picked = {"airing": airing, "files": files, "mode": mode, "year": year}
+
+    def value(card, row):
+        if row == "files":
+            return card["files"]["state"]
+        if row == "year":
+            return str(card["year"]) if card["year"] >= cutoff else "older"
+        return card[row]
+
+    if q.strip():
+        s = q.strip().lower()
+        cards = [c for c in cards if any(s in (n or "").lower() for n in (c["nameZh"], c["nameOriginal"], c["nameEn"]))]
+
+    def matches(card, except_row=None):
+        return all(r == except_row or picked[r] == "all" or value(card, r) == picked[r] for r in ROWS)
+
+    facets = {}
+    for row in ROWS:
+        counts = {"all": 0}
+        for c in cards:
+            if matches(c, row):
+                counts["all"] += 1
+                v = value(c, row)
+                if v:
+                    counts[v] = counts.get(v, 0) + 1
+        facets[row] = counts
+    return {"items": [c for c in cards if matches(c)], "total": total,
+            "years": [str(y) for y in years[:SHOWN_YEARS]] + (["older"] if len(years) > SHOWN_YEARS else []), "facets": facets}
+
+
+async def _anime(session: AsyncSession, anime_id: int) -> Anime:
+    a = await session.get(Anime, anime_id)
+    if a is None:
+        raise ApiError("not_found", 404)
+    return a
+
+
+@router.get("/anime/{anime_id}")
+async def get_anime(anime_id: int, session: AsyncSession = Depends(get_session)):
+    a = await _anime(session, anime_id)
+    seasons = (await session.scalars(select(AnimeSeason).where(AnimeSeason.anime_id == a.id).order_by(AnimeSeason.season_number))).all()
+    data = await load_seasons(session, [s.id for s in seasons])
+    offline = await library_offline(session)
+    from app.api.shapes import airing_of
+    return {**anime_fields(a), "airing": airing_of(a, list(data.values())),
+            "seasons": [season_json(data[s.id], offline) for s in seasons], "libraryOffline": offline}
+
+
+class AnimePatch(BaseModel):
+    nameZh: str | None = None
+
+
+@router.patch("/anime/{anime_id}")
+async def update_anime(anime_id: int, body: AnimePatch, session: AsyncSession = Depends(get_session)):
+    a = await _anime(session, anime_id)
+    if body.nameZh and body.nameZh.strip():
+        a.name_zh = body.nameZh.strip()
+    await session.commit()
+    return next(c for c in await _cards(session) if c["id"] == a.id)
+
+
+# --- TMDB search and track ----------------------------------------------------------
+
+async def _candidate(show: tmdb.TmdbShow, library_ids: dict[int, int]) -> dict:
+    full = await tmdb.details(show.tmdb_id)
+    seasons, tvdb_name, status = [], None, "continuing"
+    if full.tvdb_id:
+        try:
+            series = await tvdb.series(full.tvdb_id)
+            seasons = [{"number": n, "episodeCount": len(series.season(n)),
+                        "airDate": next((e.air_date.isoformat() for e in series.season(n) if e.air_date), None)}
+                       for n in series.season_numbers]
+            tvdb_name = library.sonarr_clean(series.name_en or series.name)
+            status = series.status
+        except tvdb.TvdbError:
+            pass
+    return {"tmdbId": full.tmdb_id, "tvdbId": full.tvdb_id, "tvdbName": tvdb_name or library.sonarr_clean(full.name_en or full.name_original),
+            "nameZh": full.name_zh, "nameOriginal": full.name_original, "nameEn": full.name_en, "firstAirYear": full.first_air_year,
+            "overview": full.overview, "posterUrl": full.poster_url, "hue": hue_of(full.tmdb_id), "seasons": seasons,
+            "status": status, "inLibrary": library_ids.get(full.tmdb_id)}
+
+
+async def library_ids(session: AsyncSession) -> dict[int, int]:
+    return {t: i for t, i in (await session.execute(select(Anime.tmdb_id, Anime.id))).all()}
+
+
+@router.get("/tmdb/search")
+async def search_tmdb(q: str, session: AsyncSession = Depends(get_session)):
+    if not q.strip():
+        return []
+    try:
+        shows = (await tmdb.search(q.strip()))[:8]
+        ids = await library_ids(session)
+        return list(await asyncio.gather(*(_candidate(s, ids) for s in shows)))
+    except tmdb.TmdbError:
+        raise ApiError("tmdb_unreachable", 502)
+
+
+class LinkIn(BaseModel):
+    url: str
+    keyword: str = ""
+    group: str | None = None
+    teamId: int | None = None
+    filter: str
+
+
+class TrackIn(BaseModel):
+    tmdbId: int
+    tvdbId: int | None = None
+    nameZh: str | None = None
+    seasonNumber: int = 1
+    mode: str = "auto"
+    offset: int = 0
+    backfill: bool = True
+    bangumiId: int | None = None
+    link: LinkIn | None = None
+
+
+async def _subgroup_for(session: AsyncSession, name: str | None, team_id: int | None) -> Subgroup | None:
+    groups = await subgroups.ordered(session)
+    if team_id:
+        g = next((g for g in groups if g.dmhy_team_id == team_id), None)
+        if g:
+            return g
+    if name:
+        from app.services.names import normalize
+        return next((g for g in groups if g.name and normalize(g.name) == normalize(name)), None)
+    return None
+
+
+async def _add_link(session: AsyncSession, season: AnimeSeason, link: LinkIn) -> AnimeSeasonLink:
+    try:
+        titles.filter_to_regex(link.filter)
+    except titles.FilterError:
+        raise ApiError("filter_missing_ep")
+    position = (await session.scalar(select(func.max(AnimeSeasonLink.position)).where(AnimeSeasonLink.anime_season_id == season.id))) or 0
+    g = await _subgroup_for(session, link.group, link.teamId)
+    row = AnimeSeasonLink(anime_season_id=season.id, position=position + 1, url=link.url, keyword=link.keyword,
+                          subgroup_id=g.id if g else None, episode_filter=link.filter)
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def _fetch_now(session: AsyncSession, link: AnimeSeasonLink) -> None:
+    """Fetch one link inside the request, so the screen shows matches at once. A failure is left to the queue."""
+    try:
+        items = await dmhy.fetch(link.url)
+    except dmhy.FeedError as e:
+        link.error_reason_code, link.error_http_status_number = e.code, e.http_status
+        return
+    await matcher.store_items(session, link, items)
+    link.error_reason_code = link.error_http_status_number = None
+    link.last_fetched_time = queue.now()
+
+
+@router.post("/anime")
+async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session)):
+    try:
+        show = await tmdb.details(body.tmdbId)
+        tvdb_id = body.tvdbId or show.tvdb_id
+        series = await tvdb.series(tvdb_id) if tvdb_id else None
+    except tmdb.TmdbError:
+        raise ApiError("tmdb_unreachable", 502)
+    except tvdb.TvdbError:
+        raise ApiError("tvdb_unreachable", 502)
+    anime = await catalog.ensure_anime(
+        session, tmdb_id=show.tmdb_id, tvdb_id=tvdb_id, name_zh=body.nameZh or show.name_zh, name_original=show.name_original,
+        name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
+        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing")
+    episodes = series.season(body.seasonNumber) if series else []
+    season = await catalog.ensure_season(session, anime, body.seasonNumber, episodes, mode=body.mode, offset=body.offset,
+                                         bangumi_id=body.bangumiId)
+    link = await _add_link(session, season, body.link) if body.link else None
+    if link:
+        await _fetch_now(session, link)
+    queued = await matcher.choose_releases(session, season)
+    if body.mode == "auto" and not body.backfill:
+        # Aired episodes wait for you; only new ones download by themselves.
+        for ep in (await session.scalars(select(AnimeEpisode).where(AnimeEpisode.id.in_(queued)))).all():
+            ep.anime_episode_state_code = "available"
+        queued = []
+    await session.commit()
+    for episode_id in queued:
+        await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
+    if link:
+        hub.publish("season.updated", {"seasonId": season.id})
+    return {"animeId": anime.id, "seasonId": season.id, "queued": len(queued)}
+
+
+# --- the release finder -------------------------------------------------------------
+
+class FindIn(BaseModel):
+    tmdbId: int | None = None
+    tvdbId: int | None = None
+    nameZh: str
+    nameOriginal: str = ""
+    seasonNumber: int = 1
+    episodeCount: int = 12
+    premiere: date | None = None
+    previousSeasonEpisodes: int = 0
+    keywords: list[str] | None = None
+
+
+@router.post("/seasons/find-releases")
+async def find_releases(body: FindIn, session: AsyncSession = Depends(get_session)):
+    try:
+        if body.tmdbId:
+            q = await finder.season_query(body.tmdbId, body.seasonNumber, name_zh=body.nameZh, tvdb_id=body.tvdbId, keywords_=body.keywords)
+        else:
+            q = finder.SeasonQuery(name_zh=body.nameZh, name_original=body.nameOriginal, season_number=body.seasonNumber,
+                                   episode_count=body.episodeCount, premiere=body.premiere,
+                                   previous_season_episodes=body.previousSeasonEpisodes, keywords=body.keywords)
+        s = await settings_row.load(session)
+        return await finder.find_releases(q, await subgroups.ordered(session), s.llm_enabled)
+    except dmhy.FeedError:
+        raise ApiError("dmhy_unreachable", 502)
+    except (tmdb.TmdbError, tvdb.TvdbError):
+        raise ApiError("tmdb_unreachable", 502)
+
+
+class PreviewIn(BaseModel):
+    filter: str
+    offset: int = 0
+    sample: list[dict]
+
+
+@router.post("/seasons/preview-link")
+async def preview_link(body: PreviewIn):
+    try:
+        return finder.preview(body.filter, body.offset, body.sample)
+    except titles.FilterError:
+        raise ApiError("filter_missing_ep")
+
+
+# --- seasons and links --------------------------------------------------------------
+
+async def _season_out(session: AsyncSession, season_id: int) -> dict:
+    data = await load_seasons(session, [season_id])
+    if season_id not in data:
+        raise ApiError("not_found", 404)
+    return season_json(data[season_id], await library_offline(session))
+
+
+async def _season(session: AsyncSession, season_id: int) -> AnimeSeason:
+    s = await session.get(AnimeSeason, season_id)
+    if s is None:
+        raise ApiError("not_found", 404)
+    return s
+
+
+class SeasonPatch(BaseModel):
+    mode: str | None = None
+    offset: int | None = None
+
+
+@router.patch("/seasons/{season_id}")
+async def update_season(season_id: int, body: SeasonPatch, session: AsyncSession = Depends(get_session)):
+    season = await _season(session, season_id)
+    queued = []
+    if body.offset is not None and body.offset != season.episode_offset:
+        season.episode_offset = body.offset
+        await matcher.rematch_season(session, season)
+    if body.mode in ("auto", "manual") and body.mode != season.download_mode_code:
+        queued = await matcher.set_mode(session, season, body.mode)
+    queued += await matcher.choose_releases(session, season)
+    await session.commit()
+    for episode_id in queued:
+        await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
+    return await _season_out(session, season_id)
+
+
+@router.post("/seasons/{season_id}/links")
+async def add_season_link(season_id: int, body: LinkIn, session: AsyncSession = Depends(get_session)):
+    season = await _season(session, season_id)
+    link = await _add_link(session, season, body)
+    await _fetch_now(session, link)
+    queued = await matcher.choose_releases(session, season)
+    await session.commit()
+    for episode_id in queued:
+        await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
+    return await _season_out(session, season_id)
+
+
+class LinkPatch(BaseModel):
+    url: str | None = None
+    keyword: str | None = None
+    filter: str | None = None
+
+
+@router.patch("/links/{link_id}")
+async def update_season_link(link_id: int, body: LinkPatch, session: AsyncSession = Depends(get_session)):
+    link = await session.get(AnimeSeasonLink, link_id)
+    if link is None:
+        raise ApiError("not_found", 404)
+    if body.filter is not None:
+        try:
+            titles.filter_to_regex(body.filter)
+        except titles.FilterError:
+            raise ApiError("filter_missing_ep")
+        link.episode_filter = body.filter
+    if body.url:
+        link.url = body.url
+    if body.keyword is not None:
+        link.keyword = body.keyword
+    season = await _season(session, link.anime_season_id)
+    await matcher.rematch_season(session, season)
+    queued = await matcher.choose_releases(session, season)
+    await session.commit()
+    for episode_id in queued:
+        await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
+    return await _season_out(session, season.id)
+
+
+@router.delete("/links/{link_id}")
+async def remove_season_link(link_id: int, session: AsyncSession = Depends(get_session)):
+    """Releases already chosen stay chosen; nothing downloads again."""
+    link = await session.get(AnimeSeasonLink, link_id)
+    if link is None:
+        raise ApiError("not_found", 404)
+    season_id = link.anime_season_id
+    await session.delete(link)
+    await session.flush()
+    for i, l in enumerate((await session.scalars(select(AnimeSeasonLink).where(AnimeSeasonLink.anime_season_id == season_id).order_by(AnimeSeasonLink.position))).all(), 1):
+        l.position = i
+    await session.commit()
+    return await _season_out(session, season_id)
+
+
+class ReorderIn(BaseModel):
+    linkIds: list[int]
+
+
+@router.post("/seasons/{season_id}/links/reorder")
+async def reorder_season_links(season_id: int, body: ReorderIn, session: AsyncSession = Depends(get_session)):
+    await _season(session, season_id)
+    links = {l.id: l for l in (await session.scalars(select(AnimeSeasonLink).where(AnimeSeasonLink.anime_season_id == season_id))).all()}
+    for i, lid in enumerate([x for x in body.linkIds if x in links], 1):
+        links[lid].position = i
+    await session.commit()
+    return await _season_out(session, season_id)
+
+
+@router.post("/seasons/{season_id}/check")
+async def check_season_now(season_id: int, session: AsyncSession = Depends(get_session)):
+    season = await _season(session, season_id)
+    links = (await session.scalars(select(AnimeSeasonLink).where(AnimeSeasonLink.anime_season_id == season_id).order_by(AnimeSeasonLink.position))).all()
+    failed = None
+    for link in links:
+        await _fetch_now(session, link)
+        if link.error_reason_code and failed is None:
+            failed = link
+    season.last_checked_time = queue.now()
+    queued = await matcher.choose_releases(session, season)
+    await session.commit()
+    for episode_id in queued:
+        await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
+    if failed:
+        await queue.defer("fetch_feed", lock=f"fetch-{failed.id}", link_id=failed.id)
+        raise ApiError(failed.error_reason_code, 502, status=failed.error_http_status_number)
+    return await _season_out(session, season_id)
+
+
+# --- episodes -----------------------------------------------------------------------
+
+async def _episode(session: AsyncSession, episode_id: int) -> AnimeEpisode:
+    ep = await session.get(AnimeEpisode, episode_id)
+    if ep is None:
+        raise ApiError("not_found", 404)
+    return ep
+
+
+async def _episode_out(session: AsyncSession, ep: AnimeEpisode) -> dict:
+    await session.refresh(ep)
+    data = (await load_seasons(session, [ep.anime_season_id]))[ep.anime_season_id]
+    out = episode_json(data, ep, await library_offline(session))
+    hub.publish("episode.updated", {"animeId": data.season.anime_id, "seasonId": ep.anime_season_id, "episode": out})
+    return out
+
+
+@router.post("/episodes/{episode_id}/download")
+async def download_episode(episode_id: int, session: AsyncSession = Depends(get_session)):
+    from app.services import downloads
+    ep = await _episode(session, episode_id)
+    if ep.anime_season_release_id is None:
+        raise ApiError("no_release", 409)
+    await downloads.start_download(session, ep)
+    return await _episode_out(session, ep)
+
+
+@router.get("/episodes/{episode_id}/releases")
+async def list_episode_releases(episode_id: int, session: AsyncSession = Depends(get_session)):
+    ep = await _episode(session, episode_id)
+    groups = await load_groups(session)
+    rels = (await session.scalars(select(AnimeSeasonRelease).where(
+        AnimeSeasonRelease.anime_season_id == ep.anime_season_id,
+        (AnimeSeasonRelease.anime_episode_id == ep.id) | (AnimeSeasonRelease.id == ep.anime_season_release_id)))).all()
+    return {"current": ep.anime_season_release_id, "releases": [release_json(r, ep.episode_number, groups) for r in rels]}
+
+
+async def _replace_release(session: AsyncSession, ep: AnimeEpisode, release: AnimeSeasonRelease) -> dict:
+    """The old torrent and file go, so the episode never has two; then the new release downloads."""
+    from app.services import downloads
+    if ep.anime_season_release_id and ep.anime_season_release_id != release.id:
+        old = await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == ep.anime_season_release_id))
+        if old is not None:
+            await downloads.stop_torrent(session, old, delete_files=True)
+    session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="release_replaced", description=release.title))
+    if ep.file_path and library.root_reachable(expect_files=True):
+        try:
+            library.delete_file(ep.file_path)
+        except library.LibraryUnreachable:
+            pass
+    ep.anime_season_release_id, ep.file_path, ep.file_size_bytes = release.id, None, None
+    ep.anime_episode_state_code = "available"
+    await session.flush()
+    await downloads.start_download(session, ep)
+    return await _episode_out(session, ep)
+
+
+@router.put("/episodes/{episode_id}/release")
+async def set_episode_release(episode_id: int, request: Request, session: AsyncSession = Depends(get_session)):
+    ep = await _episode(session, episode_id)
+    season = await _season(session, ep.anime_season_id)
+    content_type = request.headers.get("content-type", "")
+    if content_type.startswith("multipart/"):
+        form = await request.form()
+        upload = form.get("torrent")
+        if not isinstance(upload, UploadFile) and not hasattr(upload, "read"):
+            raise ApiError("invalid_torrent")
+        data = await upload.read()
+        try:
+            import libtorrent as lt
+            ti = lt.torrent_info(lt.bdecode(data))
+        except Exception:
+            raise ApiError("invalid_torrent")
+        info_hash, title, source, magnet, size = str(ti.info_hashes().v1), ti.name(), "torrent", None, ti.total_size()
+    else:
+        body = await request.json()
+        if body.get("releaseId"):
+            release = await session.get(AnimeSeasonRelease, int(body["releaseId"]))
+            if release is None or release.anime_season_id != season.id:
+                raise ApiError("not_found", 404)
+            if release.id == ep.anime_season_release_id:
+                return await _episode_out(session, ep)
+            taken = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
+            if taken is not None:
+                raise ApiError("release_in_use", 409, episode=taken.episode_number)
+            release.anime_episode_id = ep.id
+            out = await _replace_release(session, ep, release)
+            await session.commit()
+            return out
+        magnet = (body.get("magnet") or "").strip()
+        info_hash = dmhy.info_hash_of(magnet) if magnet.startswith("magnet:?") else None
+        if not info_hash:
+            raise ApiError("invalid_magnet")
+        import urllib.parse
+        dn = urllib.parse.parse_qs(urllib.parse.urlparse(magnet).query).get("dn", [""])[0]
+        title, source, data, size = dn or f"magnet {info_hash[:8]}…", "magnet", None, None
+    release = await session.scalar(select(AnimeSeasonRelease).where(
+        AnimeSeasonRelease.anime_season_id == season.id, AnimeSeasonRelease.info_hash == info_hash))
+    if release is None:
+        groups = await subgroups.ordered(session)
+        g = subgroups.find(groups, title)
+        release = AnimeSeasonRelease(anime_season_id=season.id, anime_episode_id=ep.id, release_source_code=source,
+                                     subgroup_id=g.id if g else None, title=title, info_hash=info_hash, magnet_uri=magnet,
+                                     torrent_file=data, size_bytes=size, published_time=queue.now(),
+                                     rss_episode_number=ep.episode_number + season.episode_offset)
+        session.add(release)
+        await session.flush()
+    elif release.id == ep.anime_season_release_id:
+        return await _episode_out(session, ep)
+    else:
+        taken = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
+        if taken is not None:
+            raise ApiError("release_in_use", 409, episode=taken.episode_number)
+    out = await _replace_release(session, ep, release)
+    await session.commit()
+    return out
+
+
+class SkipIn(BaseModel):
+    skip: bool = True
+
+
+@router.post("/episodes/{episode_id}/skip")
+async def skip_episode(episode_id: int, body: SkipIn, session: AsyncSession = Depends(get_session)):
+    ep = await _episode(session, episode_id)
+    season = await _season(session, ep.anime_season_id)
+    if body.skip:
+        ep.anime_episode_state_code = "skipped"
+    else:
+        aired = ep.air_date is not None and ep.air_date <= date.today()
+        ep.anime_episode_state_code = ("queued" if season.download_mode_code == "auto" else "available") if ep.anime_season_release_id \
+            else ("wanted" if aired else "not_aired")
+    await session.commit()
+    if ep.anime_episode_state_code == "queued":
+        await queue.defer("download_episode", lock=f"download-{ep.id}", episode_id=ep.id)
+    return await _episode_out(session, ep)
+
+
+@router.delete("/episodes/{episode_id}/file")
+async def delete_episode_file(episode_id: int, session: AsyncSession = Depends(get_session)):
+    """Frees space; the episode is never downloaded again by itself."""
+    ep = await _episode(session, episode_id)
+    try:
+        library.delete_file(ep.file_path)
+    except library.LibraryUnreachable:
+        raise ApiError("library_unreachable", 409)
+    session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="file_deleted", description=ep.file_path or ""))
+    ep.file_path, ep.file_size_bytes, ep.anime_episode_state_code = None, None, "removed"
+    await session.commit()
+    return await _episode_out(session, ep)
+
+
+@router.post("/episodes/{episode_id}/redownload")
+async def redownload_episode(episode_id: int, session: AsyncSession = Depends(get_session)):
+    from app.services import downloads
+    ep = await _episode(session, episode_id)
+    if ep.anime_season_release_id is None:
+        ep.anime_episode_state_code = "wanted"
+        season = await _season(session, ep.anime_season_id)
+        queued = await matcher.choose_releases(session, season)
+        await session.commit()
+        if ep.id in queued or ep.anime_season_release_id:
+            await downloads.start_download(session, ep)
+        return await _episode_out(session, ep)
+    old = await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == ep.anime_season_release_id))
+    if old is not None and old.torrent_state_code in ("finished",):
+        await session.delete(old)
+        await session.flush()
+    await downloads.start_download(session, ep)
+    return await _episode_out(session, ep)
+

@@ -1,0 +1,219 @@
+"""The HTTP API on the local database: the screens' JSON, errors as {code, detail}, and live events."""
+import asyncio
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import select, update
+
+from app import queue
+from app.config import get_settings
+from app.db import SessionLocal
+from app.main import create_app
+from app.models import Anime, AnimeEpisode, AnimeSeasonRelease
+from app.services import catalog, dmhy, finder, tmdb, tvdb
+from tests.factories import TAIKONG, weekly
+from tests.feed_server import FeedServer
+
+FEEDS = Path(__file__).parent / "data" / "feeds"
+ORIGINAL = "目覚めたら最強装備と宇宙船持ちだったので、一戸建て目指して傭兵として自由に生きたい"
+ANI_FILTER = f"[ANi]  {TAIKONG} - :ep: [1080P]:*:"
+MAGNET = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=%5BManual%5D%20Ep%2003.mkv"
+
+
+@pytest.fixture
+def media(tmp_path, monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "library_dir", tmp_path / "media")
+    monkeypatch.setattr(s, "downloads_dir", tmp_path / "downloads")
+    (tmp_path / "media").mkdir()
+    (tmp_path / "downloads").mkdir()
+    return tmp_path / "media"
+
+
+@pytest.fixture
+async def api(media, monkeypatch):
+    async def details(tmdb_id):
+        return tmdb.TmdbShow(tmdb_id=tmdb_id, name_zh=TAIKONG, name_original=ORIGINAL, name_en="Reborn as a Space Mercenary",
+                             first_air_year=2026, first_air_date="2026-10-04", overview="", poster_url=None, animation=True,
+                             tvdb_id=459942)
+
+    async def series(tvdb_id):
+        return tvdb.TvdbSeries(tvdb_id=tvdb_id, name=ORIGINAL, name_en="Reborn as a Space Mercenary: I Woke Up Piloting the Strongest Starship!",
+                               name_zhtw=TAIKONG, year=2026, status="continuing", episodes=weekly(date(2026, 10, 4), 12))
+
+    monkeypatch.setattr(tmdb, "details", details)
+    monkeypatch.setattr(tvdb, "series", series)
+    async with queue.proc_app.open_async():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://test") as client:
+            yield client
+
+
+@pytest.fixture
+def feeds():
+    server = FeedServer()
+    server.feeds["/ani.xml"] = (FEEDS / "ani_taikongchuan.xml").read_text()
+    yield server
+    server.close()
+
+
+async def track(api, feeds, mode="manual"):
+    r = await api.post("/api/anime", json={
+        "tmdbId": 283692, "seasonNumber": 1, "mode": mode,
+        "link": {"url": feeds.url("/ani.xml"), "keyword": "ANi 太空船", "group": "ANi", "teamId": None, "filter": ANI_FILTER}})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_track_then_list_then_detail(api, feeds):
+    tracked = await track(api, feeds)
+    listing = (await api.get("/api/anime")).json()
+    card = listing["items"][0]
+    assert listing["total"] == 1 and card["nameZh"] == TAIKONG and card["mode"] == "manual"
+    assert card["folder"].endswith("Reborn as a Space Mercenary - I Woke Up Piloting the Strongest Starship! (2026) [tvdb-459942]")
+    detail = (await api.get(f"/api/anime/{tracked['animeId']}")).json()
+    season = detail["seasons"][0]
+    assert season["links"][0]["group"] == "ANi" and season["links"][0]["matchedCount"] == 9
+    eps = {e["number"]: e for e in season["episodes"]}
+    assert eps[1]["state"] == "available" and eps[1]["release"]["group"] == "ANi"
+    assert eps[12]["state"] == "not_aired" and eps[12]["release"] is None
+    missing = await api.get("/api/anime/999999")
+    assert missing.status_code == 404 and missing.json() == {"code": "not_found", "detail": {}}
+
+
+async def test_library_facets_show_ended_and_missing(api, db):
+    async with SessionLocal() as session:
+        for tmdb_id, status, owned in ((1, "ended", 12), (2, "ended", 10), (3, "continuing", 3)):
+            anime = await catalog.ensure_anime(session, tmdb_id=tmdb_id, tvdb_id=tmdb_id, name_zh=f"番{tmdb_id}", name_original=f"アニメ{tmdb_id}",
+                                               name_en=f"Show {tmdb_id}", year=2025, status=status)
+            season = await catalog.ensure_season(session, anime, 1, weekly(date(2025, 1, 5), 12), mode="manual")
+            await session.commit()
+            db.execute("UPDATE anime_episode SET anime_episode_state_code = 'in_library', file_path = '/media/x' "
+                       "WHERE anime_season_id = %s AND episode_number <= %s", (season.id, owned))
+    r = (await api.get("/api/anime", params={"airing": "ended", "files": "missing"})).json()
+    assert [c["nameZh"] for c in r["items"]] == ["番2"]
+    # Each row counts with the other rows' picks applied: files counts only ended shows, airing counts only missing ones.
+    assert r["facets"]["files"] == {"all": 2, "missing": 1, "complete": 1}
+    assert r["facets"]["airing"] == {"all": 2, "ended": 1, "between": 1}
+
+
+async def test_delete_file_marks_removed_and_refuses_without_the_library(api, feeds, media, monkeypatch):
+    tracked = await track(api, feeds)
+    file = media / "Show (2026) [tvdb-459942]" / "Season 01" / "ep1.mp4"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"x" * 10)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(file), 10
+        ep2 = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 2))
+        ep2.anime_episode_state_code, ep2.file_path = "in_library", str(media / "ep2.mp4")
+        await session.commit()
+        ep_id, ep2_id = ep.id, ep2.id
+    r = await api.delete(f"/api/episodes/{ep_id}/file")
+    assert r.status_code == 200 and r.json()["state"] == "removed" and not file.exists()
+    assert r.json()["history"][-1]["kind"] == "file_deleted"
+    monkeypatch.setattr(get_settings(), "library_dir", media.parent / "unmounted")
+    r = await api.delete(f"/api/episodes/{ep2_id}/file")
+    assert r.status_code == 409 and r.json()["code"] == "library_unreachable"
+    detail = (await api.get(f"/api/anime/{tracked['animeId']}")).json()
+    assert detail["libraryOffline"] is True
+    assert {e["number"]: e["state"] for e in detail["seasons"][0]["episodes"]}[2] == "unknown"
+
+
+async def test_magnet_paste_replaces_the_release(api, feeds):
+    await track(api, feeds)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 3))
+        old_release = ep.anime_season_release_id
+    r = await api.put(f"/api/episodes/{ep.id}/release", json={"magnet": MAGNET})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["releaseId"] != old_release and out["release"]["source"] == "magnet"
+    assert out["release"]["infoHash"] == "0123456789abcdef0123456789abcdef01234567"
+    assert out["state"] == "downloading" and out["history"][-1]["kind"] == "release_replaced"
+    bad = await api.put(f"/api/episodes/{ep.id}/release", json={"magnet": "not a magnet"})
+    assert bad.status_code == 400 and bad.json()["code"] == "invalid_magnet"
+    async with SessionLocal() as session:
+        other = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 4))
+    taken = await api.put(f"/api/episodes/{other.id}/release", json={"releaseId": out["releaseId"]})
+    assert taken.status_code == 409 and taken.json() == {"code": "release_in_use", "detail": {"episode": 3}}
+
+
+async def test_moving_a_subgroup_up_changes_the_finder_recommendation(api, monkeypatch):
+    items = dmhy.parse_feed((FEEDS / "taikongchuan.xml").read_text())
+
+    async def search(words):
+        return {i.info_hash: finder.Hit(item=i, parsed=finder.titles.parse(i.title), keywords={words[0]}) for i in items}, {w: len(items) for w in words}
+
+    monkeypatch.setattr(finder, "search", search)
+    body = {"nameZh": TAIKONG, "nameOriginal": ORIGINAL, "seasonNumber": 1, "episodeCount": 12, "premiere": "2026-10-04", "keywords": ["太空船"]}
+    first = (await api.post("/api/seasons/find-releases", json=body)).json()
+    assert first["candidates"][0]["group"]["name"] == "ANi"
+    groups = (await api.get("/api/subgroups")).json()
+    order = [g["id"] for g in groups]
+    lolihouse = next(g["id"] for g in groups if g["name"] == "LoliHouse")
+    r = await api.put("/api/subgroups/order", json={"ids": [lolihouse] + [i for i in order if i != lolihouse]})
+    assert r.status_code == 200, r.text
+    second = (await api.post("/api/seasons/find-releases", json=body)).json()
+    assert second["candidates"][0]["group"]["name"] == "LoliHouse"
+
+
+async def test_settings_patch_is_kept(api):
+    r = await api.patch("/api/settings", json={"language": "zh-TW", "seeding": {"ratio": 2.5, "days": 3}, "rss": {"intervalMinutes": 30}})
+    assert r.status_code == 200
+    again = (await api.get("/api/settings")).json()
+    assert again["language"] == "zh-TW" and again["titleLanguage"] == "zh-TW"
+    assert again["seeding"] == {"ratio": 2.5, "days": 3} and again["rss"]["intervalMinutes"] == 30
+    assert "apiKey" not in json.dumps(again["llm"]).replace("apiKeySet", "")
+
+
+async def test_queues_and_jobs_list(api, feeds):
+    tracked = await track(api, feeds)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+    await queue.defer("download_episode", lock=f"download-{ep.id}", episode_id=ep.id)
+    queues = (await api.get("/api/queues")).json()
+    download = next(q for q in queues if q["id"] == "download")
+    assert download["todo"] == 1
+    jobs = (await api.get("/api/jobs", params={"queue": "download"})).json()
+    assert len(jobs) == 1 and jobs[0]["status"] == "todo" and jobs[0]["target"]["episode"] == 1
+    cancelled = await api.post(f"/api/jobs/{jobs[0]['id']}/cancel")
+    assert cancelled.status_code == 200
+    assert (await api.get("/api/jobs", params={"queue": "download", "status": "todo"})).json() == []
+
+
+async def test_events_stream_sends_episode_updated(api, feeds):
+    await track(api, feeds)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 5))
+    app = create_app()
+    sent: asyncio.Queue = asyncio.Queue()
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+             "path": "/api/events", "raw_path": b"/api/events", "root_path": "", "query_string": b"", "headers": [],
+             "server": ("test", 80), "client": ("127.0.0.1", 1)}
+
+    async def receive():
+        await asyncio.sleep(3600)
+
+    stream = asyncio.create_task(app(scope, receive, sent.put))
+    try:
+        start = await asyncio.wait_for(sent.get(), 5)
+        assert start["status"] == 200 and (b"content-type", b"text/event-stream; charset=utf-8") in start["headers"]
+        assert b"connected" in (await asyncio.wait_for(sent.get(), 5))["body"]
+        r = await api.post(f"/api/episodes/{ep.id}/skip", json={"skip": True})
+        assert r.status_code == 200
+        body = b""
+        while b"episode.updated" not in body:
+            body += (await asyncio.wait_for(sent.get(), 5))["body"]
+        event = json.loads(body.decode().split("data: ", 1)[1].split("\n\n", 1)[0])
+        assert event["type"] == "episode.updated" and event["payload"]["episode"]["state"] == "skipped"
+    finally:
+        stream.cancel()
+
+
+async def test_system_status(api):
+    r = (await api.get("/api/system/status")).json()
+    assert r["database"] == "ok" and r["library"]["state"] == "ok" and r["downloads"]["state"] == "ok"
+    assert [s["id"] for s in r["migration"]["steps"]] == ["autoanime", "sonarr"]
