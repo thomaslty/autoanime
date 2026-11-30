@@ -584,10 +584,6 @@ async def redownload_episode(episode_id: int, session: AsyncSession = Depends(ge
         if ep.id in queued or ep.anime_season_release_id:
             await downloads.start_download(session, ep)
         return await _episode_out(session, ep)
-    old = await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == ep.anime_season_release_id))
-    if old is not None and old.torrent_state_code in ("finished",):
-        await session.delete(old)
-        await session.flush()
     await downloads.start_download(session, ep)
     return await _episode_out(session, ep)
 

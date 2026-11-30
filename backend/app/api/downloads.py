@@ -81,7 +81,7 @@ async def retry_download(torrent_id: int, session: AsyncSession = Depends(get_se
     ep = await downloads.episode_of_torrent(session, t)
     if ep is None:
         raise ApiError("not_found", 404)
-    await downloads.start_download(session, ep)
+    t = await downloads.start_download(session, ep)
     return (await torrent_rows(session, [t.id]))[0]
 
 

@@ -58,6 +58,19 @@ async def start_download(session: AsyncSession, episode: AnimeEpisode) -> Torren
     """One torrent for the episode's chosen release; a second call while it exists changes nothing."""
     release = await session.get(AnimeSeasonRelease, episode.anime_season_release_id)
     t = await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == release.id))
+    if t is not None and t.torrent_state_code == "seeding":  # the download copy is still here: import it again
+        from app import queue
+        episode.anime_episode_state_code = "importing"
+        await session.commit()
+        await queue.defer("import_episode", torrent_id=t.id, lock=f"import-{t.id}")
+        return t
+    if t is not None and t.torrent_state_code == "finished":  # seeding ended and the copy is gone: start over
+        if engine.has(t.id):
+            engine.remove(t.id, delete_files=False)
+        _where.pop(t.id, None)
+        await session.delete(t)
+        await session.flush()
+        t = None
     if t is None:
         t = Torrent(anime_season_release_id=release.id, torrent_state_code="metadata", save_path=str(get_settings().downloads_dir))
         session.add(t)
