@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from sqlalchemy import func, select
@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from app import queue
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import AnimeEpisode, AnimeSeasonLink, Torrent
+from app.models import AnimeEpisode, AnimeSeasonLink, AnimeSeasonRelease, Torrent
 from app.services import catalog, downloads
 from app.services.engine import engine
 from app.services.tvdb import TvdbEpisode
@@ -30,7 +30,7 @@ async def stack(tmp_path, monkeypatch):
     await downloads.start(interface="127.0.0.1", dht=False, listen_port=0)
     async with queue.proc_app.open_async():
         yield feeds
-    downloads.stop()
+    await asyncio.to_thread(downloads.stop)
     feeds.close()
     seeder.close()
 
@@ -109,3 +109,27 @@ async def test_library_offline_marks_nothing_removed(stack, tmp_path, monkeypatc
     monkeypatch.setattr(get_settings(), "library_dir", tmp_path / "media")
     (tmp_path / "media" / "other").mkdir()
     assert await queue.reconcile_library() == 1
+
+
+async def test_the_resume_data_saved_at_shutdown_is_in_the_database_when_stop_returns(stack, monkeypatch):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    async with SessionLocal() as session:
+        link = await session.get(AnimeSeasonLink, link_id)
+        release = AnimeSeasonRelease(anime_season_id=link.anime_season_id, release_source_code="rss", title=TITLE,
+                                     info_hash="a" * 40, published_time=datetime.now(UTC))
+        session.add(release)
+        await session.flush()
+        torrent = Torrent(anime_season_release_id=release.id, torrent_state_code="downloading", save_path="/downloads",
+                          fastresume=b"older save")
+        session.add(torrent)
+        await session.commit()
+        torrent_id = torrent.id
+    # The engine hands over its last resume data from its own thread while it stops.
+    monkeypatch.setattr(engine, "stop", lambda: downloads.on_resume_data(torrent_id, b"saved at shutdown"))
+    await asyncio.to_thread(downloads.stop)
+    # Then the app's event loop closes, which cancels any save still running.
+    for task in asyncio.all_tasks():
+        if task.get_coro().__name__ == "_save_resume":
+            task.cancel()
+    async with SessionLocal() as session:
+        assert (await session.get(Torrent, torrent_id)).fastresume == b"saved at shutdown"

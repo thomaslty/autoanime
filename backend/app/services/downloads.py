@@ -1,5 +1,6 @@
 """Between the engine and the database: torrent rows, episode states and the import hand-off."""
 import asyncio
+import concurrent.futures
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -20,6 +21,7 @@ ACTIVE = ("metadata", "queued", "downloading", "paused", "seeding", "error")
 _last_write: dict[int, tuple[float, str]] = {}
 _where: dict[int, dict] = {}  # torrent id → {animeId, seasonId, episodeId}, so live events say which screen they belong to
 _loop: asyncio.AbstractEventLoop | None = None
+_saving: set[concurrent.futures.Future] = set()  # resume data on its way to the database
 
 
 def now() -> datetime:
@@ -85,9 +87,10 @@ async def stop_torrent(session: AsyncSession, t: Torrent, delete_files: bool) ->
 
 # --- engine callbacks (called on the libtorrent thread) ---------------------------
 
-def _run(coro) -> None:
+def _run(coro) -> concurrent.futures.Future | None:
     if _loop and not _loop.is_closed():
-        asyncio.run_coroutine_threadsafe(coro, _loop)
+        return asyncio.run_coroutine_threadsafe(coro, _loop)
+    return None
 
 
 def on_status(statuses: list[TorrentStatus]) -> None:
@@ -147,7 +150,10 @@ async def _finished(torrent_id: int) -> None:
 
 
 def on_resume_data(torrent_id: int, data: bytes) -> None:
-    _run(_save_resume(torrent_id, data))
+    future = _run(_save_resume(torrent_id, data))
+    if future:
+        _saving.add(future)
+        future.add_done_callback(_saving.discard)
 
 
 async def _save_resume(torrent_id: int, data: bytes) -> None:
@@ -202,4 +208,6 @@ async def start(interface: str = "0.0.0.0", dht: bool = True, listen_port: int |
 
 
 def stop() -> None:
+    """Stop the engine and wait until its last resume data is in the database. Runs in a thread, off the event loop."""
     engine.stop()
+    concurrent.futures.wait(list(_saving), timeout=10)
