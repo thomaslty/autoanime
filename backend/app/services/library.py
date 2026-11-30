@@ -1,0 +1,115 @@
+"""The library on /media, named exactly the way Sonarr names it.
+
+  <Title> (<Year>) [tvdb-<id>]/Season 01/<Title> - S01E05 - <Episode Title> <Quality>.<ext>
+
+A missing or empty library root is "unknown", never "gone": nothing is marked removed while it is away.
+"""
+import os
+import re
+import shutil
+from pathlib import Path
+
+from app.config import get_settings
+from app.services import titles
+
+VIDEO = {".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm", ".mov", ".wmv", ".flv"}
+FOLDER_SUFFIX = re.compile(r" \(\d{4}\)(?: \[(?:tvdb|tmdb)-\d+\])?$")
+
+
+class LibraryUnreachable(Exception):
+    code = "library_unreachable"
+
+
+def sonarr_clean(text: str) -> str:
+    text = re.sub(r"\s*:\s*", " - ", text)
+    text = text.replace("?", "!")
+    text = re.sub(r"[\\/]", "+", text)
+    text = text.replace("*", "-")
+    text = re.sub(r'[<>|"]', "", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
+
+
+def season_folder(n: int) -> str:
+    return "Specials" if n == 0 else f"Season {n:02d}"
+
+
+def quality_of(release_title: str) -> str:
+    p = titles.parse(release_title)
+    resolution = p.resolution or "1080p"
+    return f"{titles.quality_source(release_title)}-{resolution}{' v2' if p.version >= 2 else ''}"
+
+
+def folder_name(name: str, year: int | None, tvdb_id: int | None, tmdb_id: int) -> str:
+    tag = f"[tvdb-{tvdb_id}]" if tvdb_id else f"[tmdb-{tmdb_id}]"
+    return f"{sonarr_clean(name)} ({year}) {tag}" if year else f"{sonarr_clean(name)} {tag}"
+
+
+def series_title(library_folder: str) -> str:
+    """The title part of a show folder, as Sonarr puts it in every file name."""
+    return FOLDER_SUFFIX.sub("", Path(library_folder).name)
+
+
+def episode_file_name(series: str, season: int, numbers: list[int], episode_titles: list[str | None], quality: str, ext: str) -> str:
+    code = f"S{season:02d}" + "-".join(f"E{n:02d}" for n in numbers)
+    names = [t for t in episode_titles if t]
+    title = sonarr_clean(" + ".join(names)) if names else "TBA"
+    return f"{series} - {code} - {title} {quality}{ext}"
+
+
+def episode_path(library_folder: str, season: int, numbers: list[int], episode_titles: list[str | None], quality: str, ext: str) -> Path:
+    name = episode_file_name(series_title(library_folder), season, numbers, episode_titles, quality, ext.lower())
+    return Path(library_folder) / season_folder(season) / name
+
+
+def pick_video(files: list[tuple[str, int]]) -> tuple[str, int] | None:
+    """The largest video file in a torrent: (relative path, size)."""
+    videos = [f for f in files if Path(f[0]).suffix.lower() in VIDEO]
+    return max(videos, key=lambda f: f[1]) if videos else None
+
+
+def root_reachable(expect_files: bool) -> bool:
+    """False when /media is missing, unreadable, or empty while the database says files are there (an unmounted share)."""
+    root = get_settings().library_dir
+    try:
+        if not root.is_dir():
+            return False
+        with os.scandir(root) as it:
+            has_entries = any(True for _ in it)
+    except OSError:
+        return False
+    return has_entries or not expect_files
+
+
+def disk_usage(path: Path) -> dict | None:
+    try:
+        u = shutil.disk_usage(path)
+        return {"freeBytes": u.free, "totalBytes": u.total}
+    except OSError:
+        return None
+
+
+def copy_in(source: Path, dest: Path) -> int:
+    """Copy a finished download into the library: write `<name>.partial`, check the size, then rename."""
+    if not root_reachable(expect_files=False):
+        raise LibraryUnreachable(str(get_settings().library_dir))
+    size = source.stat().st_size
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".partial")
+    shutil.copyfile(source, partial)
+    if partial.stat().st_size != size:
+        partial.unlink(missing_ok=True)
+        raise OSError(f"size check failed for {dest}")
+    os.replace(partial, dest)
+    return size
+
+
+def delete_file(path: str | None) -> None:
+    """Remove an episode's library file. Refused while the library root is away."""
+    if not root_reachable(expect_files=True):
+        raise LibraryUnreachable(str(get_settings().library_dir))
+    if path:
+        Path(path).unlink(missing_ok=True)
+
+
+def file_present(path: str) -> bool:
+    return Path(path).is_file()

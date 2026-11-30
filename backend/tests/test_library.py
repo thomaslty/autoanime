@@ -1,0 +1,72 @@
+from pathlib import Path
+
+import pytest
+
+from app.config import get_settings
+from app.services import library
+
+
+@pytest.fixture
+def media(tmp_path, monkeypatch):
+    root = tmp_path / "media"
+    root.mkdir()
+    monkeypatch.setattr(get_settings(), "library_dir", root)
+    return root
+
+
+def test_frieren_name_matches_the_server_library_byte_for_byte():
+    folder = "/media/" + library.folder_name("Frieren: Beyond Journey's End", 2023, 424536, 209867)
+    path = library.episode_path(folder, 1, [1], ["The Journey's End"], "HDTV-1080p", ".mp4")
+    assert str(path) == ("/media/Frieren - Beyond Journey's End (2023) [tvdb-424536]/Season 01/"
+                         "Frieren - Beyond Journey's End - S01E01 - The Journey's End HDTV-1080p.mp4")
+
+
+def test_sonarr_character_rules():
+    assert library.sonarr_clean("So What's Wrong with Getting Reborn as a Goblin?") == "So What's Wrong with Getting Reborn as a Goblin!"
+    assert library.sonarr_clean('Fate/Zero: A*B <x> "y" |z\\w') == "Fate+Zero - A-B x y z+w"
+
+
+def test_specials_multi_episode_and_missing_title():
+    folder = "/media/Oshi no Ko (2023) [tvdb-421069]"
+    assert library.episode_path(folder, 0, [8, 9], ["Part 1", "Part 2"], "WEBDL-1080p", ".MKV").name == \
+        "Oshi no Ko - S00E08-E09 - Part 1 + Part 2 WEBDL-1080p.mkv"
+    assert library.episode_path(folder, 2, [3], [None], "WEBDL-1080p", ".mp4").parent.name == "Season 02"
+    assert library.episode_path(folder, 2, [3], [None], "WEBDL-1080p", ".mp4").name == "Oshi no Ko - S02E03 - TBA WEBDL-1080p.mp4"
+
+
+def test_quality_from_release_titles():
+    assert library.quality_of("[ANi]  轉生哥布林有問題嗎？ - 08 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]") == "WEBDL-1080p"
+    assert library.quality_of("[LoliHouse] Kusuriya no Hitorigoto - 37v2 [WebRip 1080p HEVC-10bit AAC]") == "WEBRip-1080p v2"
+    assert library.quality_of("[桜都字幕组] 无职转生 第三季 [12][1080P][繁体内嵌]") == "HDTV-1080p"
+
+
+def test_imported_folder_keeps_its_name():
+    assert library.series_title("/media/Re ZERO, Starting Life in Another World (2016) [tvdb-305089]") == "Re ZERO, Starting Life in Another World"
+
+
+def test_copy_in_writes_the_file_with_its_size(media, tmp_path):
+    src = tmp_path / "dl.mp4"
+    src.write_bytes(b"x" * 4096)
+    dest = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E01 - TBA WEBDL-1080p.mp4"
+    assert library.copy_in(src, dest) == 4096
+    assert dest.read_bytes() == src.read_bytes()
+    assert not dest.with_name(dest.name + ".partial").exists()
+
+
+def test_missing_root_is_unknown_not_gone(media, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "library_dir", tmp_path / "unmounted")
+    assert library.root_reachable(expect_files=True) is False
+    with pytest.raises(library.LibraryUnreachable):
+        library.delete_file("/media/x.mp4")
+
+
+def test_empty_root_with_files_expected_is_unreachable(media):
+    assert library.root_reachable(expect_files=True) is False
+    assert library.root_reachable(expect_files=False) is True
+    (media / "Show (2026) [tvdb-1]").mkdir()
+    assert library.root_reachable(expect_files=True) is True
+
+
+def test_pick_video_takes_the_largest_video():
+    files = [("Show/readme.txt", 10), ("Show/ep.mkv", 900), ("Show/sample.mkv", 20), ("Show/font.ttf", 5000)]
+    assert library.pick_video(files) == ("Show/ep.mkv", 900)
