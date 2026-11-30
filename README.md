@@ -13,196 +13,90 @@ Similar project that does not fit all my needs:
 
 ## Features
 
-- **RSS Parser**: Support for predefined and custom RSS feeds
-- **Sonarr Integration**: Seamless integration with Sonarr for media management
-- **qBittorrent Integration**: Download management (coming soon)
-- **AI Features**: Intelligent RSS parsing and notifications (Phase 2)
+- **新番表 wall**: this season's shows from Bangumi, with what you track, own and still miss; one click to track.
+- **RSS per season**: each season of a show has its own dmhy links, filter (`:ep:`, `:*:`) and episode offset. The release finder builds the link for you from your subgroup list.
+- **Built-in downloads**: libtorrent runs inside the app. No qBittorrent, no Sonarr.
+- **Per-episode control**: auto or manual per season, download one episode, skip it, or replace its release with a magnet or a `.torrent`.
+- **Sonarr naming**: files land as `/media/<Title> (<Year>) [tvdb-<id>]/Season 01/<Title> - S01E05 - <Episode Title> WEBDL-1080p.mp4`, numbered by TheTVDB.
+- **Optional AI check**: an OpenAI-compatible LLM is asked only when the code is unsure whether a release is the right show. It never downloads anything.
+- **First-start import**: the old AutoAnime tables and (optionally) Sonarr are imported once, read only.
 
 ## Tech Stack
 
-- **Frontend**: Vite + React (JavaScript)
-- **Backend**: Express.js (JavaScript)
+- **Frontend**: Vite + React (JavaScript), shadcn/ui, Tailwind
+- **Backend**: Python 3.13, FastAPI, SQLAlchemy, Alembic, Procrastinate (job queues in Postgres), libtorrent
 - **Database**: PostgreSQL
-- **Deployment**: Docker
-
-## Screenshots
-### Home Page
-![home page](/images/homepage.jpg)
-
-### Series Detail Page
-![series detail page](/images/series_detail_page.JPG)
-![configure rss](/images/series_detail_configure_rss.JPG)
-![preview rss matches](/images/preview_rss_matches.JPG)
-
-### RSS Config
-![RSS Config](/images/add_rss_feed.JPG)
-
-### Anime Specific Regex
-![Anime Config](/images/add_anime_config.JPG)
-
-### Settings
-![Settings](/images/settings.JPG)
-
+- **Deployment**: one Docker image (app) + Postgres
 
 ## Getting Started
 
-Docker compose is the recommended way to run the application.
-```
-services:
-  autoanime:
-    image: ghcr.io/thomaslty/autoanime:latest
-    container_name: autoanime
-    ports:
-      - "3000:3000"
-    environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - NODE_ENV=production
-      - PORT=3001
-      - DATABASE_URL=postgresql://autoanime:autoanime@postgres:5432/autoanime
-
-      # Optional, can be set in the UI
-      - SONARR_URL=${SONARR_URL:-http://sonarr:8989}
-      - SONARR_API_KEY=${SONARR_API_KEY:-}
-      - QBITTORRENT_URL=${QBITTORRENT_URL:-http://qbittorrent:8080}
-      - QBITTORRENT_USERNAME=${QBITTORRENT_USERNAME:-admin}
-      - QBITTORRENT_PASSWORD=${QBITTORRENT_PASSWORD:-adminadmin}
-    volumes:
-      - ./sonarr/media:/media # your sonarr media folder
-      - ./qbit_download:/downloads # your qbittorrent download folder
-    depends_on:
-      - postgres
-    restart: unless-stopped
-    networks:
-      - autoanime-network
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
-  postgres:
-    image: postgres:16-alpine
-    container_name: autoanime-postgres
-    ports:
-      - "5432:5432"
-    environment:
-      - POSTGRES_USER=autoanime
-      - POSTGRES_PASSWORD=autoanime
-      - POSTGRES_DB=autoanime
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U autoanime"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-    networks:
-      - autoanime-network
-
-volumes:
-  postgres_data:
-
-networks:
-  autoanime-network:
-    driver: bridge
-```
-
-Create environment file (.env) with the following variables
-or you can remove all the environment variables and setup in the UI.
-```
-SONARR_URL=http://host.docker.internal:8989
-SONARR_API_KEY=your_sonarr_api_key_here
-QBITTORRENT_URL=http://host.docker.internal:8080
-QBITTORRENT_USERNAME=admin
-QBITTORRENT_PASSWORD=adminadmin
-```
-
-## Development
-
-### Prerequisites
-
-- Node.js 20+
-- Docker and Docker Compose
-- PostgreSQL (or use Docker)
-
-### Development Setup
-
-1. Clone the repository:
-   ```bash
-   git clone <repository-url>
-   cd autoanime
-   ```
-
-2. Copy environment file:
+1. Copy the example environment file and fill in the keys:
    ```bash
    cp .env.example .env
    ```
-
-3. Install dependencies:
+   Part 1 (`DATABASE_URL`, `TMDB_API_KEY`, `TVDB_API_KEY`, optional `LLM_*`) is read on every start.
+   Part 2 (`MIGRATE_SONARR_*`) is read only on the first start, to import from Sonarr.
+2. Start it:
    ```bash
-   # Backend
-   cd backend
-   npm install
-
-   # Frontend
-   cd ../frontend
-   npm install
+   docker compose up --build -d
    ```
+3. Open http://localhost:3000.
 
-4. Start the development servers:
-   ```bash
-   # Terminal 1 - Backend
-   cd backend
-   npm run dev
+Volumes in `docker-compose.yml`:
 
-   # Terminal 2 - Frontend
-   cd frontend
-   npm run dev
-   ```
+| Path in the container | What it holds |
+|---|---|
+| `/media` | your library (the Sonarr-style show folders) |
+| `/downloads` | torrents while they download and seed |
+| `/config` | app state outside the database |
 
-### Docker Development
+Port 6881 (TCP and UDP) is the torrent port. `PUID`/`PGID` set the owner of the files AutoAnime writes.
+
+## Development
+
+Backend (needs [uv](https://docs.astral.sh/uv/) and a Postgres):
 ```bash
-docker compose up -d --build
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload --port 3000
+uv run pytest -m "not network"     # offline tests
+uv run pytest                      # also the live TMDB, TheTVDB, Bangumi, dmhy and LLM tests
 ```
 
-### Access the Application
-
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:3000
-- Health check: http://localhost:3000/health
+Frontend (proxies `/api` to :3000):
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
+npm run lint
+```
 
 ## Project Structure
 
 ```
 autoanime/
-├── frontend/                 # React SPA with React Router
-│   ├── src/
-│   │   ├── components/      # Reusable UI + shadcn/ui wrappers in components/ui/
-│   │   ├── pages/           # Full page views (Home, RSS, SeriesDetail, Settings)
-│   │   ├── hooks/           # Custom React hooks
-│   │   ├── lib/             # Utilities (cn for className merging)
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│
-├── backend/                  # Express.js MVC pattern
-│   ├── src/
-│   │   ├── routes/          # API route definitions
-│   │   ├── controllers/     # Request handlers
-│   │   ├── services/        # Business logic
-│   │   ├── db/              # Drizzle ORM schema and migrations
-│   │   ├── rss_parsers/     # Extensible parser system (BaseParser + DmhyParser)
-│   │   ├── enums/           # Constants (RssTemplate, AutoDownloadStatus)
-│   │   ├── middleware/
-│   │   ├── config/
-│   │   └── app.js
-│
-├── api_docs/                 # API documentation
-├── docker-compose.yml
-└── .env.example
+├── backend/
+│   ├── app/
+│   │   ├── api/          # one router per screen; JSON in the shapes the screens read
+│   │   ├── services/     # dmhy, TMDB, TheTVDB, Bangumi, finder, matcher, engine, library, migration
+│   │   ├── queue.py      # Procrastinate queues: fetch → match → download → import, plus periodic ticks
+│   │   ├── models.py     # SQLAlchemy tables
+│   │   ├── seed.sql      # reference rows, preset subgroups, settings row
+│   │   └── main.py       # FastAPI app; starts the worker, the engine and the first-start import
+│   ├── alembic/          # schema migrations
+│   └── tests/
+├── frontend/src/         # pages, components, i18n (English and Traditional Chinese), api/client.js
+├── Dockerfile
+└── docker-compose.yml
 ```
 
-**Database**: PostgreSQL via Drizzle ORM
-- Schema: `backend/src/db/schema.js`
-- Core tables: `series`, `series_seasons`, `series_episodes`, `series_images`, `rss`, `rss_item`, `qbittorrent_downloads`, `settings`
+## Attribution
+
+Schedule data from [Bangumi](https://bgm.tv). Show data and posters from [TMDB](https://www.themoviedb.org); this product uses the TMDB API but is not endorsed or certified by TMDB.
+
+[![TheTVDB](https://www.thetvdb.com/images/attribution/logo1.png)](https://thetvdb.com/subscribe)
+
+Metadata provided by [TheTVDB](https://thetvdb.com). Please consider [adding missing information or subscribing](https://thetvdb.com/subscribe).
 
 ## License
 

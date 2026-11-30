@@ -1,35 +1,21 @@
-# Dependencies
+# Only backend/ (code, lock), frontend/ (source) and docker-entrypoint.sh are needed
 **/node_modules
-
-# Git
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/dist
 .git
-.gitignore
-
-# Dev docker files
-Dockerfile.dev
-docker-entrypoint.dev.sh
-docker-compose.dev.yml
-docker-compose.services.yml
-
-# IDE
-.vscode
-.cursor
-.idea
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Dev/test data
-sonarr/
-qbit_data/
-qbit_download/
-
-# API docs (not needed at runtime)
-api_docs/
-
-# Misc
-*.md
-!frontend/README.md
 .env
 .env.*
+backend/tests
+frontend/test
+api_docs
+images
+mockup
+reference
+dev
+plan
+openspec
+media
+downloads
+config

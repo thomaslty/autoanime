@@ -67,3 +67,13 @@ PLAN.md
 test-results/
 .playwright-mcp/
 frontend/test/screenshots/
+
+# python
+__pycache__/
+.venv/
+.pytest_cache/
+
+# docker compose volumes
+/media/
+/downloads/
+/config/
