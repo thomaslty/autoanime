@@ -225,14 +225,16 @@ export function CheckList({ check, compact, className }) {
     ["sync", check.sync, check.sync.ok
       ? t("checks.syncOk", { pct: Math.round(check.sync.match * 100) })
       : t("checks.syncBad", { s: check.sync.offset, pct: Math.round(check.sync.match * 100) })],
-    ["picture", check.picture, check.picture.ok ? t("checks.pictureOk") : t("checks.pictureBad")],
+    ["picture", check.picture, check.picture.ok ? t("checks.pictureOk") : check.picture.ok === false ? t("checks.pictureBad") : t("checks.noAnswer")],
   ].filter(([, r]) => r && r.skipped !== "rename")
+  // ok null without a skip reason: the AI was asked but did not answer, so it is shown like a skipped check
+  const off = (r) => r.skipped || r.ok == null
   if (compact) {
     return (
       <p className={cn("flex flex-wrap gap-x-2 gap-y-0.5 text-[11px]", className)} data-testid="check-compact">
         {rows.map(([k, r]) => (
-          <span key={k} className={cn("inline-flex items-center gap-0.5", r.skipped ? "text-muted-foreground" : r.ok ? "text-emerald-700 dark:text-emerald-400" : "font-medium text-amber-700 dark:text-amber-300")}>
-            {r.skipped ? <CircleSlash className="size-3" /> : r.ok ? <Check className="size-3" /> : <XCircle className="size-3" />}
+          <span key={k} className={cn("inline-flex items-center gap-0.5", off(r) ? "text-muted-foreground" : r.ok ? "text-emerald-700 dark:text-emerald-400" : "font-medium text-amber-700 dark:text-amber-300")}>
+            {off(r) ? <CircleSlash className="size-3" /> : r.ok ? <Check className="size-3" /> : <XCircle className="size-3" />}
             {t(`checks.short.${k}`)}
           </span>
         ))}
@@ -242,8 +244,8 @@ export function CheckList({ check, compact, className }) {
   return (
     <ul className={cn("space-y-1 text-xs", className)} data-testid="check-list">
       {rows.map(([k, r, text]) => (
-        <li key={k} className={cn("flex items-start gap-1.5", r.skipped ? "text-muted-foreground" : r.ok ? "text-emerald-800 dark:text-emerald-300" : "font-medium text-amber-800 dark:text-amber-200")}>
-          {r.skipped ? <CircleSlash className="mt-px size-3.5 shrink-0" /> : r.ok ? <CheckCircle2 className="mt-px size-3.5 shrink-0" /> : <XCircle className="mt-px size-3.5 shrink-0" />}
+        <li key={k} className={cn("flex items-start gap-1.5", off(r) ? "text-muted-foreground" : r.ok ? "text-emerald-800 dark:text-emerald-300" : "font-medium text-amber-800 dark:text-amber-200")}>
+          {off(r) ? <CircleSlash className="mt-px size-3.5 shrink-0" /> : r.ok ? <CheckCircle2 className="mt-px size-3.5 shrink-0" /> : <XCircle className="mt-px size-3.5 shrink-0" />}
           <span className="min-w-0">
             <span className="font-medium">{t(`checks.name.${k}`)}</span>
             {" · "}
