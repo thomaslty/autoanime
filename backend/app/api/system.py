@@ -1,14 +1,14 @@
 """Health, the first-start migration's progress, and live events."""
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.shapes import ApiError, library_offline, migration_json
 from app.config import get_settings
 from app.db import get_session
 from app.events import hub
-from app.models import Torrent
+from app.models import Collection, Torrent
 from app.services import library
 from app.services.engine import engine
 
@@ -21,7 +21,12 @@ async def get_system_status(session: AsyncSession = Depends(get_session)):
     offline = await library_offline(session)
     lib = {"path": str(env.library_dir), "state": "unreachable" if offline else "ok", **({} if offline else library.disk_usage(env.library_dir) or {})}
     dl_usage = library.disk_usage(env.downloads_dir)
-    active = await session.scalar(select(func.count()).select_from(Torrent).where(Torrent.torrent_state_code.in_(("metadata", "downloading"))))
+    # a collection still being read, or read and not started, is hidden on Downloads: it is not counted here either
+    active = await session.scalar(
+        select(func.count()).select_from(Torrent)
+        .outerjoin(Collection, Collection.anime_season_release_id == Torrent.anime_season_release_id)
+        .where(Torrent.torrent_state_code.in_(("metadata", "downloading")),
+               or_(Collection.id.is_(None), Collection.collection_state_code.not_in(("reading", "analysing", "ready")))))
     failed = await session.scalar(text("SELECT count(*) FROM procrastinate_jobs WHERE status = 'failed' OR (status = 'todo' AND attempts > 0)"))
     return {"database": "ok",
             "engine": {"state": "ok" if engine.running else "down", "version": engine.version, "listenPort": engine.listen_port},

@@ -67,6 +67,8 @@ async def test_read_plan_and_start_a_pack_then_it_lands_in_the_library(api, stac
                      tracks=[("简体中文", "chi", SIMPLIFIED), ("繁體中文", "chi", TRADITIONAL)], zip_subs={".tc": TRADITIONAL})
     c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01-03][简繁内封]"), "tmdbId": TMDB})
     assert c["state"] == "ready" and c["anime"]["tmdbId"] == TMDB and c["seasonEpisodes"] == 3
+    # read, not started: not on Downloads, so not in the sidebar's download count either
+    assert (await api.get("/api/system/status")).json()["activeDownloads"] == 0
     assert [f["episode"] for f in c["files"]] == [1, 2, 3] and c["helpers"][0]["role"] == "subtitles"
     f1 = c["files"][0]
     assert all(isinstance(o["id"], str) for o in f1["options"]) and f1["pick"]["confirmed"] and f1["action"] == "convert"
