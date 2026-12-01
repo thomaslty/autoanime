@@ -269,14 +269,19 @@ def extract_archive(path: Path | str, dest: Path) -> list[Path]:
                 with z.open(info) as fin, open(target, "wb") as fout:   # never more than the entry's listed size
                     shutil.copyfileobj(fin, fout)
     elif ext == ".7z":
-        r = _run(["7z", "l", "-slt", str(path)], timeout=60)
+        # -t7z: only a real 7z is opened; 7z would open a bzip2 or gzip named .7z too, and those list no true size
+        r = _run(["7z", "l", "-t7z", "-slt", str(path)], timeout=60)
         if r.returncode != 0:
             raise MediaError("media_unreadable", (r.stdout or "")[-300:])
         entries = [dict(line.split(" = ", 1) for line in block.splitlines() if " = " in line)
                    for block in (r.stdout or "").split("----------", 1)[-1].split("\n\n")]
-        _refuse_over_cap(path, sum(int(e.get("Size") or 0) for e in entries if e.get("Path", "").lower().endswith(SUBTITLE_SUFFIXES)))
+        sizes = [e.get("Size", "") for e in entries if e.get("Path", "").lower().endswith(SUBTITLE_SUFFIXES)]
+        if not all(size.isdigit() for size in sizes):
+            raise MediaError("media_unreadable", f"{path.name}: a subtitle file lists no size")
+        _refuse_over_cap(path, sum(int(size) for size in sizes))
         dest.mkdir(parents=True, exist_ok=True)
-        r = _run(["7z", "x", "-y", "-r", "-ssc-", f"-o{dest}", str(path)] + [f"-i!*{s}" for s in SUBTITLE_SUFFIXES], timeout=300)
+        r = _run(["7z", "x", "-t7z", "-y", "-r", "-ssc-", f"-o{dest}", str(path)] + [f"-i!*{s}" for s in SUBTITLE_SUFFIXES],
+                 timeout=300)
         if r.returncode != 0:
             raise MediaError("media_unreadable", (r.stdout or "")[-300:])
     else:

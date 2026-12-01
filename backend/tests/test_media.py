@@ -93,6 +93,18 @@ def test_an_archive_gives_only_its_subtitle_files_and_is_refused_when_they_list_
         assert not list((tmp_path / f"out-{archive}").rglob("*.ass")), archive
 
 
+@pytest.mark.parametrize("pack", ["bzip2", "gzip"])
+def test_a_file_named_7z_that_is_another_format_is_refused(tmp_path, pack):
+    # 7z opens a file by its bytes: a bzip2 or gzip stream named .7z lists no size (or a false one) and unpacks whole
+    import bz2
+    import gzip
+    data = (bz2 if pack == "bzip2" else gzip).compress(b"\0" * 5_000_000)
+    (tmp_path / "ep01.ass.7z").write_bytes(data)
+    with pytest.raises(media.MediaError):
+        media.extract_archive(tmp_path / "ep01.ass.7z", tmp_path / "out")
+    assert not [p for p in (tmp_path / "out").rglob("*") if p.is_file()]
+
+
 def test_a_zip_entry_cannot_write_outside_its_folder(tmp_path):
     with zipfile.ZipFile(tmp_path / "evil.zip", "w") as z:
         z.writestr("../../escape.ass", "x")
