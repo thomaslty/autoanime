@@ -93,6 +93,19 @@ def test_an_archive_gives_only_its_subtitle_files_and_is_refused_when_they_list_
         assert not list((tmp_path / f"out-{archive}").rglob("*.ass")), archive
 
 
+@pytest.mark.parametrize("name", ["x.ass/big.bin", "big.aſs"])
+def test_a_7z_entry_that_7z_would_unpack_counts_toward_the_cap_whatever_its_name(tmp_path, monkeypatch, name):
+    # 7z's own match (-i!*.ass) also takes the files of a folder named x.ass, and names Python's lower() does not match
+    monkeypatch.setattr(media, "ARCHIVE_SUBTITLES_MAX", 1_000_000)
+    src = tmp_path / "src"
+    (src / name).parent.mkdir(parents=True, exist_ok=True)
+    (src / name).write_bytes(b"\0" * 3_000_000)
+    subprocess.run(["7z", "a", "-bd", str(tmp_path / "subs.7z"), f"{src}/*"], check=True, capture_output=True)
+    with pytest.raises(media.MediaError):
+        media.extract_archive(tmp_path / "subs.7z", tmp_path / "out")
+    assert not [p for p in (tmp_path / "out").rglob("*") if p.is_file()]
+
+
 @pytest.mark.parametrize("pack", ["bzip2", "gzip"])
 def test_a_file_named_7z_that_is_another_format_is_refused(tmp_path, pack):
     # 7z opens a file by its bytes: a bzip2 or gzip stream named .7z lists no size (or a false one) and unpacks whole
