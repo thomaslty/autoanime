@@ -106,6 +106,25 @@ def test_a_7z_entry_that_7z_would_unpack_counts_toward_the_cap_whatever_its_name
     assert not [p for p in (tmp_path / "out").rglob("*") if p.is_file()]
 
 
+@pytest.mark.parametrize("archive", ["zip", "7z"])
+def test_many_empty_entries_count_toward_the_cap_by_the_disk_blocks_they_take(tmp_path, monkeypatch, archive):
+    # an empty file or folder lists 0 bytes but takes a 4 KB block on disk, each folder of its path too
+    monkeypatch.setattr(media, "ARCHIVE_SUBTITLES_MAX", 1_000_000)
+    src = tmp_path / "src"
+    for n in range(300):
+        (src / f"{n:04d}.ass" / "a").mkdir(parents=True)        # folders named like subtitles, for 7z
+        (src / f"{n:04d}.ass" / "a" / "ep.ass").write_bytes(b"")  # empty subtitle files, for zip
+    if archive == "zip":
+        with zipfile.ZipFile(tmp_path / "subs.zip", "w") as z:
+            for f in sorted(src.rglob("ep.ass")):
+                z.write(f, str(f.relative_to(src)))
+    else:
+        subprocess.run(["7z", "a", "-bd", str(tmp_path / "subs.7z"), f"{src}/*"], check=True, capture_output=True)
+    with pytest.raises(media.MediaError):
+        media.extract_archive(tmp_path / f"subs.{archive}", tmp_path / "out")
+    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
+
+
 @pytest.mark.parametrize("pack", ["bzip2", "gzip"])
 def test_a_file_named_7z_that_is_another_format_is_refused(tmp_path, pack):
     # 7z opens a file by its bytes: a bzip2 or gzip stream named .7z lists no size (or a false one) and unpacks whole

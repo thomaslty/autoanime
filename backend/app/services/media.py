@@ -259,7 +259,7 @@ def extract_archive(path: Path | str, dest: Path) -> list[Path]:
     if ext == ".zip":
         with zipfile.ZipFile(path) as z:
             wanted = [i for i in z.infolist() if not i.is_dir() and i.filename.lower().endswith(SUBTITLE_SUFFIXES)]
-            _refuse_over_cap(path, sum(i.file_size for i in wanted))
+            _refuse_over_cap(path, sum(_on_disk(i.filename, i.file_size) for i in wanted))
             dest.mkdir(parents=True, exist_ok=True)
             for info in wanted:
                 target = (dest / info.filename).resolve()
@@ -280,10 +280,10 @@ def extract_archive(path: Path | str, dest: Path) -> list[Path]:
         # too, so a file name could fake a line (7z prints a real newline in a name as _, so each name stays one value)
         entries = [dict(line.split(" = ", 1) for line in block.split("\n") if " = " in line)
                    for block in listing.split("----------", 1)[-1].split("\n\n")]
-        sizes = [e.get("Size", "") for e in entries if e.get("Path") and e.get("Folder") != "+"]
-        if not all(size.isdigit() for size in sizes):
+        listed = [(e["Path"], "0" if e.get("Folder") == "+" else e.get("Size", "")) for e in entries if e.get("Path")]
+        if not all(size.isdigit() for _, size in listed):
             raise MediaError("media_unreadable", f"{path.name}: a file lists no size")
-        _refuse_over_cap(path, sum(int(size) for size in sizes))
+        _refuse_over_cap(path, sum(_on_disk(name, int(size)) for name, size in listed))
         dest.mkdir(parents=True, exist_ok=True)
         r = _run(["7z", "x", "-y", f"-o{dest}", *only_subtitles, str(path)], timeout=300)
         if r.returncode != 0:
@@ -291,6 +291,12 @@ def extract_archive(path: Path | str, dest: Path) -> list[Path]:
     else:
         raise MediaError("media_unreadable", f"{path.name}: not a .zip or .7z")
     return sorted(p for p in dest.rglob("*") if p.is_file() and p.resolve().is_relative_to(dest.resolve()))
+
+
+def _on_disk(name: str, size: int) -> int:
+    """What an archive entry takes once written: its bytes, plus a 4 KB block for itself and each folder of its path,
+    so a million empty files or folders (0 bytes listed) count too."""
+    return size + 4096 * len(re.split(r"[/\\]+", name.strip("/\\")))
 
 
 def _refuse_over_cap(path: Path, total: int) -> None:
