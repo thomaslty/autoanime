@@ -1,8 +1,9 @@
 """Settings (keys from .env are shown read-only) and the subgroup priority list."""
 import re
+import time
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +13,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import hub
 from app.models import AnimeEpisode, AnimeSeasonRelease, Subgroup
-from app.services import library, llm, settings_row, subgroups, titles, tmdb
+from app.services import jellyfin, library, llm, settings_row, subgroups, titles, tmdb
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -34,6 +35,8 @@ def settings_json(s) -> dict:
         "llm": {"enabled": s.llm_enabled and env.llm_configured, "configured": env.llm_configured, "baseUrl": env.llm_base_url,
                 "model": env.llm_model, "apiKeySet": bool(env.llm_api_key), "onlyWhenUnsure": True,
                 "uses": {"verifyCandidates": True, "parseTitles": True, "checkMatch": True, "subtitleFrames": False}},
+        "jellyfin": {"url": env.jellyfin_url, "apiKeySet": bool(env.jellyfin_api_key), "libraryId": s.jellyfin_library_id,
+                     "reloadGapSeconds": env.jellyfin_reload_gap_seconds},
     }
 
 
@@ -71,6 +74,11 @@ async def update_settings(patch: dict, session: AsyncSession = Depends(get_sessi
             setattr(s, col, r[key])
     if isinstance((patch.get("llm") or {}).get("enabled"), bool):
         s.llm_enabled = patch["llm"]["enabled"]
+    jf = patch.get("jellyfin")
+    if isinstance(jf, dict) and "libraryId" in jf:
+        library_id = jf["libraryId"]
+        if library_id is None or (isinstance(library_id, str) and re.fullmatch(r"[0-9a-f]{32}", library_id)):
+            s.jellyfin_library_id = library_id  # Jellyfin's ItemId only: it goes into the reload's address
     await session.commit()
     engine.apply_limits(s.max_active_downloads, s.download_limit_kbps, s.upload_limit_kbps)
     out = settings_json(s)
@@ -224,3 +232,30 @@ async def test_subgroup_pattern(body: PatternIn, session: AsyncSession = Depends
             seen.add(t)
             out.append({"title": t, "matched": bool(rx.search(titles.strip_repost(t)))})
     return out
+
+
+def _jellyfin_error(e: jellyfin.JellyfinError) -> HTTPException:
+    """{code, detail} like ApiError, whose own `status` argument is the HTTP status, so it cannot carry Jellyfin's."""
+    return HTTPException(status_code=502, detail={"code": e.code, "detail": {"status": e.status}})
+
+
+@router.get("/settings/jellyfin-libraries")
+async def jellyfin_libraries():
+    if not get_settings().jellyfin_configured:
+        raise ApiError("jellyfin_not_configured")
+    try:
+        return await jellyfin.libraries()
+    except jellyfin.JellyfinError as e:
+        raise _jellyfin_error(e)
+
+
+@router.post("/settings/test-jellyfin")
+async def test_jellyfin():
+    if not get_settings().jellyfin_configured:
+        raise ApiError("jellyfin_not_configured")
+    started = time.monotonic()
+    try:
+        info = await jellyfin.server_info()
+    except jellyfin.JellyfinError as e:
+        raise _jellyfin_error(e)
+    return {"ok": True, **info, "latencyMs": int((time.monotonic() - started) * 1000)}

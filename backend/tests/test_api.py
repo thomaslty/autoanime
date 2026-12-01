@@ -16,6 +16,7 @@ from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonRelease
 from app.services import catalog, dmhy, finder, tmdb, tvdb
 from tests.factories import TAIKONG, weekly
 from tests.feed_server import FeedServer
+from tests.jellyfin_server import ANIME, KEY as JF_KEY, JellyfinServer
 
 FEEDS = Path(__file__).parent / "data" / "feeds"
 ORIGINAL = "目覚めたら最強装備と宇宙船持ちだったので、一戸建て目指して傭兵として自由に生きたい"
@@ -289,3 +290,49 @@ async def test_tracking_with_a_bangumi_id_the_schedule_never_stored_keeps_no_lin
     db.execute("INSERT INTO bangumi_subject (id, name_zh, name_ja) VALUES (999999, '太空船', '宇宙船')")
     r = await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual", "bangumiId": 999999})
     assert db.execute("SELECT bangumi_subject_id FROM anime_season").fetchone()[0] == 999999
+
+
+@pytest.fixture
+def jf(monkeypatch):
+    server = JellyfinServer()
+    monkeypatch.setattr(get_settings(), "jellyfin_url", server.url)
+    monkeypatch.setattr(get_settings(), "jellyfin_api_key", JF_KEY)
+    yield server
+    server.close()
+
+
+async def test_settings_show_jellyfin_without_the_key(api, jf):
+    body = (await api.get("/api/settings")).json()
+    assert body["jellyfin"] == {"url": jf.url, "apiKeySet": True, "libraryId": None, "reloadGapSeconds": 30}
+    assert JF_KEY not in json.dumps(body)
+
+
+async def test_the_library_list_comes_from_jellyfin(api, jf):
+    r = await api.get("/api/settings/jellyfin-libraries")
+    assert r.status_code == 200 and [x["name"] for x in r.json()] == ["Anime", "Movies"]
+    assert r.json()[0] == {"id": ANIME, "name": "Anime", "collectionType": "tvshows", "refreshStatus": "Idle"}
+
+
+async def test_picking_a_library_saves_its_id_and_nothing_but_an_id(api, jf):
+    r = await api.patch("/api/settings", json={"jellyfin": {"libraryId": ANIME}})
+    assert r.status_code == 200 and r.json()["jellyfin"]["libraryId"] == ANIME
+    await api.patch("/api/settings", json={"jellyfin": {"libraryId": "../System/Restart"}})
+    assert (await api.get("/api/settings")).json()["jellyfin"]["libraryId"] == ANIME
+    r = await api.patch("/api/settings", json={"jellyfin": {"libraryId": None}})
+    assert r.json()["jellyfin"]["libraryId"] is None
+
+
+async def test_jellyfin_test_gives_the_server_name_and_version(api, jf):
+    r = await api.post("/api/settings/test-jellyfin")
+    body = r.json()
+    assert r.status_code == 200 and body["ok"] is True and isinstance(body["latencyMs"], int)
+    assert (body["serverName"], body["version"]) == ("autoanime-test", "10.11.8")
+
+
+async def test_jellyfin_test_with_a_refused_key_or_no_jellyfin_says_so(api, jf, monkeypatch):
+    monkeypatch.setattr(get_settings(), "jellyfin_api_key", "wrong")
+    r = await api.post("/api/settings/test-jellyfin")
+    assert r.status_code == 502 and r.json() == {"code": "jellyfin_key_rejected", "detail": {"status": 401}}
+    monkeypatch.setattr(get_settings(), "jellyfin_url", "")
+    for r in (await api.post("/api/settings/test-jellyfin"), await api.get("/api/settings/jellyfin-libraries")):
+        assert r.status_code == 400 and r.json()["code"] == "jellyfin_not_configured"
