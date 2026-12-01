@@ -1,0 +1,91 @@
+import subprocess
+import zipfile
+
+import pytest
+
+from app.services import media
+from tests.media_helpers import SIMPLIFIED, TRADITIONAL, make_video, write_ass
+
+
+@pytest.fixture(scope="module")
+def mkv(tmp_path_factory):
+    d = tmp_path_factory.mktemp("media")
+    return make_video(d / "ep01.mkv", tracks=[("简体中文", "chi", SIMPLIFIED), ("繁體中文", "chi", TRADITIONAL)])
+
+
+def test_probe_reads_codec_bit_depth_audio_and_subtitle_tracks(mkv):
+    p = media.probe(mkv)
+    assert (p.video_codec, p.bit_depth, p.audio_codec) == ("hevc", 10, "aac")
+    assert [(t.index, t.title, t.codec) for t in p.subtitles] == [(2, "简体中文", "ass"), (3, "繁體中文", "ass")]
+    assert 8 < p.duration < 9
+
+
+def test_code_tells_simplified_from_traditional_by_the_text_of_each_track(mkv):
+    p = media.probe(mkv)
+    langs = [media.language_of(" ".join(l.text for l in media.track_lines(mkv, t.index))) for t in p.subtitles]
+    assert langs == ["zh-Hans", "zh-Hant"]
+    assert media.sample_line(media.track_lines(mkv, 3)) == TRADITIONAL[1]
+
+
+def test_text_with_no_chinese_is_other():
+    assert media.language_of("Hello there, this is English only.") == "other"
+
+
+def test_a_file_that_is_not_a_video_is_unreadable(tmp_path):
+    bad = tmp_path / "bad.mkv"
+    bad.write_bytes(b"not a video")
+    with pytest.raises(media.MediaError) as e:
+        media.probe(bad)
+    assert e.value.code == "media_unreadable"
+
+
+def test_subtitle_files_in_a_zip_and_a_7z_are_read(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    write_ass(src / "ep01.tc.ass", TRADITIONAL)
+    write_ass(src / "ep01.sc.ass", SIMPLIFIED)
+    with zipfile.ZipFile(tmp_path / "Subtitles.zip", "w") as z:
+        for f in src.iterdir():
+            z.write(f, f"subs/{f.name}")
+    subprocess.run(["7z", "a", "-bd", str(tmp_path / "Subtitles.7z"), *map(str, src.iterdir())], check=True, capture_output=True)
+    for archive in ("Subtitles.zip", "Subtitles.7z"):
+        files = media.extract_archive(tmp_path / archive, tmp_path / f"out-{archive}")
+        by_name = {f.name: media.language_of(" ".join(l.text for l in media.read_subtitle_file(f))) for f in files}
+        assert by_name == {"ep01.tc.ass": "zh-Hant", "ep01.sc.ass": "zh-Hans"}, archive
+
+
+def test_a_zip_entry_cannot_write_outside_its_folder(tmp_path):
+    with zipfile.ZipFile(tmp_path / "evil.zip", "w") as z:
+        z.writestr("../../escape.ass", "x")
+        z.writestr("ok.ass", "x")
+    files = media.extract_archive(tmp_path / "evil.zip", tmp_path / "out")
+    assert [f.name for f in files] == ["ok.ass"]
+    assert not (tmp_path.parent / "escape.ass").exists()
+
+
+@pytest.mark.parametrize("codec,depth,source,lang,plan", [
+    ("h264", 8, "burned_in", "zh-Hant", "none"),
+    ("hevc", 10, "burned_in", "zh-Hant", "transcode"),
+    ("h264", 8, "burned_in", "zh-Hans", "hold"),
+    ("hevc", 10, "track", "zh-Hant", "burn_in"),
+    ("av1", 10, "file", "zh-Hans", "convert_burn_in"),
+    ("h264", 8, None, None, "hold"),
+])
+def test_plan_for(codec, depth, source, lang, plan):
+    assert media.plan_for(codec, depth, source, lang) == plan
+
+
+@pytest.mark.parametrize("title,hint", [
+    ("[ANi] 轉生哥布林 - 08 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]", ("burned_in", "zh-Hant")),
+    ("[Ohys-Raws] Goblin Tensei - 08 (BS11 1280x720 x264 AAC).mp4", (None, None)),
+    ("[Himejoshi] Shibou Yuugi S01 (BD 1080p HEVC FLAC 简繁内封)", ("track", "zh-Hant")),
+    ("[LoliHouse] BLEACH [27-50 合集][WebRip 1080p HEVC-10bit AAC][简繁外挂字幕][Fin]", ("file", "zh-Hant")),
+    ("【喵萌奶茶屋】[Girumasu][01-12][BDRip][1080p][繁日雙語]", ("burned_in", "zh-Hant")),
+])
+def test_title_hint(title, hint):
+    assert media.title_hint(title) == hint
+
+
+def test_frames_are_jpegs(mkv):
+    shots = media.frames(mkv, [1.5, 4.0, 6.5])
+    assert len(shots) == 3 and all(s[:2] == b"\xff\xd8" for s in shots)

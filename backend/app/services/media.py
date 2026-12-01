@@ -1,0 +1,251 @@
+"""What is inside a video file, read with ffprobe and ffmpeg: codec, bit depth, audio, subtitle tracks and their text.
+Code tells Traditional from Simplified by the characters (OpenCC); only the picture needs the AI."""
+import json
+import logging
+import re
+import subprocess
+import zipfile
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+from opencc import OpenCC
+
+log = logging.getLogger(__name__)
+TEXT_SUBTITLE_CODECS = {"ass", "ssa", "subrip", "srt", "mov_text", "webvtt", "text"}
+VIDEO_EXTS = {".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm", ".mov", ".wmv", ".flv", ".rmvb"}
+SUBTITLE_EXTS = {".ass", ".ssa", ".srt"}
+ARCHIVE_EXTS = {".zip", ".7z"}
+
+
+class MediaError(Exception):
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(message or code)
+        self.code, self.message = code, message
+
+
+@dataclass
+class SubtitleTrack:
+    index: int            # ffprobe's stream index: "#3" on screen, `-map 0:3` for ffmpeg
+    codec: str
+    language: str | None  # the file's own tag, like chi / zho / jpn
+    title: str | None
+
+    @property
+    def is_text(self) -> bool:
+        return self.codec in TEXT_SUBTITLE_CODECS
+
+
+@dataclass
+class Probe:
+    video_codec: str
+    bit_depth: int
+    pix_fmt: str | None
+    duration: float | None
+    audio_codec: str | None
+    subtitles: list[SubtitleTrack] = field(default_factory=list)
+
+
+@dataclass
+class Line:
+    start: float
+    end: float
+    text: str
+
+
+def _run(cmd: list[str], timeout: float = 120, binary: bool = False) -> subprocess.CompletedProcess:
+    log.debug("run %s", " ".join(cmd))
+    return subprocess.run(cmd, capture_output=True, timeout=timeout, text=not binary)
+
+
+def probe(path: Path | str) -> Probe:
+    r = _run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)])
+    try:
+        data = json.loads(r.stdout or "{}")
+    except json.JSONDecodeError:
+        data = {}
+    streams = data.get("streams") or []
+    video = next((s for s in streams if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)
+    if r.returncode != 0 or video is None:
+        raise MediaError("media_unreadable", (r.stderr or "").strip().splitlines()[-1:] and (r.stderr or "").strip().splitlines()[-1] or str(path))
+    pix = video.get("pix_fmt")
+    depth = int(video.get("bits_per_raw_sample") or 0) or (10 if pix and "10" in pix else 12 if pix and "12" in pix else 8)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    duration = (data.get("format") or {}).get("duration") or video.get("duration")
+    subs = [SubtitleTrack(index=int(s["index"]), codec=s.get("codec_name") or "", language=(s.get("tags") or {}).get("language"),
+                          title=(s.get("tags") or {}).get("title")) for s in streams if s.get("codec_type") == "subtitle"]
+    p = Probe(video_codec=video.get("codec_name") or "", bit_depth=depth, pix_fmt=pix, duration=float(duration) if duration else None,
+              audio_codec=audio.get("codec_name") if audio else None, subtitles=subs)
+    log.debug("probe %s: %s %s-bit, audio %s, %d subtitle tracks", Path(path).name, p.video_codec, p.bit_depth, p.audio_codec, len(subs))
+    return p
+
+
+# --- subtitle text -------------------------------------------------------------------------------------------------
+
+_TAGS = re.compile(r"\{[^}]*\}")
+
+
+def _clean(text: str) -> str:
+    return _TAGS.sub("", text).replace("\\N", " ").replace("\\n", " ").replace("\\h", " ").strip()
+
+
+def _seconds(ts: str) -> float:
+    h, m, s = ts.strip().replace(",", ".").split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def parse_ass(text: str) -> list[Line]:
+    lines, fields = [], None
+    for raw in text.splitlines():
+        if raw.startswith("Format:") and fields is None and "Text" in raw:
+            fields = [f.strip() for f in raw[7:].split(",")]
+        elif raw.startswith("Dialogue:"):
+            names = fields or ["Layer", "Start", "End", "Style", "Name", "MarginL", "MarginR", "MarginV", "Effect", "Text"]
+            parts = raw[9:].split(",", len(names) - 1)
+            row = dict(zip(names, (p.strip() if n != "Text" else p for n, p in zip(names, parts))))
+            try:
+                lines.append(Line(_seconds(row["Start"]), _seconds(row["End"]), _clean(row.get("Text", ""))))
+            except (KeyError, ValueError):
+                continue
+    return [l for l in lines if l.text]
+
+
+def parse_srt(text: str) -> list[Line]:
+    lines = []
+    for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        m = re.search(r"(\d+:\d+:\d+[,.]\d+)\s*-->\s*(\d+:\d+:\d+[,.]\d+)\s*\n(.*)", block, re.S)
+        if m:
+            lines.append(Line(_seconds(m.group(1)), _seconds(m.group(2)), _clean(re.sub(r"<[^>]+>", "", m.group(3)).replace("\n", " "))))
+    return [l for l in lines if l.text]
+
+
+def decode(raw: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-16", "gb18030", "big5"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def read_subtitle_file(path: Path | str) -> list[Line]:
+    text = decode(Path(path).read_bytes())
+    return parse_srt(text) if Path(path).suffix.lower() == ".srt" else parse_ass(text)
+
+
+def extract_track(path: Path | str, index: int, dest: Path) -> Path:
+    """Write one text subtitle track out as .ass (ffmpeg converts SRT to ASS on the way)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    r = _run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", f"0:{index}", "-c:s", "ass", str(dest)])
+    if r.returncode != 0 or not dest.exists():
+        raise MediaError("media_unreadable", (r.stderr or "").strip()[-300:])
+    return dest
+
+
+def track_lines(path: Path | str, index: int) -> list[Line]:
+    r = _run(["ffmpeg", "-v", "error", "-i", str(path), "-map", f"0:{index}", "-c:s", "ass", "-f", "ass", "pipe:1"], binary=True)
+    return parse_ass(decode(r.stdout or b"")) if r.returncode == 0 else []
+
+
+def sample_line(lines: list[Line]) -> str | None:
+    """A line from the middle with Chinese in it, to show next to the option."""
+    good = [l.text for l in lines if 4 <= len(l.text) <= 40 and _CJK.search(l.text)]
+    return good[len(good) // 2] if good else None
+
+
+# --- Traditional or Simplified, by the characters -----------------------------------------------------------------
+
+_CJK = re.compile(r"[一-鿿]")
+
+
+@lru_cache(maxsize=1)
+def _converters():
+    return OpenCC("s2t"), OpenCC("t2s")
+
+
+def script_counts(text: str) -> tuple[int, int, int]:
+    """(Chinese characters, Simplified-only, Traditional-only)."""
+    s2t, t2s = _converters()
+    chars = _CJK.findall(text)
+    unique = set(chars)
+    simp = {c for c in unique if s2t.convert(c) != c}
+    trad = {c for c in unique if t2s.convert(c) != c}
+    return len(chars), sum(1 for c in chars if c in simp), sum(1 for c in chars if c in trad)
+
+
+def language_of(text: str) -> str:
+    total, simp, trad = script_counts(text)
+    if total < 8 or simp + trad == 0:
+        return "other"
+    if trad >= 2 * simp:
+        return "zh-Hant"
+    if simp >= 2 * trad:
+        return "zh-Hans"
+    return "other"
+
+
+# --- what a release title says -------------------------------------------------------------------------------------
+
+def title_hint(title: str) -> tuple[str | None, str | None]:
+    """(subtitle source, language) a release title promises, or (None, None) for a raw / no promise."""
+    t = title or ""
+    if re.search(r"raws?\]|\braw\b", t, re.I):
+        return None, None
+    if re.search(r"简日内封|簡日內封|简体内封|簡體內封|CHS内封", t):
+        return "track", "zh-Hans"
+    if re.search(r"繁日内封|繁日內封|简繁内封|簡繁內封|繁体内封|繁體內封|CHT内封", t):
+        return "track", "zh-Hant"
+    if re.search(r"外挂|外掛", t):
+        return "file", "zh-Hant" if re.search(r"繁|简繁|簡繁", t) else "zh-Hans"
+    if re.search(r"\bCHT\b|繁體|繁体|繁中|繁日|BIG5|\bTC\b", t, re.I):
+        return "burned_in", "zh-Hant"
+    if re.search(r"\bCHS\b|简体|簡體|简中|简日|\bGB\b|\bSC\b", t, re.I):
+        return "burned_in", "zh-Hans"
+    return None, None
+
+
+# --- what the convert has to do ------------------------------------------------------------------------------------
+
+def plan_for(video_codec: str, bit_depth: int, subtitle_source: str | None, subtitle_language: str | None) -> str:
+    """none: straight in · transcode: H.264 only · burn_in · convert_burn_in: 繁化姬 first · hold: waits for you."""
+    if subtitle_source is None or (subtitle_source == "burned_in" and subtitle_language != "zh-Hant"):
+        return "hold"
+    if subtitle_source == "burned_in":
+        return "none" if video_codec == "h264" and bit_depth == 8 else "transcode"
+    return "convert_burn_in" if subtitle_language == "zh-Hans" else "burn_in"
+
+
+# --- frames for the AI ---------------------------------------------------------------------------------------------
+
+def frames(path: Path | str, at_seconds: list[float], width: int = 960) -> list[bytes]:
+    out = []
+    for t in at_seconds:
+        r = _run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(path), "-frames:v", "1",
+                  "-vf", f"scale={width}:-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"], timeout=60, binary=True)
+        if r.returncode == 0 and r.stdout:
+            out.append(r.stdout)
+    return out
+
+
+# --- archives ------------------------------------------------------------------------------------------------------
+
+def extract_archive(path: Path | str, dest: Path) -> list[Path]:
+    """.zip with the standard library, .7z with the 7z tool. Returns the files written, never outside `dest`."""
+    path, dest = Path(path), Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    ext = path.suffix.lower()
+    if ext == ".zip":
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                target = (dest / info.filename).resolve()
+                if info.is_dir() or not target.is_relative_to(dest.resolve()):
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(z.read(info))
+    elif ext == ".7z":
+        r = _run(["7z", "x", "-y", f"-o{dest}", str(path)], timeout=300)
+        if r.returncode != 0:
+            raise MediaError("media_unreadable", (r.stdout or "")[-300:])
+    else:
+        raise MediaError("media_unreadable", f"{path.name}: not a .zip or .7z")
+    return sorted(p for p in dest.rglob("*") if p.is_file() and p.resolve().is_relative_to(dest.resolve()))
