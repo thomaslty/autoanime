@@ -9,6 +9,8 @@ services:
         required: false
     environment:
       - DATABASE_URL=${DATABASE_URL:-postgresql://autoanime:autoanime@postgres:5432/autoanime}
+      # this repo's compose is the dev setup: DEBUG unless .env or the shell says otherwise (the image alone logs INFO)
+      - LOG_LEVEL=${LOG_LEVEL:-DEBUG}
     ports:
       - "3000:3000"
       - "6881:6881"
