@@ -33,7 +33,9 @@ from app.models import (
     Subgroup,
     Torrent,
 )
-from app.services import catalog, dmhy, finder, images, library, matcher, settings_row, subgroups, titles, tmdb, tvdb
+from app.services import (
+    catalog, collections, dmhy, finder, images, library, matcher, settings_row, subgroups, titles, tmdb, tvdb,
+)
 
 router = APIRouter(prefix="/api")
 ROWS = ("airing", "files", "mode", "year")
@@ -480,6 +482,7 @@ async def _replace_release(session: AsyncSession, ep: AnimeEpisode, release: Ani
         except library.LibraryUnreachable:
             pass
     # an episode a collection brought leaves it: the check then reads the new download, not the pack's file
+    left = set((await session.scalars(select(CollectionFile.collection_id).where(CollectionFile.anime_episode_id == ep.id))).all())
     await session.execute(update(CollectionFile).where(CollectionFile.anime_episode_id == ep.id,
                                                        CollectionFile.collection_file_state_code != "in_library")
                           .values(collection_file_state_code="skipped"))
@@ -488,6 +491,9 @@ async def _replace_release(session: AsyncSession, ep: AnimeEpisode, release: Ani
     ep.anime_episode_state_code = "available"
     await session.flush()
     await downloads.start_download(session, ep)
+    for collection_id in left:   # it may have been the collection's last episode still on its way
+        if await collections.finish_if_done(session, collection_id):
+            await queue.publish_collection(collection_id)
     return await _episode_out(session, ep)
 
 

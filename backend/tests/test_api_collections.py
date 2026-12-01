@@ -161,7 +161,7 @@ async def test_another_release_on_a_collection_episode_takes_it_out_of_the_colle
         ep = await session.get(AnimeEpisode, ep.id)
         assert await collections.source_for(session, ep) is None   # the check reads the new download, not the pack's file
     c = (await api.get(f"/api/collections/{c['id']}")).json()
-    assert [f["state"] for f in c["files"]] == ["skipped"]
+    assert [f["state"] for f in c["files"]] == ["skipped"] and c["state"] == "done"   # nothing left to wait for
 
 
 async def test_the_other_errors_of_add(api, stack, tmp_path):

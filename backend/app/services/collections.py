@@ -724,7 +724,7 @@ async def finish_if_done(session: AsyncSession, collection_id: int) -> bool:
         return False
     rows = (await session.execute(select(CollectionFile, AnimeEpisode).join(AnimeEpisode, CollectionFile.anime_episode_id == AnimeEpisode.id)
                                   .where(CollectionFile.collection_id == c.id))).all()
-    if rows and all(ep.anime_episode_state_code == "in_library" for _, ep in rows):
+    if all(ep.anime_episode_state_code == "in_library" for _, ep in rows):   # none left: every one took another release
         c.collection_state_code = "done"
         for f, _ in rows:
             f.collection_file_state_code = "in_library"
