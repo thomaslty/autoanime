@@ -132,9 +132,11 @@ export function QueuePage() {
                       <TableCell className="max-w-0">
                         <p className="truncate text-sm">
                           {t(`queue.task.${j.task}`, j.target)}{" "}
-                          <Link to={`/anime/${j.target.animeId}`} className="text-muted-foreground hover:text-foreground hover:underline">
-                            {title(j.target)}
-                          </Link>
+                          {j.target.animeId ? (
+                            <Link to={`/anime/${j.target.animeId}`} className="text-muted-foreground hover:text-foreground hover:underline">
+                              {title(j.target)}
+                            </Link>
+                          ) : null}
                         </p>
                         {j.error ? (
                           <p className="truncate text-xs text-red-600">

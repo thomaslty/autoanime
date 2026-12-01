@@ -135,6 +135,8 @@ export const getSettings = () => get("/api/settings")
 export const updateSettings = (body) => patch("/api/settings", body)
 export const testLlm = () => post("/api/settings/test-llm")
 export const testTmdbKey = () => post("/api/settings/test-tmdb")
+export const testJellyfin = () => post("/api/settings/test-jellyfin")
+export const getJellyfinLibraries = () => get("/api/settings/jellyfin-libraries")
 export const checkPath = (path) => post("/api/settings/check-path", { path })
 
 export const listSubgroups = () => get("/api/subgroups")

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import {
   AlertTriangle, ArrowDown, ArrowUp, Bot, Check, CheckCircle2, Cpu, Database, FlaskConical, Folder, Globe, Languages, ListOrdered, Loader2,
-  Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, XCircle, Zap,
+  Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, Tv, XCircle, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -15,8 +15,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
-  checkPath, deleteSubgroup, dropLegacyTables, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups, retryMigration, saveSubgroup,
-  testLlm, testSubgroupPattern, testTmdbKey, updateSettings,
+  checkPath, deleteSubgroup, dropLegacyTables, getJellyfinLibraries, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups,
+  retryMigration, saveSubgroup, testJellyfin, testLlm, testSubgroupPattern, testTmdbKey, updateSettings,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
@@ -33,6 +33,7 @@ const SECTIONS = [
   { id: "llm", icon: Bot },
   { id: "engine", icon: Zap },
   { id: "folders", icon: Folder },
+  { id: "jellyfin", icon: Tv },
   { id: "metadata", icon: Globe },
   { id: "migration", icon: Database },
 ]
@@ -77,6 +78,7 @@ export function SettingsPage() {
             <LlmCard settings={settings} onSave={save} />
             <EngineCard settings={settings} onSave={save} />
             <FoldersCard settings={settings} />
+            <JellyfinCard settings={settings} onSave={save} />
             <MetadataCard settings={settings} />
             <MigrationCard />
           </div>
@@ -541,6 +543,81 @@ function FoldersCard({ settings }) {
 }
 
 /* ---------------- Metadata ---------------- */
+
+function JellyfinCard({ settings, onSave }) {
+  const { t } = useT()
+  const jf = settings.jellyfin
+  const configured = Boolean(jf.url && jf.apiKeySet)
+  const [test, setTest] = useState(null)
+  const [libraries, setLibraries] = useState(null)
+  useEffect(() => {
+    if (!configured) return
+    getJellyfinLibraries().then(setLibraries, (e) => setLibraries({ error: e.code || "jellyfin_unreachable" }))
+  }, [configured])
+  const list = Array.isArray(libraries) ? libraries : []
+  const picked = list.some((l) => l.id === jf.libraryId) ? jf.libraryId : undefined
+  return (
+    <Section id="jellyfin" icon={Tv} title={t("settings.section.jellyfin")} description={t("jellyfin.desc", { gap: jf.reloadGapSeconds })}>
+      <Row label={t("jellyfin.url")} hint={t("settings.envVar", { name: "JELLYFIN_URL" })}>
+        <Mono>{jf.url || t("llm.apiKeyMissing")}</Mono>
+      </Row>
+      <Row label={t("jellyfin.apiKey")} hint={t("settings.envVar", { name: "JELLYFIN_API_KEY" })}>
+        <div className="flex items-center gap-2">
+          <Mono>{jf.apiKeySet ? "••••••••••••" : t("llm.apiKeyMissing")}</Mono>
+          <Button
+            variant="outline"
+            data-testid="jellyfin-test"
+            onClick={async () => {
+              setTest("loading")
+              try {
+                setTest({ ok: true, ...(await testJellyfin()) })
+              } catch (e) {
+                setTest({ ok: false, code: e.code })
+              }
+            }}
+            disabled={test === "loading"}
+          >
+            {test === "loading" ? <Loader2 className="animate-spin" /> : <FlaskConical />}
+            {t("common.test")}
+          </Button>
+        </div>
+      </Row>
+      {test && test !== "loading" ? (
+        test.ok ? (
+          <p className="flex items-center gap-1.5 text-xs text-emerald-700"><CheckCircle2 className="size-3.5" />{t("jellyfin.ok", { name: test.serverName, version: test.version, ms: test.latencyMs })}</p>
+        ) : (
+          <p className="flex items-center gap-1.5 text-xs text-red-600"><XCircle className="size-3.5" />{t(`errors.${test.code}`)}</p>
+        )
+      ) : null}
+      {configured ? (
+        <Row label={t("jellyfin.library")} hint={t("jellyfin.libraryHint")}>
+          {libraries?.error ? (
+            <p className="flex items-center gap-1.5 text-xs text-red-600"><XCircle className="size-3.5" />{t(`errors.${libraries.error}`)}</p>
+          ) : (
+            <Select value={picked} onValueChange={(v) => onSave({ jellyfin: { libraryId: v === "none" ? null : v } })} disabled={!libraries}>
+              <SelectTrigger className="w-56" data-testid="jellyfin-library"><SelectValue placeholder={libraries ? t("jellyfin.pick") : "…"} /></SelectTrigger>
+              <SelectContent>
+                {list.map((l) => (
+                  <SelectItem key={l.id} value={l.id}>
+                    {l.name}
+                    {l.collectionType === "tvshows" || l.collectionType === "movies" ? <span className="text-muted-foreground"> · {t(`jellyfin.type.${l.collectionType}`)}</span> : null}
+                  </SelectItem>
+                ))}
+                {jf.libraryId ? <SelectItem value="none">{t("jellyfin.none")}</SelectItem> : null}
+              </SelectContent>
+            </Select>
+          )}
+        </Row>
+      ) : null}
+      {configured && Array.isArray(libraries) && jf.libraryId && !picked ? (
+        <p className="flex items-center gap-1.5 text-xs text-red-600"><XCircle className="size-3.5" />{t("errors.jellyfin_library_missing")}</p>
+      ) : null}
+      <Row label={t("jellyfin.gap")} hint={t("jellyfin.gapHint")}>
+        <Mono>{t("jellyfin.gapValue", { n: jf.reloadGapSeconds })}</Mono>
+      </Row>
+    </Section>
+  )
+}
 
 function MetadataCard({ settings }) {
   const { t } = useT()
