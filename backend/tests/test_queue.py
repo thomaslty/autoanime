@@ -13,6 +13,7 @@ from app.services import catalog, downloads, library
 from app.services.engine import engine
 from app.services.tvdb import TvdbEpisode
 from tests.feed_server import FeedServer, rss
+from tests.jellyfin_server import ANIME, KEY, JellyfinServer
 from tests.torrent_helpers import Seeder, make_torrent
 
 TITLE = "[ANi]  測試動畫 - 01 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]"
@@ -292,3 +293,29 @@ async def test_a_release_switched_during_the_copy_keeps_the_old_file_out_of_the_
         ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
     assert copied and ep.anime_episode_state_code == "wanted" and ep.file_path is None
     assert not copied[0].exists()
+
+
+async def test_an_import_reloads_the_picked_jellyfin_library_once(stack, db, monkeypatch):
+    jf = JellyfinServer()
+    monkeypatch.setattr(get_settings(), "jellyfin_url", jf.url)
+    monkeypatch.setattr(get_settings(), "jellyfin_api_key", KEY)
+    monkeypatch.setattr(queue, "last_jellyfin_reload", None)
+    db.execute(f"UPDATE app_setting SET jellyfin_library_id = '{ANIME}'")
+    try:
+        link_id, _ = await show(stack.url("/rss.xml"))
+        await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+        await run_worker()
+        for _ in range(200):
+            async with SessionLocal() as session:
+                ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+            if ep.anime_episode_state_code in ("importing", "in_library"):
+                break
+            await asyncio.sleep(0.25)
+        await run_worker()
+        await run_worker()
+        async with SessionLocal() as session:
+            ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        assert ep.anime_episode_state_code == "in_library"
+        assert jf.refreshes(ANIME) == 1
+    finally:
+        jf.close()

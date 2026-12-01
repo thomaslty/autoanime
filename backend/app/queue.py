@@ -4,10 +4,13 @@
   match    match_season(season_id)      releases → the chosen release per episode
   download download_episode(episode_id) the chosen release → a torrent in the engine
   import   import_episode(torrent_id)   a finished torrent → the file in /media, named the Sonarr way
+  import   reload_jellyfin()            the picked Jellyfin library reloads at once; a burst waits for one more
 """
 import asyncio
 import functools
 import logging
+import math
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,7 +31,7 @@ from app.models import (
     AnimeSeasonRelease,
     Torrent,
 )
-from app.services import catalog, dmhy, library, matcher, settings_row, subgroups, tmdb, tvdb
+from app.services import catalog, dmhy, jellyfin, library, matcher, settings_row, subgroups, tmdb, tvdb
 from app.services.engine import engine
 
 log = logging.getLogger(__name__)
@@ -44,11 +47,11 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-async def defer(task_name: str, lock: str | None = None, **kwargs) -> int | None:
-    """Queue a job unless the same target already waits in the queue."""
+async def defer(task_name: str, lock: str | None = None, schedule_in: dict | None = None, **kwargs) -> int | None:
+    """Queue a job unless the same target already waits in the queue; `schedule_in` holds it, like {"seconds": 30}."""
     task = proc_app.tasks[task_name]
     try:
-        return await task.configure(queueing_lock=lock).defer_async(**kwargs)
+        return await task.configure(queueing_lock=lock, schedule_in=schedule_in).defer_async(**kwargs)
     except procrastinate.exceptions.AlreadyEnqueued:
         return None
 
@@ -174,7 +177,57 @@ async def import_episode(context, torrent_id: int) -> str | None:
         await publish_episode(session, ep.id)
         if learned:
             hub.publish("subgroup.learned", {"id": learned.id, "name": learned.name})
-        return str(dest)
+    await reload_jellyfin_soon()
+    return str(dest)
+
+
+# --- Jellyfin -------------------------------------------------------------------------
+# Single-flight with a dirty flag: the first import reloads the library at once; imports after it join the one job
+# waiting under the lock, which goes once Jellyfin says the library is idle and the gap has passed. A burst of 100
+# imports in a minute is 2 reloads, and a scan Jellyfin is still running never gets a second one queued behind it.
+
+JELLYFIN_RETRY = RetryStrategy(max_attempts=5, exponential_wait=6, retry_exceptions={jellyfin.JellyfinUnreachable})
+JELLYFIN_BUSY_WAIT = 10  # seconds between looks while the library scans
+last_jellyfin_reload: float | None = None  # time.monotonic() of the last reload sent; a restart forgets it
+
+
+async def _jellyfin_library() -> str | None:
+    if not get_settings().jellyfin_configured:
+        return None
+    async with SessionLocal() as session:
+        return (await settings_row.load(session)).jellyfin_library_id
+
+
+async def reload_jellyfin_soon() -> None:
+    """After an import: reload the picked library now, or join the reload already waiting."""
+    if await _jellyfin_library():
+        await defer("reload_jellyfin", lock="reload_jellyfin")
+
+
+@proc_app.task(name="reload_jellyfin", queue="import", retry=JELLYFIN_RETRY, pass_context=True)
+@announced
+async def reload_jellyfin(context) -> None:
+    global last_jellyfin_reload
+    library_id = await _jellyfin_library()
+    if not library_id:
+        return
+    since = time.monotonic() - last_jellyfin_reload if last_jellyfin_reload is not None else math.inf
+    try:
+        wait = get_settings().jellyfin_reload_gap_seconds - since
+        if wait <= 0:
+            busy = next((f["refreshStatus"] for f in await jellyfin.libraries() if f["id"] == library_id), None)
+            wait = JELLYFIN_BUSY_WAIT if busy in ("Active", "Queued") else 0
+        if wait > 0:
+            await defer("reload_jellyfin", lock="reload_jellyfin", schedule_in={"seconds": math.ceil(wait)})
+            return
+        await jellyfin.refresh_library(library_id)
+    except jellyfin.JellyfinError as e:
+        _remember_error(context, e.code, status=e.status)
+        # Never the error text: it carries the address. The key is only ever in a header.
+        log.warning("Jellyfin reload failed: %s, %s", e.code, e.status or type(e.__cause__).__name__)
+        raise
+    last_jellyfin_reload = time.monotonic()
+    log.info("Jellyfin library reload sent")
 
 
 # --- periodic ticks -------------------------------------------------------------------
