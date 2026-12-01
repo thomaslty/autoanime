@@ -16,6 +16,8 @@ from app.models import (
     AnimeSeason,
     AnimeSeasonLink,
     AnimeSeasonRelease,
+    CollectionFile,
+    Collection,
     Subgroup,
     Torrent,
 )
@@ -71,13 +73,14 @@ def torrent_error(t: Torrent | None) -> dict | None:
 class SeasonData:
     """Everything one season's screens need, loaded in a few queries."""
 
-    def __init__(self, season: AnimeSeason, episodes, links, releases, torrents, events, groups, media=None, retries=None):
+    def __init__(self, season: AnimeSeason, episodes, links, releases, torrents, events, groups, media=None, retries=None, collected=None):
         self.season, self.episodes, self.links, self.releases = season, episodes, links, releases
         self.torrents = torrents  # release id → Torrent
         self.events = events      # episode id → [event]
         self.groups = groups
         self.media = media or {}      # episode id → AnimeEpisodeMedia (with its checks)
         self.retries = retries or {}  # episode id → when the convert tries again
+        self.collected = collected or {}  # episode id → (collection id, its release id, the file's index in the torrent)
 
 
 async def load_groups(session: AsyncSession) -> dict[int, Subgroup]:
@@ -101,8 +104,11 @@ async def load_seasons(session: AsyncSession, season_ids: list[int], groups=None
     torrents = {t.anime_season_release_id: t for t in (await session.scalars(select(Torrent).where(Torrent.anime_season_release_id.in_(rel_ids)))).all()} if rel_ids else {}
     ep_ids = [e.id for v in eps.values() for e in v]
     events = defaultdict(list)
-    media, retries = {}, {}
+    media, retries, collected = {}, {}, {}
     if ep_ids:
+        collected = {f.anime_episode_id: (c.id, c.anime_season_release_id, f.file_index) for f, c in (await session.execute(
+            select(CollectionFile, Collection).join(Collection, Collection.id == CollectionFile.collection_id)
+            .where(CollectionFile.anime_episode_id.in_(ep_ids)))).all()}
         for ev in (await session.scalars(select(AnimeEpisodeEvent).where(AnimeEpisodeEvent.anime_episode_id.in_(ep_ids)).order_by(AnimeEpisodeEvent.created_time))).all():
             events[ev.anime_episode_id].append(ev)
         media = {m.anime_episode_id: m for m in (await session.scalars(select(AnimeEpisodeMedia).options(selectinload(AnimeEpisodeMedia.checks))
@@ -113,7 +119,7 @@ async def load_seasons(session: AsyncSession, season_ids: list[int], groups=None
                 "SELECT (args->>'episode_id')::int AS episode_id, scheduled_at FROM procrastinate_jobs "
                 "WHERE task_name = 'convert_episode' AND status = 'todo' AND (args->>'episode_id')::int = ANY(:ids)"),
                 {"ids": waiting})).all()}
-    return {sid: SeasonData(seasons[sid], eps[sid], links[sid], rels[sid], torrents, events, groups, media, retries)
+    return {sid: SeasonData(seasons[sid], eps[sid], links[sid], rels[sid], torrents, events, groups, media, retries, collected)
             for sid in season_ids if sid in seasons}
 
 
@@ -159,7 +165,8 @@ def media_json(m: AnimeEpisodeMedia | None, state: str, next_retry=None) -> dict
 
 def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict:
     by_id = {r.id: r for r in d.releases}
-    rel = by_id.get(ep.anime_season_release_id)
+    collected = d.collected.get(ep.id) if ep.anime_season_release_id is None else None
+    rel = by_id.get(collected[1] if collected else ep.anime_season_release_id)
     t = d.torrents.get(rel.id) if rel else None
     st = engine.status(t.id) if t else None
     state = ep.anime_episode_state_code
@@ -167,6 +174,8 @@ def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict
         state = "unknown"
     alternatives = sum(1 for r in d.releases if r.anime_episode_id == ep.id and r.id != ep.anime_season_release_id)
     progress = (st.progress if st else float(t.progress)) if t else (1 if state == "in_library" else 0)
+    if collected and t is not None:  # one file of a collection's torrent
+        progress = 1 if state not in ("queued", "downloading") else engine.file_fraction(t.id, collected[2])
     return {
         "id": ep.id, "seasonId": ep.anime_season_id, "number": ep.episode_number, "title": ep.title,
         "rssNumber": ep.episode_number + d.season.episode_offset, "airDate": iso(ep.air_date), "state": state,
@@ -175,7 +184,7 @@ def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict
         "error": (media_error(d.media.get(ep.id)) or torrent_error(t)) if state == "failed" else None,
         "media": media_json(d.media.get(ep.id), state, d.retries.get(ep.id)),
         "history": [{"at": iso(ev.created_time), "kind": ev.anime_episode_event_type_code, "detail": ev.description} for ev in d.events.get(ep.id, [])],
-        "release": release_json(rel, ep.episode_number, d.groups) if rel else None,
+        "release": {**release_json(rel, ep.episode_number, d.groups), "collectionId": collected[0] if collected else None} if rel else None,
         "alternativesCount": alternatives, "progress": progress,
         "downRate": st.down_rate if st and st.state == "downloading" else 0,
     }
@@ -297,6 +306,9 @@ async def publish_episode(session: AsyncSession, episode_id: int) -> dict | None
     data = (await load_seasons(session, [ep.anime_season_id]))[ep.anime_season_id]
     out = episode_json(data, ep, await library_offline(session))
     hub.publish("episode.updated", {"animeId": data.season.anime_id, "seasonId": ep.anime_season_id, "episode": out})
+    if ep.id in data.collected:
+        from app.api.collections import publish
+        await publish(data.collected[ep.id][0])
     return out
 
 

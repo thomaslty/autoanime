@@ -22,6 +22,7 @@ _last_write: dict[int, tuple[float, str]] = {}
 _where: dict[int, dict] = {}  # torrent id → {animeId, seasonId, episodeId}, so live events say which screen they belong to
 _loop: asyncio.AbstractEventLoop | None = None
 _saving: set[concurrent.futures.Future] = set()  # resume data on its way to the database
+_collection_sent: dict[int, float] = {}  # collection id → when its page last got the download progress
 
 
 def now() -> datetime:
@@ -37,8 +38,9 @@ async def where(session: AsyncSession, t: Torrent) -> dict:
     release = await session.get(AnimeSeasonRelease, t.anime_season_release_id)
     season = await session.get(AnimeSeason, release.anime_season_id) if release else None
     ep = await episode_of_torrent(session, t)
+    collection_id = await session.scalar(select(Collection.id).where(Collection.anime_season_release_id == t.anime_season_release_id))
     _where[t.id] = {"animeId": season.anime_id if season else None, "seasonId": season.id if season else None,
-                    "episodeId": ep.id if ep else None}
+                    "episodeId": ep.id if ep else None, "collectionId": collection_id}
     return _where[t.id]
 
 
@@ -115,6 +117,12 @@ def on_status(statuses: list[TorrentStatus]) -> None:
                                                    "peers": s.peers, "seeds": s.seeds, "sizeBytes": s.size_bytes,
                                                    "uploadedBytes": s.uploaded_bytes})
     import time
+    for s in statuses:  # a collection's page follows its files while they download, every 2 s at most
+        cid = _where.get(s.torrent_id, {}).get("collectionId")
+        if cid and s.state == "downloading" and time.time() - _collection_sent.get(cid, 0) >= 2:
+            from app import queue
+            _collection_sent[cid] = time.time()
+            _run(queue.publish_collection(cid))
     due = []
     for s in statuses:
         last = _last_write.get(s.torrent_id)

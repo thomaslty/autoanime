@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import queue
 from app.api.shapes import ApiError, iso, seeding_ends_at
 from app.db import get_session
-from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Torrent
+from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Collection, CollectionFile, Torrent
 from app.services import downloads, settings_row
 from app.services.engine import engine
 
@@ -22,8 +22,19 @@ async def torrent_rows(session: AsyncSession, ids: list[int] | None = None) -> l
             .join(Anime, Anime.id == AnimeSeason.anime_id).order_by(Torrent.created_time.desc()))
     if ids:
         stmt = stmt.where(Torrent.id.in_(ids))
+    # a collection's torrent shows once it is started; while it is read only its heads come
+    stmt = stmt.add_columns(Collection).outerjoin(Collection, Collection.anime_season_release_id == AnimeSeasonRelease.id)
+    rows = [r for r in (await session.execute(stmt)).all()
+            if r[5] is None or r[5].collection_state_code not in ("reading", "analysing", "ready")]
+    picked = {}
+    if any(r[5] for r in rows):
+        cids = [r[5].id for r in rows if r[5]]
+        for cid, total, chosen in (await session.execute(
+                select(CollectionFile.collection_id, func.count(), func.count(CollectionFile.anime_episode_id))
+                .where(CollectionFile.collection_id.in_(cids)).group_by(CollectionFile.collection_id))).all():
+            picked[cid] = (chosen, total)
     out = []
-    for t, rel, ep, season, anime in (await session.execute(stmt)).all():
+    for t, rel, ep, season, anime, c in rows:
         st = engine.status(t.id)
         size = (st.size_bytes if st and st.size_bytes else rel.size_bytes) or 0
         state = t.torrent_state_code if t.torrent_state_code in ("finished", "error") else (st.state if st else t.torrent_state_code)
@@ -41,6 +52,8 @@ async def torrent_rows(session: AsyncSession, ids: list[int] | None = None) -> l
             "episodeNumber": ep.episode_number if ep else None, "ratio": uploaded / size if size else 0,
             "etaSeconds": int((1 - progress) * size / down) if state == "downloading" and down else None,
             "seedingEndsAt": seeding_ends_at(t, s.seeding_days) if state == "seeding" else None,
+            "collectionId": c.id if c else None, "filesPicked": picked.get(c.id, (0, 0))[0] if c else None,
+            "filesTotal": picked.get(c.id, (0, 0))[1] if c else None,
         })
     return out
 
@@ -99,7 +112,7 @@ async def remove_download(torrent_id: int, deleteData: bool = False, session: As
 
 # --- queues -------------------------------------------------------------------------
 
-QUEUE_WORKERS = {"fetch": 2, "match": 1, "download": 2, "import": 1}
+QUEUE_WORKERS = {"fetch": 2, "match": 1, "download": 2, "import": 1, "media": 1, "convert": 1, "collection": 1}
 
 
 @router.get("/queues")
@@ -112,12 +125,11 @@ async def get_queues(session: AsyncSession = Depends(get_session)):
         "SELECT j.queue_name, count(*) FROM procrastinate_jobs j JOIN procrastinate_events e ON e.job_id = j.id "
         "WHERE e.type = 'succeeded' AND e.at > now() - interval '24 hours' GROUP BY j.queue_name"))).all())
     out = []
-    for qid, workers in [*QUEUE_WORKERS.items(), ("media", 1)]:
+    for qid, workers in QUEUE_WORKERS.items():
         counts = {status: n for name, status, n, _ in rows if name == qid}
         retrying = sum(r for name, status, _, r in rows if name == qid and status == "todo")
         out.append({"id": qid, "workers": workers, "todo": counts.get("todo", 0) - retrying, "doing": counts.get("doing", 0),
-                    "failed": counts.get("failed", 0) + retrying, "succeeded24h": recent.get(qid, 0),
-                    **({"phase2": True} if qid == "media" else {})})
+                    "failed": counts.get("failed", 0) + retrying, "succeeded24h": recent.get(qid, 0)})
     return out
 
 
@@ -137,10 +149,18 @@ async def _target(session: AsyncSession, task: str, args: dict) -> dict:
         season = await session.get(AnimeSeason, args["season_id"])
         extra["found"] = await session.scalar(select(func.count()).select_from(AnimeSeasonRelease)
                                               .where(AnimeSeasonRelease.anime_season_id == args["season_id"]))
+    elif "collection_id" in args:
+        c = await session.get(Collection, args["collection_id"])
+        release = await session.get(AnimeSeasonRelease, c.anime_season_release_id) if c else None
+        season = await session.get(AnimeSeason, release.anime_season_id) if release else None
+        extra["collectionId"], extra["title"] = (c.id, release.title) if c else (None, None)
     elif "episode_id" in args:
         ep = await session.get(AnimeEpisode, args["episode_id"])
         season = await session.get(AnimeSeason, ep.anime_season_id) if ep else None
         extra["episode"] = ep.episode_number if ep else None
+        cid = await session.scalar(select(CollectionFile.collection_id).where(CollectionFile.anime_episode_id == ep.id)) if ep else None
+        if cid:
+            extra["collectionId"] = cid
     elif "torrent_id" in args:
         t = await session.get(Torrent, args["torrent_id"])
         ep = await downloads.episode_of_torrent(session, t) if t else None

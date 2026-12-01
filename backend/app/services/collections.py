@@ -592,6 +592,36 @@ async def source_for(session: AsyncSession, ep: AnimeEpisode):
     return t, save_path / f.path, release.title, choose
 
 
+async def measure_others(session: AsyncSession, episode_id: int, loud: list[float]) -> None:
+    """After a failed in-sync check: how well every other subtitle option of the file sits on the same speech."""
+    from app.services import checks
+    f = await file_of_episode(session, episode_id)
+    if f is None:
+        return
+    c = await session.get(Collection, f.collection_id)
+    await session.refresh(c, ["files"])
+    await session.refresh(f, ["subtitles"])
+    t = await torrent_of(session, c)
+    files = {x.id: x for x in c.files}
+    source = Path(t.save_path) / f.path
+
+    def lines_of(o) -> list[media.Line]:
+        if o.subtitle_source_code == "track":
+            return media.track_lines(source, o.track_number)
+        path = option_path(c, o, files, Path(t.save_path))
+        return media.read_subtitle_file(path) if path and path.is_file() else []
+
+    options = [o for o in f.subtitles if o.subtitle_source_code in ("track", "file")]
+    texts = await asyncio.to_thread(lambda: {str(o.id): lines_of(o) for o in options})
+    measured = checks.measure_options(loud, texts)
+    for o in options:
+        if str(o.id) in measured:
+            offset, match = measured[str(o.id)]
+            # an option far off the speech counts as no match, whatever share of its lines hit something
+            o.sync_match = Decimal(str(match if abs(offset) <= checks.PASS_OFFSET else 0)).quantize(Decimal("0.001"))
+    await session.flush()
+
+
 # --- start, files finishing, done ----------------------------------------------------------------------------------
 
 def is_picked(f: CollectionFile) -> bool:

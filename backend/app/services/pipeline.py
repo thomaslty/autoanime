@@ -233,8 +233,11 @@ async def run_convert(session: AsyncSession, ep: AnimeEpisode, m: AnimeEpisodeMe
 async def run_checks(session: AsyncSession, video: Path, m: AnimeEpisodeMedia, lines: list[media.Line] | None,
                      duration: float | None) -> list[checks.Check]:
     if m.media_plan_code in BURNS:
-        sync, _ = await checks.in_sync(video, lines or [])
+        sync, loud = await checks.in_sync(video, lines or [])
         found = [checks.traditional(lines or []), sync]
+        if sync.passed is False and loud:
+            from app.services import collections
+            await collections.measure_others(session, m.anime_episode_id, loud)
     else:
         found = [checks.skipped("traditional", "rename"), checks.skipped("sync", "rename")]
     found.append(await checks.picture(video, lines, duration, ai=await llm.ai_on(session)))

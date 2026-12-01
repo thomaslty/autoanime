@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import logs, queue
+from app.api import collections as collections_api
 from app.api import downloads as downloads_api
 from app.api import images as images_api
 from app.api import library as library_api
@@ -71,7 +72,8 @@ def create_app() -> FastAPI:
     async def validation_error(request: Request, exc: RequestValidationError):
         return JSONResponse({"code": "invalid_request", "detail": {"errors": [e.get("msg") for e in exc.errors()][:5]}}, status_code=422)
 
-    for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router, images_api.router):
+    for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router, images_api.router,
+                   collections_api.router):
         app.include_router(router)
 
     dist: Path = get_settings().frontend_dir

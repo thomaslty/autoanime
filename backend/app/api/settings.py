@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import hub
 from app.models import AnimeEpisode, AnimeSeasonRelease, Subgroup
-from app.services import jellyfin, library, llm, settings_row, subgroups, titles, tmdb
+from app.services import jellyfin, library, llm, media_tools, settings_row, subgroups, titles, tmdb
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -34,7 +34,12 @@ def settings_json(s) -> dict:
                      "bangumiUserAgent": "AutoAnime/2.0"},
         "llm": {"enabled": s.llm_enabled and env.llm_configured, "configured": env.llm_configured, "baseUrl": env.llm_base_url,
                 "model": env.llm_model, "apiKeySet": bool(env.llm_api_key), "onlyWhenUnsure": True,
-                "uses": {"verifyCandidates": True, "parseTitles": True, "checkMatch": True, "subtitleFrames": False}},
+                "uses": {"verifyCandidates": True, "parseTitles": True, "checkMatch": True, "subtitleFrames": True,
+                         "readCollections": True}},
+        "media": {"font": {"name": env.font_name, "file": media_tools.font_file()},
+                  "zhconvert": {"url": env.zhconvert_url, "converter": "Taiwan"},
+                  "video": {"encoder": "libx264", "pixelFormat": "yuv420p", "crf": 23, "preset": "medium", "audio": "aac", "container": "mp4"},
+                  "convertWorkers": 1},
         "jellyfin": {"url": env.jellyfin_url, "apiKeySet": bool(env.jellyfin_api_key), "libraryId": s.jellyfin_library_id,
                      "reloadGapSeconds": env.jellyfin_reload_gap_seconds},
     }
@@ -94,6 +99,16 @@ async def test_llm():
         return await llm.ping()
     except Exception:
         raise ApiError("llm_unreachable", 502)
+
+
+@router.post("/settings/test-media")
+async def test_media():
+    """ffmpeg with libx264 and the subtitles filter, the prepared font, and 繁化姬: each on its own."""
+    import asyncio
+    from app.services import zhconvert
+    tools, font = await asyncio.to_thread(media_tools.ffmpeg), media_tools.font_file()
+    return {"ffmpeg": tools, "font": {"ok": font is not None, "name": get_settings().font_name, "file": font},
+            "zhconvert": await zhconvert.ping()}
 
 
 @router.post("/settings/test-tmdb")

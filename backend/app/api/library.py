@@ -585,6 +585,31 @@ async def delete_episode_file(episode_id: int, session: AsyncSession = Depends(g
     return await _episode_out(session, ep)
 
 
+@router.post("/episodes/{episode_id}/media/keep")
+async def keep_episode_file(episode_id: int, session: AsyncSession = Depends(get_session)):
+    """No Chinese subtitles, or a failed check: into the library as it is."""
+    from app.services import pipeline
+    ep = await _episode(session, episode_id)
+    if not await pipeline.keep(session, ep):
+        raise ApiError("invalid_request")
+    t = await pipeline.torrent_of(session, ep)
+    await queue.queue_media("import_episode", ep.id, t.id if t else None)
+    return await _episode_out(session, ep)
+
+
+@router.post("/episodes/{episode_id}/media/retry")
+async def retry_episode_media(episode_id: int, session: AsyncSession = Depends(get_session)):
+    """Check again, or convert again from the start."""
+    from app.services import collections, pipeline
+    ep = await _episode(session, episode_id)
+    job = await pipeline.retry(session, ep)
+    if job is None:
+        raise ApiError("invalid_request")
+    in_collection = await collections.file_of_episode(session, ep.id) is not None
+    await queue.queue_media(job, ep.id, priority=pipeline.COLLECTION_PRIORITY if in_collection else pipeline.WEEKLY_PRIORITY)
+    return await _episode_out(session, ep)
+
+
 @router.post("/episodes/{episode_id}/redownload")
 async def redownload_episode(episode_id: int, session: AsyncSession = Depends(get_session)):
     from app.services import downloads

@@ -269,6 +269,14 @@ class Engine:
         h.prioritize_pieces([7 if p in wanted else 0 for p in range(ti.num_pieces())])
         return sorted(wanted)
 
+    def file_fraction(self, torrent_id: int, index: int) -> float:
+        """How much of one file is on disk, 0–1."""
+        h = self._handle(torrent_id)
+        ti = h.torrent_file() if h else None
+        if not ti or index >= ti.files().num_files() or not ti.files().file_size(index):
+            return 0.0
+        return h.file_progress()[index] / ti.files().file_size(index)
+
     def complete_files(self, torrent_id: int) -> list[int]:
         """The indexes of the files already whole on disk."""
         h = self._handle(torrent_id)
