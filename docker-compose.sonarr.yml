@@ -1,0 +1,24 @@
+# A test Sonarr 4.0.16 beside AutoAnime, for the first-start import, reading the same library:
+#   SONARR_TEST_API_KEY=<the key in ./data/sonarr/config.xml> \
+#     docker compose -f docker-compose.yml -f docker-compose.sonarr.yml up -d
+# Its config lives in ./data/sonarr. It points AutoAnime at this Sonarr with this Sonarr's own key, so a key for
+# another Sonarr in .env is never sent here. The import runs once per database: test it on an empty one.
+services:
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:4.0.16
+    container_name: autoanime-sonarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-America/Toronto}
+    volumes:
+      - ./data/sonarr:/config
+      - ./media:/media
+    ports:
+      - "8989:8989"
+    restart: unless-stopped
+
+  autoanime:
+    environment:
+      - MIGRATE_SONARR_URL=http://sonarr:8989
+      - MIGRATE_SONARR_API_KEY=${SONARR_TEST_API_KEY:-}
