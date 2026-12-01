@@ -153,7 +153,8 @@ async def _target(session: AsyncSession, task: str, args: dict) -> dict:
         c = await session.get(Collection, args["collection_id"])
         release = await session.get(AnimeSeasonRelease, c.anime_season_release_id) if c else None
         season = await session.get(AnimeSeason, release.anime_season_id) if release else None
-        extra["collectionId"], extra["title"] = (c.id, release.title) if c else (None, None)
+        # a removed collection's jobs stay listed: named by its number, so the label has no blank {title}
+        extra["collectionId"], extra["title"] = (c.id, release.title) if c else (None, f"#{args['collection_id']}")
     elif "episode_id" in args:
         ep = await session.get(AnimeEpisode, args["episode_id"])
         season = await session.get(AnimeSeason, ep.anime_season_id) if ep else None

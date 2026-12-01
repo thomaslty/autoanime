@@ -142,6 +142,9 @@ async def test_the_other_errors_of_add(api, stack, tmp_path):
     assert [x["id"] for x in listed] == [first["id"]]
     assert (await api.delete(f"/api/collections/{first['id']}")).json() == {"ok": True}
     assert (await api.get(f"/api/collections/{first['id']}")).status_code == 404
+    # its read job stays on Job queues, named by the removed collection's number instead of a blank title
+    jobs = (await api.get("/api/jobs", params={"queue": "collection"})).json()
+    assert [j["target"]["title"] for j in jobs if j["task"] == "read_collection"] == [f"#{first['id']}"]
 
 
 async def test_a_late_track_fails_the_check_and_use_the_better_one_lands_it(api, stack, tmp_path):
