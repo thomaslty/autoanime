@@ -10,8 +10,10 @@ RUN npm run build
 # ---- Stage 2: the app (FastAPI + Procrastinate worker + libtorrent in one process) ----
 FROM python:3.13-slim
 
-# ffmpeg converts and checks episodes, 7z opens .7z subtitle archives, fontconfig lets libass find the font below
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg 7zip fontconfig && rm -rf /var/lib/apt/lists/*
+# ffmpeg converts and checks episodes, 7z opens .7z and .rar subtitle archives (7zip-rar, from Debian's non-free
+# section, is its RAR decoder), fontconfig lets libass find the font below
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends ffmpeg 7zip 7zip-rar fontconfig && rm -rf /var/lib/apt/lists/*
 # The font every subtitle is burned in with (convert_mp4's force-font way), pinned to one commit and its checksum
 ADD --checksum=sha256:34ec5dbacd7f2b8dd14569cf4a41d0eeaf2bdaede45087bf51919857a26528a2 \
     https://github.com/thomaslty/convert_mp4/raw/4a1bc934b46ce7e3e8faf15adc77e20731ebe5b0/force_fonts/GenSenRounded2-R.ttc \

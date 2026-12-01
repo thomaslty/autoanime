@@ -251,7 +251,7 @@ ARCHIVE_SUBTITLES_MAX = 200 * 1024 * 1024   # every subtitle file of one archive
 
 
 def extract_archive(path: Path | str, dest: Path) -> list[Path]:
-    """The subtitle files of a .zip (standard library) or .7z (the 7z tool), never outside `dest`. Fonts and the rest
+    """The subtitle files of a .zip (standard library), .7z or .rar (the 7z tool), never outside `dest`. Fonts and the rest
     stay packed, and an archive whose subtitle files list more than ARCHIVE_SUBTITLES_MAX is refused before anything is
     written: it comes from a pasted torrent, and a small archive can unpack to gigabytes."""
     path, dest = Path(path), Path(dest)
@@ -268,10 +268,13 @@ def extract_archive(path: Path | str, dest: Path) -> list[Path]:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(info) as fin, open(target, "wb") as fout:   # never more than the entry's listed size
                     shutil.copyfileobj(fin, fout)
-    elif ext == ".7z":
-        # -t7z: only a real 7z is opened (7z would open a bzip2 or gzip named .7z too, and those list no true size).
-        # The listing uses the extract's own switches, so it counts every file the extract would write, whatever its name.
-        only_subtitles = ["-t7z", "-r", "-ssc-"] + [f"-i!*{s}" for s in SUBTITLE_SUFFIXES]
+    elif ext in (".7z", ".rar"):
+        # -t7z, -trar (RAR 4) or -trar5 by the file's first bytes: only a real 7z or rar is opened (7z would open a
+        # bzip2 or gzip by its bytes too, and those list no true size). The listing uses the extract's own switches, so
+        # it counts every file the extract would write, whatever its name. -sns-: a RAR 5 file's alternate streams, which
+        # the listing leaves out but the extract would write as files of their own, are never written.
+        kind = "-t7z" if ext == ".7z" else _rar_kind(path)
+        only_subtitles = [kind, "-r", "-ssc-", "-sns-"] + [f"-i!*{s}" for s in SUBTITLE_SUFFIXES]
         r = _run(["7z", "l", "-slt", *only_subtitles, str(path)], timeout=60, binary=True)
         listing = (r.stdout or b"").decode("utf-8", "replace")
         if r.returncode != 0:
@@ -289,8 +292,19 @@ def extract_archive(path: Path | str, dest: Path) -> list[Path]:
         if r.returncode != 0:
             raise MediaError("media_unreadable", (r.stdout or "")[-300:])
     else:
-        raise MediaError("media_unreadable", f"{path.name}: not a .zip or .7z")
+        raise MediaError("media_unreadable", f"{path.name}: not a .zip, .7z or .rar")
     return sorted(p for p in dest.rglob("*") if p.is_file() and p.resolve().is_relative_to(dest.resolve()))
+
+
+def _rar_kind(path: Path) -> str:
+    """7z's type switch for a rar, by its signature: RAR 4 (older packs) or RAR 5; anything else is refused."""
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if head.startswith(b"Rar!\x1a\x07\x01\x00"):
+        return "-trar5"
+    if head.startswith(b"Rar!\x1a\x07\x00"):
+        return "-trar"
+    raise MediaError("media_unreadable", f"{path.name}: not a rar archive")
 
 
 def _on_disk(name: str, size: int) -> int:

@@ -4,7 +4,8 @@ import zipfile
 import pytest
 
 from app.services import media
-from tests.media_helpers import SIMPLIFIED, TRADITIONAL, make_video, write_ass
+from tests.media_helpers import (SIMPLIFIED, TRADITIONAL, ass_text, make_rar, make_rar4, make_rar5_with_stream, make_video,
+                                 write_ass)
 
 
 @pytest.fixture(scope="module")
@@ -52,7 +53,7 @@ def test_a_file_that_is_not_a_video_is_unreadable(tmp_path):
     assert e.value.code == "media_unreadable"
 
 
-def test_subtitle_files_in_a_zip_and_a_7z_are_read(tmp_path):
+def test_subtitle_files_in_a_zip_a_7z_and_a_rar_are_read(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
     write_ass(src / "ep01.tc.ass", TRADITIONAL)
@@ -61,7 +62,9 @@ def test_subtitle_files_in_a_zip_and_a_7z_are_read(tmp_path):
         for f in src.iterdir():
             z.write(f, f"subs/{f.name}")
     subprocess.run(["7z", "a", "-bd", str(tmp_path / "Subtitles.7z"), *map(str, src.iterdir())], check=True, capture_output=True)
-    for archive in ("Subtitles.zip", "Subtitles.7z"):
+    make_rar(tmp_path / "Subtitles.rar", src)
+    make_rar4(tmp_path / "Subtitles4.rar", {f"subs/{f.name}": f.read_bytes() for f in src.iterdir()}, ["subs"])
+    for archive in ("Subtitles.zip", "Subtitles.7z", "Subtitles.rar", "Subtitles4.rar"):
         files = media.extract_archive(tmp_path / archive, tmp_path / f"out-{archive}")
         by_name = {f.name: media.language_of(" ".join(l.text for l in media.read_subtitle_file(f))) for f in files}
         assert by_name == {"ep01.tc.ass": "zh-Hant", "ep01.sc.ass": "zh-Hans"}, archive
@@ -79,7 +82,9 @@ def test_an_archive_gives_only_its_subtitle_files_and_is_refused_when_they_list_
         for f in src.rglob("*.*"):
             z.write(f, str(f.relative_to(src)))
     subprocess.run(["7z", "a", "-bd", str(tmp_path / "subs.7z"), f"{src}/*"], check=True, capture_output=True)
-    for archive in ("subs.zip", "subs.7z"):
+    make_rar(tmp_path / "subs.rar", src)
+    make_rar4(tmp_path / "subs4.rar", {"fonts/big.ttf": b"\0" * 3_000_000, "ep01.tc.ass": ass_text(TRADITIONAL).encode()}, ["fonts"])
+    for archive in ("subs.zip", "subs.7z", "subs.rar", "subs4.rar"):
         files = media.extract_archive(tmp_path / archive, tmp_path / f"out-{archive}")
         assert [f.name for f in files] == ["ep01.tc.ass"], archive
     with zipfile.ZipFile(tmp_path / "bomb.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -87,26 +92,32 @@ def test_an_archive_gives_only_its_subtitle_files_and_is_refused_when_they_list_
     (tmp_path / "big").mkdir()
     (tmp_path / "big" / "ep01.ass").write_bytes(b"\0" * 3_000_000)
     subprocess.run(["7z", "a", "-bd", str(tmp_path / "bomb.7z"), str(tmp_path / "big" / "ep01.ass")], check=True, capture_output=True)
-    for archive in ("bomb.zip", "bomb.7z"):
+    make_rar(tmp_path / "bomb.rar", tmp_path / "big")
+    make_rar4(tmp_path / "bomb4.rar", {"ep01.ass": b"\0" * 3_000_000})
+    for archive in ("bomb.zip", "bomb.7z", "bomb.rar", "bomb4.rar"):
         with pytest.raises(media.MediaError):
             media.extract_archive(tmp_path / archive, tmp_path / f"out-{archive}")
         assert not list((tmp_path / f"out-{archive}").rglob("*.ass")), archive
 
 
+@pytest.mark.parametrize("archive", ["7z", "rar"])
 @pytest.mark.parametrize("name", ["x.ass/big.bin", "big.aſs", "big\u2028Folder = +\u2028x.ass", "big\rFolder = +\rx.ass"])
-def test_a_7z_entry_that_7z_would_unpack_counts_toward_the_cap_whatever_its_name(tmp_path, monkeypatch, name):
+def test_an_entry_that_7z_would_unpack_counts_toward_the_cap_whatever_its_name(tmp_path, monkeypatch, name, archive):
     # 7z's own match (-i!*.ass) also takes the files of a folder named x.ass, and names Python's lower() does not match
     monkeypatch.setattr(media, "ARCHIVE_SUBTITLES_MAX", 1_000_000)
     src = tmp_path / "src"
     (src / name).parent.mkdir(parents=True, exist_ok=True)
     (src / name).write_bytes(b"\0" * 3_000_000)
-    subprocess.run(["7z", "a", "-bd", str(tmp_path / "subs.7z"), f"{src}/*"], check=True, capture_output=True)
+    if archive == "7z":
+        subprocess.run(["7z", "a", "-bd", str(tmp_path / "subs.7z"), f"{src}/*"], check=True, capture_output=True)
+    else:
+        make_rar(tmp_path / "subs.rar", src)
     with pytest.raises(media.MediaError):
-        media.extract_archive(tmp_path / "subs.7z", tmp_path / "out")
+        media.extract_archive(tmp_path / f"subs.{archive}", tmp_path / "out")
     assert not [p for p in (tmp_path / "out").rglob("*") if p.is_file()]
 
 
-@pytest.mark.parametrize("archive", ["zip", "7z"])
+@pytest.mark.parametrize("archive", ["zip", "7z", "rar", "rar4"])
 def test_many_empty_entries_count_toward_the_cap_by_the_disk_blocks_they_take(tmp_path, monkeypatch, archive):
     # an empty file or folder lists 0 bytes but takes a 4 KB block on disk, each folder of its path too
     monkeypatch.setattr(media, "ARCHIVE_SUBTITLES_MAX", 1_000_000)
@@ -118,22 +129,38 @@ def test_many_empty_entries_count_toward_the_cap_by_the_disk_blocks_they_take(tm
         with zipfile.ZipFile(tmp_path / "subs.zip", "w") as z:
             for f in sorted(src.rglob("ep.ass")):
                 z.write(f, str(f.relative_to(src)))
-    else:
+    elif archive == "7z":
         subprocess.run(["7z", "a", "-bd", str(tmp_path / "subs.7z"), f"{src}/*"], check=True, capture_output=True)
+    elif archive == "rar":
+        make_rar(tmp_path / "subs.rar", src)
+    else:
+        make_rar4(tmp_path / "subs.rar", {}, [f"{n:04d}.ass/a" for n in range(300)])
     with pytest.raises(media.MediaError):
-        media.extract_archive(tmp_path / f"subs.{archive}", tmp_path / "out")
+        media.extract_archive(tmp_path / f"subs.{archive.rstrip('4')}", tmp_path / "out")
     assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
 
 
+@pytest.mark.parametrize("on", ["ep01.ass", "font.ttf"])
+def test_a_hidden_stream_in_a_rar_is_never_written(tmp_path, monkeypatch, on):
+    # a RAR 5 file can carry alternate streams: 7z's listing leaves them out, so they would never count toward the cap
+    monkeypatch.setattr(media, "ARCHIVE_SUBTITLES_MAX", 1_000_000)
+    make_rar5_with_stream(tmp_path / "subs.rar", on, b"x", ":big.ass", 3_000_000)
+    files = media.extract_archive(tmp_path / "subs.rar", tmp_path / "out")
+    written = [p for p in (tmp_path / "out").rglob("*") if p.is_file()]
+    assert [p.name for p in written] == [p.name for p in files] == (["ep01.ass"] if on == "ep01.ass" else [])
+    assert sum(p.stat().st_size for p in written) < 1_000
+
+
+@pytest.mark.parametrize("ext", ["7z", "rar"])
 @pytest.mark.parametrize("pack", ["bzip2", "gzip"])
-def test_a_file_named_7z_that_is_another_format_is_refused(tmp_path, pack):
-    # 7z opens a file by its bytes: a bzip2 or gzip stream named .7z lists no size (or a false one) and unpacks whole
+def test_a_file_named_7z_or_rar_that_is_another_format_is_refused(tmp_path, pack, ext):
+    # 7z opens a file by its bytes: a bzip2 or gzip stream named .7z or .rar lists no size (or a false one) and unpacks whole
     import bz2
     import gzip
     data = (bz2 if pack == "bzip2" else gzip).compress(b"\0" * 5_000_000)
-    (tmp_path / "ep01.ass.7z").write_bytes(data)
+    (tmp_path / f"ep01.ass.{ext}").write_bytes(data)
     with pytest.raises(media.MediaError):
-        media.extract_archive(tmp_path / "ep01.ass.7z", tmp_path / "out")
+        media.extract_archive(tmp_path / f"ep01.ass.{ext}", tmp_path / "out")
     assert not [p for p in (tmp_path / "out").rglob("*") if p.is_file()]
 
 

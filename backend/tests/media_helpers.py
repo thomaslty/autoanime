@@ -100,3 +100,65 @@ def make_pack(root: Path, show: str, count: int, *, tracks=None, zip_subs=None, 
                 for suffix, lines in zip_subs.items():
                     z.writestr(f"Subtitles/[Test] {show} - {n:02d}{suffix}.ass", ass_text(lines))
     return root
+
+
+def make_rar(path: Path, src: Path) -> Path:
+    """A RAR5 archive of everything in `src`, named from inside it (the rar tool: RAR 7 makes RAR5 only)."""
+    subprocess.run(["rar", "a", "-r", "-ep1", "-idq", str(path), f"{src}/*"], check=True, capture_output=True)
+    return path
+
+
+def make_rar4(path: Path, files: dict[str, bytes], folders: list[str] = ()) -> Path:
+    """A RAR 4 archive, which older subtitle packs are and RAR 7 no longer makes, written by hand: each file stored as
+    is (method 0x30), each folder its own entry, names with / (host Unix)."""
+    import struct
+    import zlib
+
+    def block(kind: int, flags: int, body: bytes, data: bytes = b"") -> bytes:
+        head = struct.pack("<BHH", kind, flags, 7 + len(body)) + body
+        return struct.pack("<H", zlib.crc32(head) & 0xFFFF) + head + data
+
+    def entry(name: str, data: bytes, folder: bool) -> bytes:
+        n = name.encode()
+        body = struct.pack("<IIBIIBBHI", len(data), len(data), 3, zlib.crc32(data), 0x00210000, 20, 0x30, len(n),
+                           0o40755 if folder else 0o100644) + n
+        return block(0x74, 0x8000 | (0x00E0 if folder else 0), body, data)
+
+    out = b"Rar!\x1a\x07\x00" + block(0x73, 0, b"\0" * 6)
+    out += b"".join(entry(name, b"", True) for name in folders)
+    out += b"".join(entry(name, data, False) for name, data in files.items())
+    path.write_bytes(out + block(0x7B, 0x4000, b""))
+    return path
+
+
+def make_rar5_with_stream(path: Path, name: str, data: bytes, stream: str, stream_bytes: int) -> Path:
+    """A RAR 5 archive written by hand: one stored file and an alternate stream on it (a service header named STM),
+    which 7z's listing leaves out but its extract writes as a file of its own unless told -sns-."""
+    import struct
+    import zlib
+
+    def v(n: int) -> bytes:   # RAR 5's variable-length number
+        out = bytearray()
+        while True:
+            c, n = n & 0x7F, n >> 7
+            out.append(c | (0x80 if n else 0))
+            if not n:
+                return bytes(out)
+
+    def header(kind: int, body: bytes, extra: bytes = b"", payload: bytes = b"") -> bytes:
+        fields = v(kind) + v((1 if extra else 0) | (2 if payload else 0))
+        fields += (v(len(extra)) if extra else b"") + (v(len(payload)) if payload else b"")
+        h = fields + body + extra
+        h = v(len(h)) + h
+        return struct.pack("<I", zlib.crc32(h)) + h + payload
+
+    def entry(kind: int, n: bytes, payload: bytes, extra: bytes = b"") -> bytes:
+        body = v(0x0004) + v(len(payload)) + v(0o100644) + struct.pack("<I", zlib.crc32(payload)) + v(0) + v(1) + v(len(n)) + n
+        return header(kind, body, extra, payload)
+
+    stream_name = v(7) + stream.encode()
+    arc = b"Rar!\x1a\x07\x01\x00" + header(1, v(0))
+    arc += entry(2, name.encode(), data)
+    arc += entry(3, b"STM", b"\0" * stream_bytes, v(len(stream_name)) + stream_name)
+    path.write_bytes(arc + header(5, v(0)))
+    return path
