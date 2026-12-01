@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import {
   AlertTriangle, ArrowDown, ArrowUp, Bot, Check, CheckCircle2, Cpu, Database, FlaskConical, Folder, Globe, Languages, ListOrdered, Loader2,
-  Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, Tv, XCircle, Zap,
+  Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, Tv, WandSparkles, XCircle, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -16,12 +16,12 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   checkPath, deleteSubgroup, dropLegacyTables, getJellyfinLibraries, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups,
-  retryMigration, saveSubgroup, testJellyfin, testLlm, testSubgroupPattern, testTmdbKey, updateSettings,
+  retryMigration, saveSubgroup, testJellyfin, testLlm, testMediaTools, testSubgroupPattern, testTmdbKey, updateSettings,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { messages } from "@/i18n/messages"
-import { ErrorState, Mono, PageHeader, TvdbAttribution, useToast } from "@/components/common"
+import { ErrorState, Mono, PageHeader, TvdbAttribution, ZhconvertCredit, useToast } from "@/components/common"
 import { ConfirmDialog } from "@/components/anime/EpisodeDialogs"
 import { formatAgo, formatBytes, formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -33,6 +33,7 @@ const SECTIONS = [
   { id: "llm", icon: Bot },
   { id: "engine", icon: Zap },
   { id: "folders", icon: Folder },
+  { id: "media", icon: WandSparkles },
   { id: "jellyfin", icon: Tv },
   { id: "metadata", icon: Globe },
   { id: "migration", icon: Database },
@@ -78,6 +79,7 @@ export function SettingsPage() {
             <LlmCard settings={settings} onSave={save} />
             <EngineCard settings={settings} onSave={save} />
             <FoldersCard settings={settings} />
+            <MediaCard settings={settings} />
             <JellyfinCard settings={settings} onSave={save} />
             <MetadataCard settings={settings} />
             <MigrationCard />
@@ -385,7 +387,7 @@ function LlmCard({ settings, onSave }) {
   const llm = settings.llm
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState(null)
-  const uses = ["verifyCandidates", "checkMatch", "parseTitles", "subtitleFrames"]
+  const uses = ["verifyCandidates", "checkMatch", "parseTitles", "subtitleFrames", "readCollections"]
   return (
     <Section id="llm" icon={Bot} title={t("settings.section.llm")} description={t("llm.desc")}
       action={<Switch checked={llm.enabled} onCheckedChange={(v) => onSave({ llm: { enabled: v } })} aria-label={t("llm.enabled")} />}>
@@ -399,7 +401,7 @@ function LlmCard({ settings, onSave }) {
         <div>
           <p className="mb-1.5 flex items-center gap-1.5 font-semibold text-violet-700 dark:text-violet-300"><Sparkles className="size-3.5" />{t("llm.llmDoes")}</p>
           <ul className="space-y-1 text-muted-foreground">
-            {[1, 2, 3].map((i) => <li key={i} className="flex gap-1.5"><Check className="mt-px size-3 shrink-0" />{t(`llm.llm${i}`)}</li>)}
+            {[1, 2, 3, 4, 5].map((i) => <li key={i} className="flex gap-1.5"><Check className="mt-px size-3 shrink-0" />{t(`llm.llm${i}`)}</li>)}
           </ul>
           <p className="mt-2 text-muted-foreground">{t("llm.never")}</p>
         </div>
@@ -440,16 +442,14 @@ function LlmCard({ settings, onSave }) {
         <div className="space-y-2">
           <p className="text-sm font-medium">{t("llm.usesTitle")}</p>
           {uses.map((u) => (
-            <label key={u} className={cn("flex items-start gap-2 text-sm", u === "subtitleFrames" && "opacity-50")}>
+            <label key={u} className="flex items-start gap-2 text-sm">
               <Checkbox
                 checked={llm.uses[u]}
-                disabled={u === "subtitleFrames"}
                 onCheckedChange={(v) => onSave({ llm: { uses: { ...llm.uses, [u]: !!v } } })}
                 className="mt-0.5"
               />
               <span>
                 {t(`llm.use.${u}`)}
-                {u === "subtitleFrames" ? <Badge variant="outline" className="ml-2 h-5 text-[10px]">{t("queue.phase2")}</Badge> : null}
                 <span className="block text-xs text-muted-foreground">{t(`llm.useHint.${u}`)}</span>
               </span>
             </label>
@@ -538,6 +538,77 @@ function FoldersCard({ settings }) {
           </div>
         )
       })}
+    </Section>
+  )
+}
+
+/* ---------------- Media (phase 2) ---------------- */
+
+function TestLine({ ok, children }) {
+  return (
+    <p className={cn("flex items-center gap-1.5 text-xs", ok ? "text-emerald-700 dark:text-emerald-400" : "text-red-600")}>
+      {ok ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}
+      {children}
+    </p>
+  )
+}
+
+function MediaCard({ settings }) {
+  const { t } = useT()
+  const m = settings.media
+  const [test, setTest] = useState(null)
+  return (
+    <Section
+      id="media"
+      icon={WandSparkles}
+      title={t("settings.section.media")}
+      description={t("mediaCfg.desc")}
+      action={
+        <Button
+          variant="outline"
+          size="sm"
+          data-testid="media-test"
+          disabled={test === "loading"}
+          onClick={async () => {
+            setTest("loading")
+            try {
+              setTest(await testMediaTools())
+            } catch (e) {
+              setTest({ error: e.code || "unknown" })
+            }
+          }}
+        >
+          {test === "loading" ? <Loader2 className="animate-spin" /> : <FlaskConical />}
+          {t("mediaCfg.testTitle")}
+        </Button>
+      }
+    >
+      {test && test !== "loading" ? (
+        test.error ? (
+          <TestLine ok={false}>{t(`errors.${test.error}`)}</TestLine>
+        ) : (
+          <div className="space-y-1 rounded-lg border bg-muted/30 p-3" data-testid="media-test-result">
+            <TestLine ok={test.ffmpeg.ok}>{t("mediaCfg.ffmpegOk", { version: test.ffmpeg.version })}</TestLine>
+            <TestLine ok={test.font.ok}>{t("mediaCfg.fontOk", { name: test.font.name, file: test.font.file })}</TestLine>
+            <TestLine ok={test.zhconvert.ok}>{test.zhconvert.ok ? t("mediaCfg.zhOk", { ms: test.zhconvert.latencyMs, dict: test.zhconvert.dict }) : t(`errors.${test.zhconvert.code}`)}</TestLine>
+          </div>
+        )
+      ) : null}
+      <Row label={t("mediaCfg.font")} hint={`${t("mediaCfg.fontHint")} · ${t("settings.envVar", { name: "FONT_NAME" })}`}>
+        <Mono>{m.font.name}</Mono>
+      </Row>
+      <Row label={t("mediaCfg.zh")} hint={`${t("mediaCfg.zhHint")} · ${t("settings.envVar", { name: "ZHCONVERT_URL" })}`}>
+        <Mono>{m.zhconvert.url}</Mono>
+      </Row>
+      <Row label={t("mediaCfg.video")} hint={t("mediaCfg.videoHint")}>
+        <Mono>{t("mediaCfg.videoValue")}</Mono>
+      </Row>
+      <Row label={t("mediaCfg.workers")} hint={t("mediaCfg.workersHint")}>
+        <Mono>{t("mediaCfg.workersValue", { n: m.convertWorkers })}</Mono>
+      </Row>
+      <p className="text-xs text-muted-foreground">
+        <ZhconvertCredit /> · {t("mediaCfg.creditHint")}
+      </p>
     </Section>
   )
 }

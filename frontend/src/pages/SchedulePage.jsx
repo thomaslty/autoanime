@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, Plus, Search, Sparkles } from "lucide-react"
+import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, PackagePlus, Plus, Search, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -10,6 +10,7 @@ import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { ErrorState, GridSkeleton, PageHeader, PosterArt, TvdbAttribution, WeekdayBadge } from "@/components/common"
 import { TrackDialog } from "@/components/anime/TrackDialog"
+import { BackfillDialog } from "@/components/anime/BackfillDialog"
 import { airSlot, formatMonthDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -25,6 +26,7 @@ export function SchedulePage() {
   const [query, setQuery] = useState("")
   const [lateNight, setLateNight] = useState(null)
   const [tracking, setTracking] = useState(null)
+  const [backfilling, setBackfilling] = useState(null)
 
   const seasons = useApi(listScheduleSeasons, [])
   const settings = useApi(getSettings, [])
@@ -181,7 +183,14 @@ export function SchedulePage() {
                 ) : null}
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
                   {g.items.map((e) => (
-                    <WallTile key={e.bangumiId} entry={e} onOpen={() => openEntry(e)} language={language} upcoming={season?.upcoming} />
+                    <WallTile
+                      key={e.bangumiId}
+                      entry={e}
+                      onOpen={() => openEntry(e)}
+                      onBackfill={() => setBackfilling({ bangumiId: e.bangumiId, nameZh: e.nameZh, nameOriginal: e.nameJa, hue: e.hue, posterUrl: e.posterUrl })}
+                      language={language}
+                      upcoming={season?.upcoming}
+                    />
                   ))}
                 </div>
               </section>
@@ -200,20 +209,30 @@ export function SchedulePage() {
           wall.reload({ quiet: true })
         }}
       />
+      <BackfillDialog show={backfilling} open={!!backfilling} onOpenChange={(o) => !o && setBackfilling(null)} />
     </div>
   )
 }
 
-function WallTile({ entry, onOpen, language, upcoming }) {
+function WallTile({ entry, onOpen, onBackfill, language, upcoming }) {
   const { t, title } = useT()
   const s = entry.status
   const attention = s.attention
   return (
-    <button
+    // A div, not a button: an untracked tile holds its own Backfill button.
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
+      onKeyDown={(ev) => {
+        if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
+          ev.preventDefault()
+          onOpen()
+        }
+      }}
       data-testid={`tile-${entry.bangumiId}`}
       className={cn(
-        "group relative overflow-hidden rounded-md text-left outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "group relative cursor-pointer overflow-hidden rounded-md text-left outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50",
         s.tracked ? "ring-2 ring-emerald-500/80" : "hover:shadow-lg",
         attention && "ring-2 ring-amber-500",
       )}
@@ -263,14 +282,28 @@ function WallTile({ entry, onOpen, language, upcoming }) {
         </div>
 
         {!s.tracked ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
             <span className="inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-1.5 text-sm font-semibold text-neutral-900 shadow-lg">
               <Plus className="size-4" />
               {upcoming ? t("wall.preTrack") : t("wall.track")}
             </span>
+            {!upcoming ? (
+              <button
+                type="button"
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  onBackfill()
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-black/55 px-3.5 py-1.5 text-sm font-semibold text-white shadow-lg ring-1 ring-white/70 backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:ring-2"
+                data-testid={`backfill-${entry.bangumiId}`}
+              >
+                <PackagePlus className="size-4" />
+                {t("backfill.button")}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </PosterArt>
-    </button>
+    </div>
   )
 }

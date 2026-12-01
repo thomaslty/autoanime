@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { ArrowRight, Loader2, Plus, Search } from "lucide-react"
+import { ArrowRight, Loader2, PackagePlus, Plus, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -8,6 +8,7 @@ import { searchTmdb } from "@/api/client"
 import { useT } from "@/i18n"
 import { EmptyState, ErrorState, PageHeader, PosterArt } from "@/components/common"
 import { TrackDialog } from "@/components/anime/TrackDialog"
+import { BackfillDialog } from "@/components/anime/BackfillDialog"
 
 export function SearchPage() {
   const { t, title } = useT()
@@ -18,6 +19,7 @@ export function SearchPage() {
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
   const [adding, setAdding] = useState(null)
+  const [backfilling, setBackfilling] = useState(null)
 
   const run = async (query = q) => {
     if (!query.trim()) return
@@ -91,6 +93,10 @@ export function SearchPage() {
                     <Plus />
                     {r.inLibrary ? t("search.addSeason") : t("search.track")}
                   </Button>
+                  <Button size="sm" variant="outline" onClick={() => setBackfilling(r)} data-testid={`backfill-${r.tmdbId}`}>
+                    <PackagePlus />
+                    {t("backfill.button")}
+                  </Button>
                 </div>
               </li>
             ))}
@@ -106,6 +112,7 @@ export function SearchPage() {
           run()
         }}
       />
+      <BackfillDialog show={backfilling} open={!!backfilling} onOpenChange={(o) => !o && setBackfilling(null)} />
     </div>
   )
 }

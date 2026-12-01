@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
-import { Link, useParams, useSearchParams } from "react-router"
+import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 import {
-  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, Check, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
   Package, Pencil, Plus, RefreshCw, RotateCcw, Rss, Save, Trash2, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,14 +19,15 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
-  addSeasonLink, checkSeasonNow, deleteEpisodeFile, downloadEpisode, getAnime, now, redownloadEpisode, removeSeasonLink,
-  reorderSeasonLinks, skipEpisode, updateAnime, updateSeason, updateSeasonLink,
+  addCollection, addSeasonLink, checkSeasonNow, deleteEpisodeFile, downloadEpisode, getAnime, keepEpisodeFile, now, redownloadEpisode, removeSeasonLink,
+  reorderSeasonLinks, retryEpisodeMedia, skipEpisode, updateAnime, updateSeason, updateSeasonLink,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { EpisodeStateBadge, ErrorState, FilterText, Mono, PosterArt, useToast } from "@/components/common"
 import { ConfirmDialog, OverrideDialog, ReleasesDialog, SOURCE_ICON } from "@/components/anime/EpisodeDialogs"
 import { ReleaseFinder } from "@/components/anime/ReleaseFinder"
+import { MediaLine } from "@/components/anime/MediaLine"
 import { formatAgo, formatBytes, formatDate, formatMonthDay, formatRate, pad2 } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -157,6 +158,7 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
   const [releasesFor, setReleasesFor] = useState(null)
   const [overrideFor, setOverrideFor] = useState(null)
   const [deleteFor, setDeleteFor] = useState(null)
+  const navigate = useNavigate()
   const appNow = now()
 
   useEffect(() => setOffset(season.offset), [season.offset])
@@ -331,6 +333,8 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
                     language={language}
                     onDownload={() => act(`dl-${ep.id}`, async () => onEpisode(await downloadEpisode(ep.id)), t("episodes.started", { n: ep.number }))}
                     onRetry={() => act(`dl-${ep.id}`, async () => onEpisode(await redownloadEpisode(ep.id)), t("episodes.started", { n: ep.number }))}
+                    onRetryMedia={() => act(`dl-${ep.id}`, async () => onEpisode(await retryEpisodeMedia(ep.id)), t("media.retried", { n: ep.number }))}
+                    onKeep={() => act(`dl-${ep.id}`, async () => onEpisode(await keepEpisodeFile(ep.id)), t("media.keepDone", { n: ep.number }))}
                     onSkip={(skip) => act(`skip-${ep.id}`, async () => onEpisode(await skipEpisode(ep.id, skip)))}
                     onReleases={() => setReleasesFor(ep)}
                     onOverride={() => setOverrideFor(ep)}
@@ -356,12 +360,27 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
                   <p className="truncate font-mono text-xs" title={p.title}>{p.title}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">{p.group} · {t("packs.range", { from: p.range[0], to: p.range[1] })} · {formatBytes(p.sizeBytes)} · {formatDate(p.pubDate, language)}</p>
                 </div>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span><Button variant="outline" size="sm" disabled>{t("packs.download")}</Button></span>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("packs.later")}</TooltipContent>
-                </Tooltip>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy === `pack-${p.id}`}
+                  data-testid={`pack-use-${p.id}`}
+                  onClick={async () => {
+                    setBusy(`pack-${p.id}`)
+                    try {
+                      const c = await addCollection({ releaseId: p.id })
+                      navigate(`/collections/${c.id}`)
+                    } catch (e) {
+                      if (e.code === "collection_exists") navigate(`/collections/${e.detail.id}`)
+                      else toast({ variant: "error", title: t(`errors.${e.code || "unknown"}`, e.detail || {}) })
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                >
+                  {busy === `pack-${p.id}` ? <Loader2 className="animate-spin" /> : <Package />}
+                  {t("packs.useAsCollection")}
+                </Button>
               </div>
             ))}
           </CardContent>
@@ -432,7 +451,7 @@ function AttentionBanner({ attention, onAddLink }) {
   )
 }
 
-function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onSkip, onReleases, onOverride, onDelete }) {
+function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onRetryMedia, onKeep, onSkip, onReleases, onOverride, onDelete }) {
   const { t } = useT()
   const rel = ep.release
   const SourceIcon = rel ? SOURCE_ICON[rel.source] || Rss : null
@@ -440,6 +459,8 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onSkip, o
   const pending = busy === `dl-${ep.id}`
   const primary = (() => {
     if (ep.state === "available") return { label: t("episodes.download"), icon: Download, fn: onDownload }
+    if (ep.state === "needs_review") return { label: t("media.keep"), icon: Check, fn: onKeep, outline: true }
+    if (ep.state === "failed" && ep.media?.error) return { label: t("common.retry"), icon: RotateCcw, fn: onRetryMedia }
     if (ep.state === "failed") return { label: t("common.retry"), icon: RotateCcw, fn: onRetry }
     if (ep.state === "removed") return { label: t("episodes.redownload"), icon: RotateCcw, fn: onRetry }
     if (ep.state === "wanted") return { label: t("episodes.override"), icon: Link2, fn: onOverride, outline: true }
@@ -456,14 +477,14 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onSkip, o
       </TableCell>
       <TableCell className="align-top text-xs tabular-nums">{formatMonthDay(ep.airDate, language)}</TableCell>
       <TableCell className="align-top">
-        <EpisodeStateBadge state={ep.state} progress={ep.progress} />
+        <EpisodeStateBadge state={ep.state} progress={ep.state === "converting" ? ep.media?.progress : ep.progress} />
         {ep.state === "downloading" ? (
           <div className="mt-1.5 w-32 space-y-0.5">
             <Progress value={ep.progress * 100} className="h-1.5" />
             <p className="text-[11px] tabular-nums text-muted-foreground">{formatRate(ep.downRate)}</p>
           </div>
         ) : null}
-        {ep.state === "failed" && ep.error ? <p className="mt-1 max-w-48 text-[11px] text-red-600">{t(`errors.${ep.error.code}`, ep.error.detail || {})}</p> : null}
+        {ep.state === "failed" && ep.error ? <p className="mt-1 max-w-48 text-[11px] whitespace-normal text-red-600">{t(`errors.${ep.error.code}`, ep.error.detail || {})}</p> : null}
       </TableCell>
       <TableCell className="max-w-0 align-top">
         {rel ? (
@@ -471,6 +492,11 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onSkip, o
             <div className="flex items-center gap-1.5 text-xs">
               <SourceIcon className="size-3 shrink-0" />
               <span className="font-medium text-foreground">{rel.group}</span>
+              {rel.collectionId ? (
+                <Link to={`/collections/${rel.collectionId}`} className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                  {t("collections.one")}
+                </Link>
+              ) : null}
               {ep.alternativesCount ? (
                 <button className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={onReleases}>
                   {t("episodes.alternatives", { n: ep.alternativesCount })}
@@ -493,6 +519,7 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onSkip, o
             {ep.file && ep.state === "in_library" ? (
               <p className="truncate text-[11px] text-muted-foreground" title={ep.file.path}>{formatBytes(ep.file.sizeBytes)} · {ep.file.path.split("/").pop()}</p>
             ) : null}
+            <MediaLine media={ep.media} state={ep.state} />
           </div>
         ) : ep.state === "not_aired" ? (
           <span className="text-xs">—</span>
@@ -516,7 +543,10 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onSkip, o
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
-                {ep.release && ep.state !== "downloading" && ep.state !== "in_library" ? (
+                {ep.state === "needs_review" ? (
+                  <DropdownMenuItem onSelect={onKeep}><Check />{t("media.keep")}</DropdownMenuItem>
+                ) : null}
+                {ep.release && !["downloading", "in_library", "needs_review", "checking", "waiting_convert", "converting", "importing"].includes(ep.state) ? (
                   <DropdownMenuItem onSelect={onDownload}><Download />{t("episodes.downloadThis")}</DropdownMenuItem>
                 ) : null}
                 <DropdownMenuItem onSelect={onReleases}><RefreshCw />{t("episodes.switchRelease")}</DropdownMenuItem>

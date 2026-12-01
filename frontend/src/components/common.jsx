@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState } from "react"
 import {
-  AlertCircle, ArrowDownToLine, Ban, CheckCircle2, CircleHelp, Clock, Download, FolderInput, Hourglass, RefreshCw, Search, Trash2, X,
+  AlertCircle, ArrowDownToLine, Ban, CheckCircle2, CircleHelp, Clock, Cpu, Download, FolderInput, Hourglass, RefreshCw, ScanSearch, Search, Sparkles,
+  Trash2, UserCheck, WandSparkles, X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -71,6 +72,10 @@ const STATE_STYLE = {
   skipped: { icon: Ban, cls: "border-border bg-muted text-muted-foreground" },
   failed: { icon: AlertCircle, cls: "border-red-300 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200" },
   unknown: { icon: CircleHelp, cls: "border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200" },
+  checking: { icon: ScanSearch, cls: "border-indigo-300 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200" },
+  waiting_convert: { icon: Hourglass, cls: "border-violet-200 bg-violet-50/60 text-violet-800 dark:bg-violet-950/60 dark:text-violet-200" },
+  converting: { icon: WandSparkles, cls: "border-violet-300 bg-violet-50 text-violet-800 dark:bg-violet-950 dark:text-violet-200" },
+  needs_review: { icon: CircleHelp, cls: "border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200" },
 }
 
 export function EpisodeStateBadge({ state, progress }) {
@@ -79,10 +84,48 @@ export function EpisodeStateBadge({ state, progress }) {
   const Icon = s.icon
   return (
     <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap", s.cls)}>
-      <Icon className={cn("size-3", state === "downloading" && "animate-pulse")} />
+      <Icon className={cn("size-3", (state === "downloading" || state === "converting" || state === "checking") && "animate-pulse")} />
       {t(`episodeState.${state}`)}
-      {state === "downloading" && progress != null ? <span className="tabular-nums">{Math.floor(progress * 100)}%</span> : null}
+      {(state === "downloading" || state === "converting") && progress != null ? <span className="tabular-nums">{Math.floor(progress * 100)}%</span> : null}
     </span>
+  )
+}
+
+/* ---------------- Who decided: code, the AI, or you ---------------- */
+
+/** decidedBy: code | llm | you — the same badge the release finder shows. */
+/** Who made a call: code, the AI, or you. `confirmed` is a call you made yourself ("Your pick"), not one waiting for you. */
+export function DecisionBadge({ decidedBy, confidence, confirmed, className }) {
+  const { t } = useT()
+  const yours = decidedBy === "you" && confirmed
+  const Icon = decidedBy === "llm" ? Sparkles : yours ? UserCheck : decidedBy === "you" ? CircleHelp : Cpu
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
+        decidedBy === "llm"
+          ? "bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200"
+          : yours
+            ? "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200"
+            : decidedBy === "you"
+            ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100"
+            : "bg-muted text-muted-foreground",
+        className,
+      )}
+    >
+      <Icon className="size-3" />
+      {yours ? t("finder.yourPick") : decidedBy === "you" ? t("finder.byYou") : `${t(decidedBy === "llm" ? "finder.byLlm" : "finder.byCode")} ${Math.round(confidence * 100)}%`}
+    </span>
+  )
+}
+
+/** 繁化姬's terms: a program that uses its API says so, with a link to zhconvert.org. */
+export function ZhconvertCredit({ className }) {
+  const { t } = useT()
+  return (
+    <a href="https://zhconvert.org" target="_blank" rel="noreferrer" className={cn("underline-offset-2 hover:text-foreground hover:underline", className)} data-testid="zhconvert-credit">
+      {t("mediaCfg.credit")} · zhconvert.org
+    </a>
   )
 }
 

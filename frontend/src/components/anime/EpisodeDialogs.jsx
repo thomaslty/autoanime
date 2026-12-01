@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Check, FileUp, Link as LinkIcon, Loader2, Magnet, Rss, Search } from "lucide-react"
+import { Check, FileUp, Link as LinkIcon, Loader2, Magnet, Package, Rss, Search } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -16,7 +16,7 @@ import { ErrorState, Mono } from "@/components/common"
 import { formatBytes, formatMonthDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-export const SOURCE_ICON = { rss: Rss, magnet: Magnet, torrent: FileUp, search: Search }
+export const SOURCE_ICON = { rss: Rss, magnet: Magnet, torrent: FileUp, search: Search, collection: Package }
 
 /** Pick another release for one episode — the old one is replaced, never added. */
 export function ReleasesDialog({ episode, seasonNumber, open, onOpenChange, onChanged }) {

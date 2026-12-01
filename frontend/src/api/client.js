@@ -107,6 +107,30 @@ export function setEpisodeRelease(id, body) {
 export const skipEpisode = (id, skip = true) => post(`/api/episodes/${id}/skip`, { skip })
 export const deleteEpisodeFile = (id) => del(`/api/episodes/${id}/file`)
 export const redownloadEpisode = (id) => post(`/api/episodes/${id}/redownload`)
+export const keepEpisodeFile = (id) => post(`/api/episodes/${id}/media/keep`)
+export const retryEpisodeMedia = (id) => post(`/api/episodes/${id}/media/retry`)
+
+/* Backfill (collections) -------------------------------------------- */
+
+export const listCollections = ({ tmdbId, bangumiId } = {}) => get("/api/collections", { tmdbId, bangumiId })
+export const getCollection = (id) => get(`/api/collections/${id}`)
+/** body: { url } (a dmhy topic or a magnet) | { torrentFile: File } | { releaseId }, plus { tmdbId } or { bangumiId } */
+export function addCollection(body) {
+  if (body.torrentFile) {
+    const form = new FormData()
+    form.append("torrentFile", body.torrentFile)
+    if (body.tmdbId != null) form.append("tmdbId", body.tmdbId)
+    if (body.bangumiId != null) form.append("bangumiId", body.bangumiId)
+    return request("POST", "/api/collections", { form })
+  }
+  return post("/api/collections", body)
+}
+export const updateCollection = (id, body) => patch(`/api/collections/${id}`, body)
+export const startCollection = (id) => post(`/api/collections/${id}/start`)
+export const removeCollection = (id, deleteData = true) => del(`/api/collections/${id}`, { deleteData })
+export const retryCollectionFile = (id, fileId) => post(`/api/collections/${id}/files/${fileId}/retry`)
+export const repickCollectionFile = (id, fileId, subtitle) => post(`/api/collections/${id}/files/${fileId}/subtitle`, { subtitle })
+export const keepCollectionFile = (id, fileId) => post(`/api/collections/${id}/files/${fileId}/keep`)
 
 /* Downloads --------------------------------------------------------- */
 
@@ -136,6 +160,7 @@ export const updateSettings = (body) => patch("/api/settings", body)
 export const testLlm = () => post("/api/settings/test-llm")
 export const testTmdbKey = () => post("/api/settings/test-tmdb")
 export const testJellyfin = () => post("/api/settings/test-jellyfin")
+export const testMediaTools = () => post("/api/settings/test-media")
 export const getJellyfinLibraries = () => get("/api/settings/jellyfin-libraries")
 export const checkPath = (path) => post("/api/settings/check-path", { path })
 

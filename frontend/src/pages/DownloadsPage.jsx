@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { Link } from "react-router"
-import { AlertCircle, ArrowDown, ArrowUp, Download, HardDrive, Loader2, Pause, Play, RotateCcw, Trash2 } from "lucide-react"
+import { AlertCircle, ArrowDown, ArrowUp, Download, HardDrive, Layers, Loader2, Pause, Play, RotateCcw, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -113,9 +113,16 @@ export function DownloadsPage() {
                   {shown.map((r) => (
                     <TableRow key={r.id} data-testid={`torrent-${r.id}`}>
                       <TableCell className="max-w-0 pl-5">
-                        <Link to={`/anime/${r.animeId}?season=${r.seasonNumber}`} className="block truncate font-medium hover:underline">
-                          {r.animeNameZh} · {t("common.episodeN", { n: r.episodeNumber })}
-                        </Link>
+                        {r.collectionId ? (
+                          <Link to={`/collections/${r.collectionId}`} className="flex items-center gap-1.5 truncate font-medium hover:underline">
+                            <Layers className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{r.animeNameZh} · {t("collections.one")} · {t("collections.filesOf", { picked: r.filesPicked, total: r.filesTotal })}</span>
+                          </Link>
+                        ) : (
+                          <Link to={`/anime/${r.animeId}?season=${r.seasonNumber}`} className="block truncate font-medium hover:underline">
+                            {r.animeNameZh} · {t("common.episodeN", { n: r.episodeNumber })}
+                          </Link>
+                        )}
                         <p className="truncate font-mono text-[11px] text-muted-foreground" title={r.name}>{r.name}</p>
                         {r.state === "error" ? (
                           <p className="mt-1 flex items-center gap-1 text-xs font-medium text-red-600">
@@ -155,7 +162,7 @@ export function DownloadsPage() {
                           ) : r.state === "downloading" || r.state === "seeding" ? (
                             <Button variant="ghost" size="icon-xs" onClick={() => act(r.id, () => pauseDownload(r.id))} aria-label={t("downloads.pause")}><Pause /></Button>
                           ) : null}
-                          {r.state !== "finished" ? (
+                          {r.state !== "finished" && !r.collectionId ? (
                             <Button variant="ghost" size="icon-xs" onClick={() => setRemoving(r)} aria-label={t("common.remove")}><Trash2 /></Button>
                           ) : null}
                         </div>

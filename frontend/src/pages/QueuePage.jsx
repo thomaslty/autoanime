@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link } from "react-router"
-import { Download, FileSearch, FolderInput, Loader2, Rss, ScanSearch, X, RotateCcw, Film } from "lucide-react"
+import { Download, FileSearch, FolderInput, Layers, Loader2, Rss, ScanSearch, X, RotateCcw, Film, WandSparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
@@ -13,7 +13,7 @@ import { EmptyState, ErrorState, PageHeader, useToast } from "@/components/commo
 import { formatAgo, formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-const QUEUE_ICON = { fetch: Rss, match: ScanSearch, download: Download, import: FolderInput, media: Film }
+const QUEUE_ICON = { fetch: Rss, match: ScanSearch, download: Download, import: FolderInput, media: Film, convert: WandSparkles, collection: Layers }
 const STATUS_CLS = {
   todo: "bg-secondary text-secondary-foreground",
   doing: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200",
@@ -54,7 +54,7 @@ export function QueuePage() {
     <div>
       <PageHeader title={t("nav.queue")} description={t("queue.subtitle")} />
       <div className="space-y-5 px-6 py-5">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {(queues.data || []).map((q) => {
             const Icon = QUEUE_ICON[q.id] || FileSearch
             return (
@@ -135,6 +135,10 @@ export function QueuePage() {
                           {j.target.animeId ? (
                             <Link to={`/anime/${j.target.animeId}`} className="text-muted-foreground hover:text-foreground hover:underline">
                               {title(j.target)}
+                            </Link>
+                          ) : j.target.collectionId ? (
+                            <Link to={`/collections/${j.target.collectionId}`} className="text-muted-foreground hover:text-foreground hover:underline">
+                              {t("collections.one")}
                             </Link>
                           ) : null}
                         </p>
