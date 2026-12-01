@@ -1,14 +1,18 @@
 """Optional LLM checker (any OpenAI-compatible endpoint). It only judges what code is unsure of and never acts."""
+import base64
 import json
+import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
 from app.config import get_settings
+from app.services import settings_row
 from app.services.http import client
 
+log = logging.getLogger(__name__)
 _cache: dict[tuple, "LlmVerdict"] = {}
 
 
@@ -75,3 +79,119 @@ async def same_show(*, name_zh: str, name_ja: str, name_en: str | None, season: 
     verdict = LlmVerdict(same=bool(data["same"]), confidence=float(data.get("confidence") or 0), reason=str(data.get("reason") or ""))
     _cache[key] = verdict
     return verdict
+
+
+async def ai_on(session) -> bool:
+    """The AI is used when .env names an endpoint and Settings → AI is on."""
+    if not get_settings().llm_configured:
+        return False
+    row = await settings_row.load(session)
+    return bool(row and row.llm_enabled)
+
+
+async def _ask(content, *, what: str, max_tokens: int = 4000) -> dict | None:
+    """One chat call; the JSON object in the answer, or None when the AI is not set up or does not answer."""
+    s = get_settings()
+    if not s.llm_configured:
+        return None
+    started = time.monotonic()
+    shown = content if isinstance(content, str) else " ".join(p.get("text", "[image]") for p in content)
+    log.debug("%s prompt: %s", what, shown[:2000])
+    try:
+        r = await client().post(f"{s.llm_base_url.rstrip('/')}/chat/completions", timeout=180,
+                                headers={"Authorization": f"Bearer {s.llm_api_key}"},
+                                json={"model": s.llm_model, "messages": [{"role": "user", "content": content}],
+                                      "max_tokens": max_tokens, "temperature": 0})
+        r.raise_for_status()
+        msg = r.json()["choices"][0]["message"]
+        answer = msg.get("content") or ""
+        data = _json(answer) or _json(msg.get("reasoning_content") or "")
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+        log.warning("%s: no answer (%s), the code decides", what, type(e).__name__)
+        return None
+    log.debug("%s answer: %s", what, answer[:2000])
+    if not isinstance(data, dict):
+        log.warning("%s: the answer held no JSON, the code decides", what)
+        return None
+    log.info("%s: asked, answered in %.1f s", what, time.monotonic() - started)
+    return data
+
+
+def _confidence(v) -> float:
+    try:
+        return max(0.0, min(1.0, float(v)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+@dataclass
+class FrameVerdict:
+    seen: bool
+    traditional: bool
+    confidence: float
+    reason: str
+
+
+FRAMES_PROMPT = """These {n} frames come from one anime episode, taken where a subtitle line should be on screen.
+Look at the bottom and top of each picture. Are Chinese subtitles drawn on the picture, and are they Traditional Chinese?
+Reply with JSON only:
+{{"seen": true or false, "traditional": true or false, "confidence": 0.0 to 1.0, "reason": "one sentence in Traditional Chinese (Taiwan)"}}"""
+
+
+async def frames_show_subtitles(jpegs: list[bytes]) -> FrameVerdict | None:
+    """The picture check: one call with every frame. None when the AI is not set up or does not answer."""
+    if not jpegs:
+        return None
+    parts = [{"type": "text", "text": FRAMES_PROMPT.format(n=len(jpegs))}]
+    parts += [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(j).decode()}} for j in jpegs]
+    data = await _ask(parts, what="picture check")
+    if not data or "seen" not in data:
+        return None
+    return FrameVerdict(seen=bool(data["seen"]), traditional=bool(data.get("traditional")),
+                        confidence=_confidence(data.get("confidence")), reason=str(data.get("reason") or ""))
+
+
+@dataclass
+class FolderVerdict:
+    season: int | None
+    season_confidence: float
+    season_note: str
+    episodes: dict[int, int | None] = field(default_factory=dict)   # file index → episode number, None = not an episode
+    folders_confidence: float = 0.0
+    folders_note: str = ""
+
+
+FOLDERS_PROMPT = """You read the file list of one anime torrent for an anime downloader.
+Torrent title: {title}
+Show: {show}
+Its seasons (number: episodes, first aired): {seasons}
+Files (index · path · size):
+{files}
+Which files are episodes of the show, and which episode number of the season is each one? Which season is it?
+Fonts, subtitle archives, extras (NCOP, NCED, menus, PV, CM), music and scans are not episodes.
+Reply with JSON only:
+{{"season": number, "seasonConfidence": 0.0 to 1.0, "seasonNote": "one sentence in Traditional Chinese (Taiwan)",
+"files": [{{"index": number, "episode": number or null}}],
+"confidence": 0.0 to 1.0, "note": "one sentence in Traditional Chinese (Taiwan) on what the folders hold"}}"""
+
+
+async def read_folders(*, title: str, files: list[tuple[int, str, int]], show: str,
+                       seasons: list[tuple[int, int, str | None]]) -> FolderVerdict | None:
+    """The collection's AI step. files: (index, path, size bytes); seasons: (number, episode count, first aired)."""
+    listed = "\n".join(f"{i} · {path} · {size / 1048576:.0f} MB" for i, path, size in files[:400])
+    prompt = FOLDERS_PROMPT.format(title=title, show=show, files=listed,
+                                   seasons=", ".join(f"{n}: {c} ep, {d or 'unknown'}" for n, c, d in seasons) or "unknown")
+    data = await _ask(prompt, what="collection folders", max_tokens=8000)
+    if not data or not isinstance(data.get("files"), list):
+        return None
+    known = {i for i, _, _ in files}
+    episodes: dict[int, int | None] = {}
+    for f in data["files"]:
+        if not isinstance(f, dict) or f.get("index") not in known:
+            continue
+        ep = f.get("episode")
+        episodes[f["index"]] = int(ep) if isinstance(ep, (int, float)) and ep > 0 else None
+    season = data.get("season")
+    return FolderVerdict(season=int(season) if isinstance(season, (int, float)) and season >= 0 else None,
+                         season_confidence=_confidence(data.get("seasonConfidence")), season_note=str(data.get("seasonNote") or ""),
+                         episodes=episodes, folders_confidence=_confidence(data.get("confidence")), folders_note=str(data.get("note") or ""))
