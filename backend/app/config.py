@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     jellyfin_api_key: str = ""
     jellyfin_reload_gap_seconds: int = 30
 
+    # Log files under <data_dir>/log, one per day. The released image sets INFO (Dockerfile); running from source logs DEBUG.
+    log_level: str = "DEBUG"
+    log_retention_days: int = 30
+
     migrate_sonarr_url: str = ""
     migrate_sonarr_api_key: str = ""
 

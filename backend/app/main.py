@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import queue
+from app import logs, queue
 from app.api import downloads as downloads_api
 from app.api import images as images_api
 from app.api import library as library_api
@@ -26,6 +26,7 @@ log = logging.getLogger("autoanime")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     env = get_settings()
+    logs.setup(env)
     hub.loop = asyncio.get_running_loop()
     await asyncio.to_thread(upgrade_and_seed)
     worker = None
