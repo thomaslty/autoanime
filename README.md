@@ -34,7 +34,7 @@ Similar project that does not fit all my needs:
    ```bash
    cp .env.example .env
    ```
-   Part 1 (`DATABASE_URL`, `TMDB_API_KEY`, `TVDB_API_KEY`, optional `LLM_*`) is read on every start.
+   Part 1 (`DATABASE_URL`, `TMDB_API_KEY`, `TVDB_API_KEY`, optional `LLM_*` and `JELLYFIN_*`) is read on every start.
    Part 2 (`MIGRATE_SONARR_*`) is read only on the first start, to import from Sonarr.
 2. Start it:
    ```bash
@@ -49,8 +49,18 @@ Volumes in `docker-compose.yml`:
 | `/media` | your library (the Sonarr-style show folders) |
 | `/downloads` | torrents while they download and seed |
 | `/data` | covers and posters as WebP under `images/` (safe to delete: they download again) |
+| `./data/postgres` | the database, in the `postgres` container (never delete it) |
 
 Port 6881 (TCP and UDP) is the torrent port. `PUID`/`PGID` set the owner of the files AutoAnime writes.
+
+Jellyfin: with `JELLYFIN_URL` and `JELLYFIN_API_KEY` set, pick a library in Settings → Jellyfin and AutoAnime reloads it as soon as an episode lands.
+
+Test services, each started beside the app with `docker compose -f docker-compose.yml -f <file> up -d`, their config under `./data/<service>`:
+
+| File | Starts |
+|---|---|
+| `docker-compose.jellyfin.yml` | Jellyfin 10.11.8 on :8096, reading `./media` |
+| `docker-compose.sonarr.yml` | Sonarr 4.0.16 on :8989, for the first-start import |
 
 ## Development
 

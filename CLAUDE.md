@@ -44,7 +44,8 @@ npx playwright test                    # specs in frontend/test/, against http:/
 ```bash
 docker compose down && docker compose up --build -d   # Rebuild and test (standard dev procedure)
 ```
-Volumes: `./media:/media` (the library), `./downloads:/downloads` (torrents), `./data:/data` (`images/`: covers and posters as WebP, safe to delete — they download again).
+Volumes: `./media:/media` (the library), `./downloads:/downloads` (torrents), `./data:/data` (`images/`: covers and posters as WebP, safe to delete — they download again), `./data/postgres` (the database; no Docker volumes).
+Test services: `docker compose -f docker-compose.yml -f docker-compose.jellyfin.yml up -d` (Jellyfin 10.11.8, :8096) or `-f docker-compose.sonarr.yml` (Sonarr 4.0.16, :8989); their keys come from the shell or `.env`.
 
 ### Add shadcn components
 ```bash
@@ -70,7 +71,7 @@ cd frontend && npx shadcn@latest add <component-name>
 ### Backend (`backend/app/`)
 
 - `api/` — one router per screen (`library.py`, `schedule.py`, `downloads.py`, `settings.py`, `system.py`), plus `images.py` (`GET /api/images/{bangumi|tmdb}/…`: covers and posters from `/data/images`); `shapes.py` builds the JSON the screens read (camelCase). Errors are `{code, detail}` via `ApiError`.
-- `services/` — `dmhy` (RSS fetch and parse), `titles` (release title parsing, the `:ep:` filter), `tmdb`, `tvdb`, `bangumi`, `images` (download a cover or poster once, keep it as WebP), `catalog` (shows and episodes; `refresh_anime` brings one up to date), `finder` (builds a season's RSS link from your subgroup list), `matcher` (releases → the one chosen release per episode), `engine` (libtorrent in a thread), `downloads` (engine ↔ database), `library` (Sonarr naming, copy into `/media`), `migration` (first-start import), `llm` (optional checker).
+- `services/` — `dmhy` (RSS fetch and parse), `titles` (release title parsing, the `:ep:` filter), `tmdb`, `tvdb`, `bangumi`, `images` (download a cover or poster once, keep it as WebP), `jellyfin` (library list, test, one-library reload), `catalog` (shows and episodes; `refresh_anime` brings one up to date), `finder` (builds a season's RSS link from your subgroup list), `matcher` (releases → the one chosen release per episode), `engine` (libtorrent in a thread), `downloads` (engine ↔ database), `library` (Sonarr naming, copy into `/media`), `migration` (first-start import), `llm` (optional checker).
 - `queue.py` — Procrastinate queues, jobs stored in Postgres:
 
 | Queue / task | Does |
@@ -80,6 +81,7 @@ cd frontend && npx shadcn@latest add <component-name>
 | download · `download_episode(episode_id)` | the chosen release → a torrent in the engine |
 | import · `import_episode(torrent_id)` | the finished file → `/media`, Sonarr name |
 | `tick_feeds` (1 min), `tick_aired` (10 min), `tick_seeding` (1 min), `tick_library` (15 min) | periodic |
+| import · `reload_jellyfin` | the picked Jellyfin library, at once after an import; later imports join one waiting job, sent when Jellyfin is idle and `JELLYFIN_RELOAD_GAP_SECONDS` (30) passed |
 | `tick_metadata` (1 h) | ≤ 20 shows not ended and fetched over 12 h ago: titles, dates, names again; a `TBA` file the app named gets its title |
 
 - `main.py` — lifespan: Alembic upgrade + `seed.sql`, first-start migration, engine, worker; serves `frontend/dist`.
@@ -93,7 +95,7 @@ React SPA with React Router (`App.jsx`): `pages/` (Schedule wall, My anime, deta
 
 Schema: `backend/app/models.py`; migrations in `backend/alembic/versions/`; reference rows in `backend/app/seed.sql`. Design and column notes: `plan/autoanime-revamp/design.md` (local).
 
-Core tables: `anime`, `anime_season`, `anime_episode`, `anime_episode_event`, `anime_season_link`, `anime_season_release`, `torrent`, `subgroup`, `app_setting`, `data_migration_step`, `anime_alias` (other names, for the finder), `bangumi_season` / `bangumi_subject` / `bangumi_season_subject` (the Schedule page's lists, fetched again after 6 h while a season runs), plus reference tables (`*_state`, `*_source`, `error_reason`, ...).
+Core tables: `anime`, `anime_season`, `anime_episode`, `anime_episode_event`, `anime_season_link`, `anime_season_release`, `torrent`, `subgroup`, `app_setting` (one row; `jellyfin_library_id` is the library to reload), `data_migration_step`, `anime_alias` (other names, for the finder), `bangumi_season` / `bangumi_subject` / `bangumi_season_subject` (the Schedule page's lists, fetched again after 6 h while a season runs), plus reference tables (`*_state`, `*_source`, `error_reason`, ...).
 
 > ⚠️ **Never write migration files by hand**: edit `models.py`, then `uv run alembic revision --autogenerate`, and check the result.
 
