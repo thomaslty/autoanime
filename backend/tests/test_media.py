@@ -67,6 +67,32 @@ def test_subtitle_files_in_a_zip_and_a_7z_are_read(tmp_path):
         assert by_name == {"ep01.tc.ass": "zh-Hant", "ep01.sc.ass": "zh-Hans"}, archive
 
 
+def test_an_archive_gives_only_its_subtitle_files_and_is_refused_when_they_list_more_than_the_cap(tmp_path, monkeypatch):
+    # a pasted torrent's archive is unpacked while the pack is only being read: a small one that unpacks to gigabytes
+    # must not fill memory or /downloads
+    monkeypatch.setattr(media, "ARCHIVE_SUBTITLES_MAX", 1_000_000)
+    src = tmp_path / "src"
+    (src / "fonts").mkdir(parents=True)
+    (src / "fonts" / "big.ttf").write_bytes(b"\0" * 3_000_000)
+    write_ass(src / "ep01.tc.ass", TRADITIONAL)
+    with zipfile.ZipFile(tmp_path / "subs.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for f in src.rglob("*.*"):
+            z.write(f, str(f.relative_to(src)))
+    subprocess.run(["7z", "a", "-bd", str(tmp_path / "subs.7z"), f"{src}/*"], check=True, capture_output=True)
+    for archive in ("subs.zip", "subs.7z"):
+        files = media.extract_archive(tmp_path / archive, tmp_path / f"out-{archive}")
+        assert [f.name for f in files] == ["ep01.tc.ass"], archive
+    with zipfile.ZipFile(tmp_path / "bomb.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ep01.ass", b"\0" * 3_000_000)
+    (tmp_path / "big").mkdir()
+    (tmp_path / "big" / "ep01.ass").write_bytes(b"\0" * 3_000_000)
+    subprocess.run(["7z", "a", "-bd", str(tmp_path / "bomb.7z"), str(tmp_path / "big" / "ep01.ass")], check=True, capture_output=True)
+    for archive in ("bomb.zip", "bomb.7z"):
+        with pytest.raises(media.MediaError):
+            media.extract_archive(tmp_path / archive, tmp_path / f"out-{archive}")
+        assert not list((tmp_path / f"out-{archive}").rglob("*.ass")), archive
+
+
 def test_a_zip_entry_cannot_write_outside_its_folder(tmp_path):
     with zipfile.ZipFile(tmp_path / "evil.zip", "w") as z:
         z.writestr("../../escape.ass", "x")
@@ -91,6 +117,9 @@ def test_plan_for(codec, depth, source, lang, plan):
 @pytest.mark.parametrize("title,hint", [
     ("[ANi] 轉生哥布林 - 08 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]", ("burned_in", "zh-Hant")),
     ("[Ohys-Raws] Goblin Tensei - 08 (BS11 1280x720 x264 AAC).mp4", (None, None)),
+    ("[Ohys-Raws] Goblin Tensei - 08 (1.2 GB) TC.mp4", (None, None)),
+    # a preset group named Raws that does add Traditional subtitles (seed.sql's sample title)
+    ("[Skymoon-Raws] 怒火雞頭 / Rooster Fighter - 12 [ViuTV][WEB-DL][CHT][1080p][AVC AAC]", ("burned_in", "zh-Hant")),
     ("[Himejoshi] Shibou Yuugi S01 (BD 1080p HEVC FLAC 简繁内封)", ("track", "zh-Hant")),
     ("[LoliHouse] BLEACH [27-50 合集][WebRip 1080p HEVC-10bit AAC][简繁外挂字幕][Fin]", ("file", "zh-Hant")),
     ("【喵萌奶茶屋】[Girumasu][01-12][BDRip][1080p][繁日雙語]", ("burned_in", "zh-Hant")),

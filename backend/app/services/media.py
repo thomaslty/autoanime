@@ -3,6 +3,7 @@ Code tells Traditional from Simplified by the characters (OpenCC); only the pict
 import json
 import logging
 import re
+import shutil
 import subprocess
 import zipfile
 from dataclasses import dataclass, field
@@ -203,19 +204,19 @@ def language_of(text: str) -> str:
 # --- what a release title says -------------------------------------------------------------------------------------
 
 def title_hint(title: str) -> tuple[str | None, str | None]:
-    """(subtitle source, language) a release title promises, or (None, None) for a raw / no promise."""
+    """(subtitle source, language) a release title promises, or (None, None) for a raw / no promise. A group named Raws
+    can still add Chinese subtitles ([Skymoon-Raws] … [CHT]): only the short markers (TC, SC, GB) are not read on a raw."""
     t = title or ""
-    if re.search(r"raws?\]|\braw\b", t, re.I):
-        return None, None
+    raw = re.search(r"raws?\]|\braw\b", t, re.I)
     if re.search(r"简日内封|簡日內封|简体内封|簡體內封|CHS内封", t):
         return "track", "zh-Hans"
     if re.search(r"繁日内封|繁日內封|简繁内封|簡繁內封|繁体内封|繁體內封|CHT内封", t):
         return "track", "zh-Hant"
     if re.search(r"外挂|外掛", t):
         return "file", "zh-Hant" if re.search(r"繁|简繁|簡繁", t) else "zh-Hans"
-    if re.search(r"\bCHT\b|繁體|繁体|繁中|繁日|BIG5|\bTC\b", t, re.I):
+    if re.search(r"\bCHT\b|繁體|繁体|繁中|繁日|BIG5", t, re.I) or (not raw and re.search(r"\bTC\b", t, re.I)):
         return "burned_in", "zh-Hant"
-    if re.search(r"\bCHS\b|简体|簡體|简中|简日|\bGB\b|\bSC\b", t, re.I):
+    if re.search(r"\bCHS\b|简体|簡體|简中|简日", t, re.I) or (not raw and re.search(r"\bGB\b|\bSC\b", t, re.I)):
         return "burned_in", "zh-Hans"
     return None, None
 
@@ -245,23 +246,44 @@ def frames(path: Path | str, at_seconds: list[float], width: int = 960) -> list[
 
 # --- archives ------------------------------------------------------------------------------------------------------
 
+SUBTITLE_SUFFIXES = (".ass", ".ssa", ".srt")
+ARCHIVE_SUBTITLES_MAX = 200 * 1024 * 1024   # every subtitle file of one archive together; a season's are a few MB
+
+
 def extract_archive(path: Path | str, dest: Path) -> list[Path]:
-    """.zip with the standard library, .7z with the 7z tool. Returns the files written, never outside `dest`."""
+    """The subtitle files of a .zip (standard library) or .7z (the 7z tool), never outside `dest`. Fonts and the rest
+    stay packed, and an archive whose subtitle files list more than ARCHIVE_SUBTITLES_MAX is refused before anything is
+    written: it comes from a pasted torrent, and a small archive can unpack to gigabytes."""
     path, dest = Path(path), Path(dest)
-    dest.mkdir(parents=True, exist_ok=True)
     ext = path.suffix.lower()
     if ext == ".zip":
         with zipfile.ZipFile(path) as z:
-            for info in z.infolist():
+            wanted = [i for i in z.infolist() if not i.is_dir() and i.filename.lower().endswith(SUBTITLE_SUFFIXES)]
+            _refuse_over_cap(path, sum(i.file_size for i in wanted))
+            dest.mkdir(parents=True, exist_ok=True)
+            for info in wanted:
                 target = (dest / info.filename).resolve()
-                if info.is_dir() or not target.is_relative_to(dest.resolve()):
+                if not target.is_relative_to(dest.resolve()):
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(z.read(info))
+                with z.open(info) as fin, open(target, "wb") as fout:   # never more than the entry's listed size
+                    shutil.copyfileobj(fin, fout)
     elif ext == ".7z":
-        r = _run(["7z", "x", "-y", f"-o{dest}", str(path)], timeout=300)
+        r = _run(["7z", "l", "-slt", str(path)], timeout=60)
+        if r.returncode != 0:
+            raise MediaError("media_unreadable", (r.stdout or "")[-300:])
+        entries = [dict(line.split(" = ", 1) for line in block.splitlines() if " = " in line)
+                   for block in (r.stdout or "").split("----------", 1)[-1].split("\n\n")]
+        _refuse_over_cap(path, sum(int(e.get("Size") or 0) for e in entries if e.get("Path", "").lower().endswith(SUBTITLE_SUFFIXES)))
+        dest.mkdir(parents=True, exist_ok=True)
+        r = _run(["7z", "x", "-y", "-r", "-ssc-", f"-o{dest}", str(path)] + [f"-i!*{s}" for s in SUBTITLE_SUFFIXES], timeout=300)
         if r.returncode != 0:
             raise MediaError("media_unreadable", (r.stdout or "")[-300:])
     else:
         raise MediaError("media_unreadable", f"{path.name}: not a .zip or .7z")
     return sorted(p for p in dest.rglob("*") if p.is_file() and p.resolve().is_relative_to(dest.resolve()))
+
+
+def _refuse_over_cap(path: Path, total: int) -> None:
+    if total > ARCHIVE_SUBTITLES_MAX:
+        raise MediaError("media_unreadable", f"{path.name}: its subtitle files list {total // (1024 * 1024)} MB")
