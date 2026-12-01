@@ -93,7 +93,7 @@ def test_an_archive_gives_only_its_subtitle_files_and_is_refused_when_they_list_
         assert not list((tmp_path / f"out-{archive}").rglob("*.ass")), archive
 
 
-@pytest.mark.parametrize("name", ["x.ass/big.bin", "big.aſs"])
+@pytest.mark.parametrize("name", ["x.ass/big.bin", "big.aſs", "big\u2028Folder = +\u2028x.ass", "big\rFolder = +\rx.ass"])
 def test_a_7z_entry_that_7z_would_unpack_counts_toward_the_cap_whatever_its_name(tmp_path, monkeypatch, name):
     # 7z's own match (-i!*.ass) also takes the files of a folder named x.ass, and names Python's lower() does not match
     monkeypatch.setattr(media, "ARCHIVE_SUBTITLES_MAX", 1_000_000)

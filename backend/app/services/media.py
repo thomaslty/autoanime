@@ -272,11 +272,14 @@ def extract_archive(path: Path | str, dest: Path) -> list[Path]:
         # -t7z: only a real 7z is opened (7z would open a bzip2 or gzip named .7z too, and those list no true size).
         # The listing uses the extract's own switches, so it counts every file the extract would write, whatever its name.
         only_subtitles = ["-t7z", "-r", "-ssc-"] + [f"-i!*{s}" for s in SUBTITLE_SUFFIXES]
-        r = _run(["7z", "l", "-slt", *only_subtitles, str(path)], timeout=60)
+        r = _run(["7z", "l", "-slt", *only_subtitles, str(path)], timeout=60, binary=True)
+        listing = (r.stdout or b"").decode("utf-8", "replace")
         if r.returncode != 0:
-            raise MediaError("media_unreadable", (r.stdout or "")[-300:])
-        entries = [dict(line.split(" = ", 1) for line in block.splitlines() if " = " in line)
-                   for block in (r.stdout or "").split("----------", 1)[-1].split("\n\n")]
+            raise MediaError("media_unreadable", listing[-300:])
+        # read as bytes and split on \n only: text mode turns a \r into a line break, and splitlines() breaks at U+2028
+        # too, so a file name could fake a line (7z prints a real newline in a name as _, so each name stays one value)
+        entries = [dict(line.split(" = ", 1) for line in block.split("\n") if " = " in line)
+                   for block in listing.split("----------", 1)[-1].split("\n\n")]
         sizes = [e.get("Size", "") for e in entries if e.get("Path") and e.get("Folder") != "+"]
         if not all(size.isdigit() for size in sizes):
             raise MediaError("media_unreadable", f"{path.name}: a file lists no size")
