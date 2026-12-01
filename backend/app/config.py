@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     log_level: str = "DEBUG"
     log_retention_days: int = 30
 
+    # Phase 2 media: 繁化姬 converts Simplified subtitles; every burned-in subtitle uses the prepared font.
+    zhconvert_url: str = "https://api.zhconvert.org"
+    font_dir: Path = Path("/app/fonts")
+    font_name: str = "GenSenRounded2 TW R"
+
     migrate_sonarr_url: str = ""
     migrate_sonarr_api_key: str = ""
 
