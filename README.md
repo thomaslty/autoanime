@@ -51,6 +51,14 @@ Volumes in `docker-compose.yml`:
 | `/data` | covers and posters as WebP under `images/` (safe to delete: they download again) |
 | `./data/postgres` | the database, in the `postgres` container (never delete it) |
 
+Upgrading an install that kept the database in the Docker volume `autoanime_postgres_data`: copy it into the empty `./data/postgres` once, before the first start, or AutoAnime starts on a blank database and My anime shows no shows. The old volume stays until you remove it.
+
+```bash
+docker compose down
+docker compose run --rm --no-deps -v autoanime_postgres_data:/old:ro --entrypoint sh postgres -c 'cp -a /old/. /var/lib/postgresql/data/'
+docker compose up -d
+```
+
 Port 6881 (TCP and UDP) is the torrent port. `PUID`/`PGID` set the owner of the files AutoAnime writes.
 
 Jellyfin: with `JELLYFIN_URL` and `JELLYFIN_API_KEY` set, pick a library in Settings → Jellyfin and AutoAnime reloads it as soon as an episode lands.
