@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_api_key: str = ""
 
+    jellyfin_url: str = ""
+    jellyfin_api_key: str = ""
+    jellyfin_reload_gap_seconds: int = 30
+
     migrate_sonarr_url: str = ""
     migrate_sonarr_api_key: str = ""
 
@@ -39,6 +43,10 @@ class Settings(BaseSettings):
     @property
     def llm_configured(self) -> bool:
         return bool(self.llm_base_url and self.llm_model)
+
+    @property
+    def jellyfin_configured(self) -> bool:
+        return bool(self.jellyfin_url and self.jellyfin_api_key)
 
 
 @lru_cache

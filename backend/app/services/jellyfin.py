@@ -1,0 +1,68 @@
+"""Jellyfin 10.11: the library list, a test call, and reloading one library.
+
+The key travels in the Authorization header, never in the address, so it never reaches httpx's error text or a log.
+An error keeps only its code and the status Jellyfin answered.
+"""
+import httpx
+
+from app.config import get_settings
+from app.services.http import client
+
+
+class JellyfinError(Exception):
+    code = "jellyfin_unreachable"
+
+    def __init__(self, status: int | None = None):
+        super().__init__(self.code)
+        self.status = status
+
+
+class JellyfinUnreachable(JellyfinError):
+    """No answer, or an answer that is not Jellyfin's (5xx, a page that is not JSON)."""
+    code = "jellyfin_unreachable"
+
+
+class JellyfinKeyRejected(JellyfinError):
+    code = "jellyfin_key_rejected"
+
+
+class JellyfinLibraryMissing(JellyfinError):
+    code = "jellyfin_library_missing"
+
+
+async def _call(method: str, path: str) -> httpx.Response:
+    s = get_settings()
+    try:
+        r = await client().request(method, s.jellyfin_url.rstrip("/") + path,
+                                   headers={"Authorization": f'MediaBrowser Token="{s.jellyfin_api_key}"'})
+    except httpx.HTTPError as e:
+        raise JellyfinUnreachable() from e
+    if r.status_code in (401, 403):
+        raise JellyfinKeyRejected(r.status_code)
+    if r.status_code == 404 and path.startswith("/Items/"):
+        raise JellyfinLibraryMissing(404)
+    if r.status_code >= 400:
+        raise JellyfinUnreachable(r.status_code)
+    return r
+
+
+def _json(r: httpx.Response):
+    try:
+        return r.json()
+    except ValueError as e:
+        raise JellyfinUnreachable(r.status_code) from e
+
+
+async def server_info() -> dict:
+    info = _json(await _call("GET", "/System/Info"))
+    return {"serverName": info.get("ServerName"), "version": info.get("Version")}
+
+
+async def libraries() -> list[dict]:
+    return [{"id": f.get("ItemId"), "name": f.get("Name"), "collectionType": f.get("CollectionType"),
+             "refreshStatus": f.get("RefreshStatus")} for f in _json(await _call("GET", "/Library/VirtualFolders"))]
+
+
+async def refresh_library(library_id: str) -> None:
+    """Jellyfin queues a second call behind a running scan of the same library; it never cancels it."""
+    await _call("POST", f"/Items/{library_id}/Refresh")
