@@ -309,13 +309,14 @@ function ShowCard({ c }) {
 
 function FoundCard({ c }) {
   const { t } = useT()
-  const needsVideo = !(c.video.codec === "h264" && c.video.bitDepth === 8)
+  // null when the first 16 MB could not be read, like an .mp4 whose index sits at the end: read once it is downloaded
+  const needsVideo = !!c.video && !(c.video.codec === "h264" && c.video.bitDepth === 8)
   const rows = [
     {
       icon: Film, label: t("collections.video"),
-      value: needsVideo ? t("collections.videoNeeds", { from: videoLabel(c.video) }) : t("collections.videoOk"), warn: needsVideo,
+      value: !c.video ? t("collections.readAfterDownload") : needsVideo ? t("collections.videoNeeds", { from: videoLabel(c.video) }) : t("collections.videoOk"), warn: needsVideo,
     },
-    { icon: AudioLines, label: t("collections.audio"), value: c.audio === "aac" ? t("collections.audioOk") : t("collections.audioToAac", { from: AUDIO[c.audio] || c.audio }) },
+    { icon: AudioLines, label: t("collections.audio"), value: !c.audio ? t("collections.readAfterDownload") : c.audio === "aac" ? t("collections.audioOk") : t("collections.audioToAac", { from: AUDIO[c.audio] || c.audio }) },
     ...(c.layout === "burned_in" ? [] : [{ icon: Type, label: t("collections.font"), value: t("collections.fontValue", { font: c.font }) }]),
   ]
   return (

@@ -106,7 +106,7 @@ export function QuickSettings({ c, busy, anyHave, onQuick, onReplace, className 
             </SelectContent>
           </Select>
           <p className="text-sm text-muted-foreground">{t("collections.audio")}</p>
-          <p className="text-sm">{t("collections.quick.audioOne", { codec: c.audio.toUpperCase() })}</p>
+          <p className="text-sm">{c.audio ? t("collections.quick.audioOne", { codec: c.audio.toUpperCase() }) : t("collections.readAfterDownload")}</p>
         </div>
         {missing > 0 ? (
           <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-200">
