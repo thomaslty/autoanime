@@ -170,6 +170,7 @@ def sample_line(lines: list[Line]) -> str | None:
 # --- Traditional or Simplified, by the characters -----------------------------------------------------------------
 
 _CJK = re.compile(r"[一-鿿]")
+_KANA = re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")
 
 
 @lru_cache(maxsize=1)
@@ -178,9 +179,10 @@ def _converters():
 
 
 def script_counts(text: str) -> tuple[int, int, int]:
-    """(Chinese characters, Simplified-only, Traditional-only)."""
+    """(Chinese characters, Simplified-only, Traditional-only). A word with kana in it is Japanese and not counted, so a
+    Japanese track, or the Japanese half of a bilingual line, does not read as Chinese."""
     s2t, t2s = _converters()
-    chars = _CJK.findall(text)
+    chars = [c for word in text.split() if not _KANA.search(word) for c in _CJK.findall(word)]
     unique = set(chars)
     simp = {c for c in unique if s2t.convert(c) != c}
     trad = {c for c in unique if t2s.convert(c) != c}

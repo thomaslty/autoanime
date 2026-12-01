@@ -31,6 +31,19 @@ def test_text_with_no_chinese_is_other():
     assert media.language_of("Hello there, this is English only.") == "other"
 
 
+def test_a_japanese_track_is_not_read_as_chinese():
+    # the head of a real BD pack's Japanese track (死亡遊戯で飯を食う, Netflix captions): 6 of its 14 kanji are
+    # Traditional-only, so it once read as Traditional and was suggested for burning in
+    lines = ["♪～", "（言葉(コトハ)）どうして 私の名前 詩織(しおり)っていうの？ ♪～", "（言葉(コトハ)）どうして 私の名前 詩織(しおり)っていうの？"]
+    assert media.language_of(" ".join(lines)) == "other"
+
+
+@pytest.mark.parametrize("chinese, language", [("我的名字  為什麼是叫詩織呢？", "zh-Hant"), ("我的名字  为什么是叫诗织呢？", "zh-Hans")])
+def test_the_chinese_lines_of_a_bilingual_track_decide_its_language(chinese, language):
+    # SweetSub's tracks in the same pack: each Chinese line is followed by the Japanese one
+    assert media.language_of(" ".join([chinese, "どうして　私の名前　詩織っていうの？"])) == language
+
+
 def test_a_file_that_is_not_a_video_is_unreadable(tmp_path):
     bad = tmp_path / "bad.mkv"
     bad.write_bytes(b"not a video")

@@ -43,7 +43,7 @@ def skipped(type_: str, reason: str) -> Check:
 # --- Traditional ---------------------------------------------------------------------------------------------------
 
 def traditional(lines: list[media.Line]) -> Check:
-    text = "".join(l.text for l in lines)
+    text = " ".join(l.text for l in lines)
     total, simp, trad = media.script_counts(text)
     lang = media.language_of(text)
     log.debug("traditional: %d Chinese characters, %d Simplified-only, %d Traditional-only → %s", total, simp, trad, lang)

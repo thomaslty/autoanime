@@ -82,7 +82,7 @@ def _tracks(path: Path, probe: media.Probe) -> list[tuple[media.SubtitleTrack, s
         if not tr.is_text:
             continue
         lines = media.track_lines(path, tr.index)
-        lang = media.language_of("".join(l.text for l in lines))
+        lang = media.language_of(" ".join(l.text for l in lines))
         log.debug("track #%d %s (%s): %d lines → %s", tr.index, tr.title or "", tr.language or "", len(lines), lang)
         out.append((tr, lang, len(lines)))
     return out

@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 import shutil
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -339,7 +340,7 @@ def _copy_head(source: Path, dest: Path, size: int) -> Path:
 
 
 def _language_of_file(path: Path, lines: list[media.Line]) -> str:
-    lang = media.language_of("".join(l.text for l in lines))
+    lang = media.language_of(" ".join(l.text for l in lines))
     if lang != "other":
         return lang
     n = path.name.lower()
@@ -369,7 +370,7 @@ def probe_files(c_id: int, save_path: Path, files: list[CollectionFile]) -> dict
                 if not tr.is_text:
                     continue
                 lines = _head_lines(head, tr.index)
-                lang = media.language_of("".join(l.text for l in lines))
+                lang = media.language_of(" ".join(l.text for l in lines))
                 log.debug("collection %s: %s track #%d %s: %d lines → %s", c_id, Path(f.path).name, tr.index, tr.title or "", len(lines), lang)
                 tracks.append(Option("track", lang, track=tr.index, title=tr.title or tr.language, format=tr.codec,
                                      sample=media.sample_line(lines)))
@@ -396,7 +397,21 @@ def probe_files(c_id: int, save_path: Path, files: list[CollectionFile]) -> dict
                 out["subs"].append((f.id, number, Option("file", _language_of_file(path, lines), from_file=f.id, path_in_archive=inner,
                                                          title=label, format=path.suffix.lstrip(".").lower(),
                                                          sample=media.sample_line(lines))))
+    fill_from_other_episodes(out)
     return out
+
+
+def fill_from_other_episodes(found: dict) -> None:
+    """A track whose first 16 MB hold too few lines to tell its language takes the language of the same track (number and
+    title) in another episode of the pack, where its head had enough lines: a pack keeps one track layout."""
+    tracks = [o for key, info in found.items() if key != "subs" for o in info["tracks"]]
+    seen: dict[tuple, Counter] = {}
+    for o in tracks:
+        if o.language in ("zh-Hant", "zh-Hans"):
+            seen.setdefault((o.track, o.title), Counter())[o.language] += 1
+    for o in tracks:
+        if o.language == "other" and (o.track, o.title) in seen:
+            o.language = seen[(o.track, o.title)].most_common(1)[0][0]
 
 
 RANK = [("track", "zh-Hant"), ("file", "zh-Hant"), ("track", "zh-Hans"), ("file", "zh-Hans")]

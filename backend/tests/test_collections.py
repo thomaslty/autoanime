@@ -42,6 +42,18 @@ def test_what_each_file_is_and_its_episode():
     assert collections.episode_number_of("Tongari Boushi no Atelier 2026 S01E07-[1080p][BDRIP][AV1.OPUS].mkv") == 7
 
 
+def test_a_track_too_short_to_tell_takes_its_language_from_the_same_track_in_another_episode():
+    # 死亡遊戯で飯を食う BD: ep 1's first 16 MB hold no line of SweetSub's tracks (20 tracks, FLAC); ep 3's do
+    def head(*tracks):
+        return {"tracks": [collections.Option("track", lang, track=n, title=title) for n, title, lang in tracks]}
+    found = {"subs": [],
+             1: head((2, "Himejoshi · NF", "other"), (3, "SweetSub", "other"), (4, "SweetSub", "other"), (5, "English", "other")),
+             3: head((2, "Himejoshi · NF", "other"), (3, "SweetSub", "zh-Hans"), (4, "SweetSub", "zh-Hant"), (5, "English", "other")),
+             4: {"probe": None, "tracks": [], "head": None}}
+    collections.fill_from_other_episodes(found)
+    assert [o.language for o in found[1]["tracks"]] == ["other", "zh-Hans", "zh-Hant", "other"]
+
+
 def test_the_season_comes_from_the_title_else_the_episode_count():
     assert collections.season_fit("[Group] Show S2 [01-12]", None, {1: 12, 2: 12})[0] == 2
     assert collections.season_fit("[Group] BLEACH [27-50 合集]", None, {1: 20, 16: 26, 17: 52}) == (17, 0.9, None)
