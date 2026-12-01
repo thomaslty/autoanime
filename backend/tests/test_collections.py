@@ -123,6 +123,17 @@ async def test_with_the_ai_off_a_burned_in_only_pack_waits_for_you(stack, tmp_pa
         assert e.value.code == "collection_subtitles_unpicked"
 
 
+async def test_with_the_ai_on_the_picture_frames_come_from_inside_each_files_first_16_mb(stack, tmp_path, monkeypatch):
+    # a 10 s file whose head holds about its first 3 s, like the first minute of a 24-minute episode
+    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=10, codec="h264", ten_bit=False)
+    monkeypatch.setattr(collections, "HEAD_BYTES", next(root.glob("*.mkv")).stat().st_size // 3)
+    cid, _ = await seeded_pack(stack, root, "【喵萌奶茶屋】[測試動畫][01][1080p][繁日雙語]", 1)
+    images = [sum(1 for m in c["messages"] for part in (m["content"] if isinstance(m["content"], list) else [])
+                  if part.get("type") == "image_url") for c in stack["ai"].calls]
+    assert [n for n in images if n] == [3]   # one AI call, with all 3 frames
+    assert await plan(cid) == {1: ("burned_in", "zh-Hant", None, "llm")}
+
+
 async def test_the_same_link_twice_points_at_the_first_collection(stack, tmp_path):
     root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=3, codec="h264", ten_bit=False)
     cid, seeder = await seeded_pack(stack, root, "[Test] 測試動畫 [01][CHT]", 1)

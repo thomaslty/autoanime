@@ -534,9 +534,11 @@ async def _decide(session: AsyncSession, c: Collection, found: dict) -> None:
         picture = rows[-1]
         f.suggested_collection_file_subtitle_id = picture.id
         if ai and info.get("head") is not None and picture_verdict is None:
-            at = [s for s in (p.duration * 0.3, p.duration * 0.5, p.duration * 0.7)] if p and p.duration else [30, 60, 90]
-            jpegs = await asyncio.to_thread(media.frames, info["head"], at)
-            picture_verdict = await llm.frames_show_subtitles(jpegs) or False
+            # the head is the file's first HEAD_BYTES only: the frames come from the part of the episode it holds
+            held = p.duration * min(1.0, HEAD_BYTES / f.size_bytes) if p and p.duration and f.size_bytes else 90
+            jpegs = await asyncio.to_thread(media.frames, info["head"], [held * 0.3, held * 0.5, held * 0.7])
+            if jpegs:   # no frame read: the next file's head is tried
+                picture_verdict = await llm.frames_show_subtitles(jpegs) or False
         if picture_verdict and picture_verdict.seen:
             # the AI saw subtitles on the picture: Traditional ones go straight in, Simplified ones wait for you
             picture.subtitle_language_code = "zh-Hant" if picture_verdict.traditional else "zh-Hans"
