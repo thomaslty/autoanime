@@ -310,6 +310,7 @@ class AppSetting(Base):
     prefer_traditional: Mapped[bool] = mapped_column(Boolean, default=True)
     prefer_avc: Mapped[bool] = mapped_column(Boolean, default=True)
     llm_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    jellyfin_library_id: Mapped[str | None] = mapped_column(Text, nullable=True)  # Jellyfin's ItemId; NULL: no reload
     created_time: Mapped[datetime] = created()
     updated_time: Mapped[datetime] = updated()
 
