@@ -6,6 +6,7 @@
   media    check_media(episode_id)      a finished file → probe, which subtitles, what the convert does
   convert  convert_episode(episode_id)  burn-in + H.264, one at a time (weekly first), then the checks
   import   import_episode(torrent_id)   a finished torrent → the file in /media, named the Sonarr way
+  collection read_collection(collection_id)  a Backfill link → its files, tracks and a plan (collections.read)
   import   reload_jellyfin()            the picked Jellyfin library reloads at once; a burst waits for one more
 """
 import asyncio
@@ -31,15 +32,16 @@ from app.models import (
     AnimeSeason,
     AnimeSeasonLink,
     AnimeSeasonRelease,
+    Collection,
     Torrent,
 )
 from app.services import (
-    catalog, checks, convert, dmhy, jellyfin, library, matcher, pipeline, settings_row, subgroups, tmdb, tvdb, zhconvert,
+    catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, pipeline, settings_row, subgroups, tmdb, tvdb, zhconvert,
 )
 from app.services.engine import engine
 
 log = logging.getLogger(__name__)
-QUEUES = ["fetch", "match", "download", "media", "convert", "import"]
+QUEUES = ["fetch", "match", "download", "collection", "media", "convert", "import"]
 RETRY = RetryStrategy(max_attempts=5, exponential_wait=6)
 # 繁化姬 down: try again in about 1, 1.3, 2, 5 and 18 minutes, then the episode fails and waits for Retry.
 CONVERT_RETRY = RetryStrategy(max_attempts=5, wait=60, exponential_wait=4, retry_exceptions={zhconvert.ZhconvertError})
@@ -154,8 +156,11 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
         release = await session.get(AnimeSeasonRelease, t.anime_season_release_id)
         ep = await (session.get(AnimeEpisode, episode_id) if episode_id else
                     session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id)))
-        if ep is None or ep.anime_season_release_id != release.id or ep.anime_episode_state_code not in ("importing", "downloading", "failed"):
+        if ep is None or await pipeline.release_id_of(session, ep) != release.id \
+                or ep.anime_episode_state_code not in ("importing", "downloading", "failed"):
             return None  # the release was replaced, or the episode is already in the library
+        collection_file = await collections.file_of_episode(session, ep.id)
+        replaced = ep.file_path if collection_file is not None else None  # Also replace: the older file goes once this one is in
         season = await session.get(AnimeSeason, ep.anime_season_id)
         anime = await session.get(Anime, season.anime_id)
         m = await pipeline.media_of(session, ep.id)
@@ -185,9 +190,11 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
             log.error("import ep %s: copy failed: %s", ep.id, e)
             raise RuntimeError(str(e)) from e
         await session.refresh(ep)
-        if ep.anime_season_release_id != release.id or ep.anime_episode_state_code != state:
+        if await pipeline.release_id_of(session, ep) != release.id or ep.anime_episode_state_code != state:
             library.delete_file(str(dest))  # the user switched release or skipped the episode during the copy
             return None
+        if replaced and replaced != str(dest):
+            library.delete_file(replaced)
         ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(dest), size
         if m is not None and m.output_path:
             convert.cleanup(Path(m.output_path).parent)
@@ -198,6 +205,9 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
         await publish_episode(session, ep.id)
         if learned:
             hub.publish("subgroup.learned", {"id": learned.id, "name": learned.name})
+        if collection_file is not None:
+            await collections.finish_if_done(session, collection_file.collection_id)
+            await publish_collection(collection_file.collection_id)
     await reload_jellyfin_soon()
     return str(dest)
 
@@ -230,19 +240,24 @@ async def check_media(context, episode_id: int) -> str | None:
         ep = await session.get(AnimeEpisode, episode_id)
         if ep is None or ep.anime_episode_state_code != "checking":
             return None
-        t = await pipeline.torrent_of(session, ep)
-        source = pipeline.source_of(t) if t else None
+        from_collection = await collections.source_for(session, ep)
+        if from_collection is not None:
+            t, source, title, choose = from_collection
+        else:
+            t = await pipeline.torrent_of(session, ep)
+            source = pipeline.source_of(t) if t else None
+            title, choose = (await session.get(AnimeSeasonRelease, t.anime_season_release_id)).title if t else "", None
         if source is None:
             _remember_error(context, "media_unreadable")
             raise RuntimeError("no video file to check")
-        release = await session.get(AnimeSeasonRelease, ep.anime_season_release_id)
-        state = await pipeline.check(session, ep, source, release.title)
+        state = await pipeline.check(session, ep, source, title, choose)
         await publish_episode(session, episode_id)
         torrent_id = t.id
+        priority = pipeline.COLLECTION_PRIORITY if from_collection else pipeline.WEEKLY_PRIORITY
     if state == "importing":
         await queue_media("import_episode", episode_id, torrent_id)
     elif state == "waiting_convert":
-        await queue_media("convert_episode", episode_id)
+        await queue_media("convert_episode", episode_id, priority=priority)
     return state
 
 
@@ -295,6 +310,44 @@ async def convert_episode(context, episode_id: int) -> str | None:
     if state == "importing":
         await queue_media("import_episode", episode_id, torrent_id)
     return state
+
+
+# --- collections ----------------------------------------------------------------------
+
+async def publish_collection(collection_id: int) -> None:
+    """`collection.updated` with the plan page's shape (the API builds it)."""
+    try:
+        from app.api.collections import publish
+    except ImportError:  # the API module comes with the screens
+        return
+    await publish(collection_id)
+
+
+@proc_app.task(name="read_collection", queue="collection", retry=RETRY, pass_context=True)
+@announced
+async def read_collection(context, collection_id: int) -> str | None:
+    from app.models import Collection
+    async with SessionLocal() as session:
+        c = await session.get(Collection, collection_id)
+        if c is None or c.collection_state_code != "reading":
+            return None
+        if not engine.running:
+            _remember_error(context, "engine_unavailable")
+            raise RuntimeError("engine not running")
+        outcome = await collections.read(session, c, publish_collection)
+    if outcome == "waiting":
+        await defer("read_collection", lock=f"read-{collection_id}", schedule_in={"seconds": 60}, collection_id=collection_id)
+    await publish_collection(collection_id)
+    return outcome
+
+
+async def collection_file_finished(torrent_id: int, file_index: int) -> None:
+    async with SessionLocal() as session:
+        episode_id = await collections.file_finished(session, torrent_id, file_index)
+        if episode_id is None:
+            return
+        await publish_episode(session, episode_id)
+    await queue_media("check_media", episode_id)
 
 
 # --- Jellyfin -------------------------------------------------------------------------
@@ -395,6 +448,9 @@ async def tick_seeding(timestamp: int) -> int:
             ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
             if ep is not None and ep.anime_episode_state_code in KEEP_DOWNLOAD:
                 continue
+            if ep is None and await session.scalar(select(Collection.id).where(
+                    Collection.anime_season_release_id == release.id, Collection.collection_state_code != "done")):
+                continue  # a collection still reading, downloading or converting its files
             status = engine.status(t.id)
             size = status.size_bytes if status and status.size_bytes else (release.size_bytes or 0)
             uploaded = status.uploaded_bytes if status else t.uploaded_bytes

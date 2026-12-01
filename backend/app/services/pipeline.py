@@ -16,7 +16,9 @@ from pathlib import Path
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AnimeEpisode, AnimeEpisodeEvent, AnimeEpisodeMedia, AnimeEpisodeMediaCheck, AnimeSeasonRelease, Torrent
+from app.models import (
+    AnimeEpisode, AnimeEpisodeEvent, AnimeEpisodeMedia, AnimeEpisodeMediaCheck, AnimeSeasonRelease, Collection, CollectionFile, Torrent,
+)
 from app.services import checks, convert, library, llm, media
 from app.services.engine import engine
 
@@ -49,10 +51,20 @@ async def media_of(session: AsyncSession, episode_id: int) -> AnimeEpisodeMedia 
     return await session.scalar(select(AnimeEpisodeMedia).where(AnimeEpisodeMedia.anime_episode_id == episode_id))
 
 
+async def release_id_of(session: AsyncSession, ep: AnimeEpisode) -> int | None:
+    """The release an episode's file comes from: its own, or the collection's that picked it (a collection's release
+    feeds many episodes, so it is never an episode's own)."""
+    if ep.anime_season_release_id is not None:
+        return ep.anime_season_release_id
+    return await session.scalar(select(Collection.anime_season_release_id).join(CollectionFile, CollectionFile.collection_id == Collection.id)
+                                .where(CollectionFile.anime_episode_id == ep.id))
+
+
 async def torrent_of(session: AsyncSession, ep: AnimeEpisode) -> Torrent | None:
-    if ep.anime_season_release_id is None:
+    release_id = await release_id_of(session, ep)
+    if release_id is None:
         return None
-    return await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == ep.anime_season_release_id))
+    return await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == release_id))
 
 
 def source_of(t: Torrent) -> Path | None:
@@ -235,7 +247,7 @@ async def save_checks(session: AsyncSession, m: AnimeEpisodeMedia, found: list[c
     for c in found:
         session.add(AnimeEpisodeMediaCheck(
             anime_episode_media_id=m.id, media_check_type_code=c.type, passed=c.passed, media_check_skip_reason_code=c.skip_reason,
-            decision_maker_code=c.decision_maker if c.skip_reason is None else None, confidence=_dec(c.confidence),
+            decision_maker_code=c.decision_maker, confidence=_dec(c.confidence),
             sync_offset_seconds=_dec(c.offset), sync_match=_dec(c.match, "0.001"), note=c.note))
     await session.flush()
 
@@ -252,7 +264,8 @@ async def keep(session: AsyncSession, ep: AnimeEpisode) -> bool:
     if ep.anime_episode_state_code != "needs_review" or m is None:
         return False
     m.kept_as_is = True
-    release = await session.get(AnimeSeasonRelease, ep.anime_season_release_id)
+    release_id = await release_id_of(session, ep)
+    release = await session.get(AnimeSeasonRelease, release_id) if release_id else None
     session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="kept_as_is",
                                   description=release.title if release else m.source_path))
     ep.anime_episode_state_code = "importing"

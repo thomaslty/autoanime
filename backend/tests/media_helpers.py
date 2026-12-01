@@ -66,3 +66,37 @@ def make_video(path: Path, *, seconds: float = 8.5, codec: str = "hevc", ten_bit
     for s in subs:
         s.unlink()
     return path
+
+
+def bottom_strip(path: Path, at: float) -> bytes:
+    """The bottom quarter of one frame, grey, raw: where subtitles sit."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at}", "-i", str(path), "-frames:v", "1",
+                        "-vf", "crop=iw:ih/4:0:ih*3/4,format=gray,scale=320:60", "-f", "rawvideo", "-"], capture_output=True, check=True)
+    return r.stdout
+
+
+def difference(a: bytes, b: bytes) -> float:
+    """Mean difference of two grey strips, 0–255."""
+    return sum(abs(x - y) for x, y in zip(a, b)) / max(1, min(len(a), len(b)))
+
+
+def make_pack(root: Path, show: str, count: int, *, tracks=None, zip_subs=None, loose_subs=None, swapped=(), **video) -> Path:
+    """A collection folder: `count` episodes named "[Test] <show> - 01 [1080p].mkv", each with `tracks`
+    ([(title, lang, lines)], the first two swapped on the episodes in `swapped`), a Subtitles.zip of `zip_subs`
+    ({suffix: lines}, like {".tc": TRADITIONAL}) and loose files of `loose_subs` (same shape) next to the videos."""
+    import zipfile
+    root.mkdir(parents=True, exist_ok=True)
+    for n in range(1, count + 1):
+        ts = list(tracks or [])
+        if n in swapped and len(ts) >= 2:
+            (t1, l1, x1), (t2, l2, x2) = ts[0], ts[1]
+            ts[0], ts[1] = (t1, l1, x2), (t2, l2, x1)   # the titles stay, the text is the other one's
+        make_video(root / f"[Test] {show} - {n:02d} [1080p].mkv", tracks=ts, **video)
+        for suffix, lines in (loose_subs or {}).items():
+            write_ass(root / f"[Test] {show} - {n:02d}{suffix}.ass", lines)
+    if zip_subs:
+        with zipfile.ZipFile(root / f"[Test] {show} - Subtitles.zip", "w") as z:
+            for n in range(1, count + 1):
+                for suffix, lines in zip_subs.items():
+                    z.writestr(f"Subtitles/[Test] {show} - {n:02d}{suffix}.ass", ass_text(lines))
+    return root

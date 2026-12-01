@@ -1,5 +1,7 @@
-"""dmhy RSS: fetch a feed and read its items. A failure raises FeedError with the HTTP status when there is one."""
+"""dmhy RSS: fetch a feed and read its items. A failure raises FeedError with the HTTP status when there is one.
+A topic page (share.dmhy.org/topics/view/<id>_….html): its title, magnet and file list, for a Backfill."""
 import base64
+import html
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -87,3 +89,61 @@ async def fetch(url: str) -> list[FeedItem]:
     if r.status_code >= 400:
         raise FeedError("feed_http_error", http_status=r.status_code)
     return parse_feed(r.text)
+
+
+# --- topic pages ---------------------------------------------------------------------
+
+TOPIC = re.compile(r"^https?://(?:share\.)?dmhy\.org/topics/view/(\d+)[^\s]*$", re.I)
+FILE_SIZE = re.compile(r"([\d.]+)\s*(GB|MB|KB|Bytes?|B)$", re.I)
+FILE_UNIT = {"gb": 1024**3, "mb": 1024**2, "kb": 1024, "b": 1, "byte": 1, "bytes": 1}
+
+
+@dataclass
+class Topic:
+    url: str
+    title: str
+    magnet: str
+    info_hash: str
+    files: list[tuple[str, int]]   # (path, size in bytes) as the page lists them
+
+
+def is_topic(url: str) -> bool:
+    return bool(TOPIC.match((url or "").strip()))
+
+
+def parse_topic(page: str, url: str = "") -> Topic | None:
+    """None when the page holds no magnet (a deleted topic shows a page without one)."""
+    m = re.search(r'<div class="topic-title[^"]*">\s*<h3>(.*?)</h3>', page, re.S)
+    title = html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else ""
+    magnet = next((html.unescape(x) for x in re.findall(r'id="magnet2"[^>]*href="([^"]+)"', page)), None) \
+        or next((html.unescape(x) for x in re.findall(r'id="a_magnet"[^>]*href="([^"]+)"', page)), None)
+    info_hash = info_hash_of(magnet or "")
+    if not info_hash or not title:
+        return None
+    files = []
+    listing = page[page.find('class="file_list"'):] if 'class="file_list"' in page else ""
+    for li in re.findall(r"<li>(.*?)</li>", listing[:listing.find("</ul>")] if "</ul>" in listing else listing, re.S):
+        size_m = re.search(r'<span class="bt_file_size">([^<]*)</span>', li)
+        path = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r'<span class="bt_file_size">.*?</span>', "", li, flags=re.S))).strip()
+        size = 0
+        if size_m and (sm := FILE_SIZE.search(size_m.group(1).strip())):
+            size = int(float(sm.group(1)) * FILE_UNIT[sm.group(2).lower()])
+        if path:
+            files.append((path, size))
+    return Topic(url=url, title=title, magnet=magnet, info_hash=info_hash, files=files)
+
+
+async def fetch_topic(url: str) -> Topic:
+    """FeedError dmhy_unreachable when dmhy does not answer, collection_unreadable when the page has no torrent."""
+    try:
+        r = await client().get(url)
+    except httpx.HTTPError as e:
+        raise FeedError("dmhy_unreachable", message=type(e).__name__) from e
+    if r.status_code == 404:
+        raise FeedError("collection_unreadable", http_status=404)
+    if r.status_code >= 400:
+        raise FeedError("dmhy_unreachable", http_status=r.status_code)
+    topic = parse_topic(r.text, url)
+    if topic is None:
+        raise FeedError("collection_unreadable")
+    return topic

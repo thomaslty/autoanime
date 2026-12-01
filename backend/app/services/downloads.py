@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
-from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonRelease, Torrent
+from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonRelease, Collection, Torrent
 from app.services import settings_row
 from app.services.engine import AddRequest, TorrentStatus, engine
 from app.api.shapes import publish_episode
@@ -49,9 +49,11 @@ async def publish_torrent(session: AsyncSession, t: Torrent) -> None:
         hub.publish("torrent.updated", rows[0])
 
 
-def add_request(t: Torrent, release: AnimeSeasonRelease) -> AddRequest:
+def add_request(t: Torrent, release: AnimeSeasonRelease, reading: bool = False) -> AddRequest:
+    """`reading`: a collection still being read fetches only its heads."""
+    from app.services.collections import head_plan
     return AddRequest(torrent_id=t.id, save_path=t.save_path, magnet=release.magnet_uri, torrent_file=release.torrent_file,
-                      fastresume=t.fastresume, paused=t.torrent_state_code == "paused")
+                      fastresume=t.fastresume, paused=t.torrent_state_code == "paused", heads_of=head_plan if reading else None)
 
 
 async def start_download(session: AsyncSession, episode: AnimeEpisode) -> Torrent:
@@ -147,6 +149,14 @@ async def _finished(torrent_id: int) -> None:
         t = await session.get(Torrent, torrent_id)
         if t is None or t.torrent_state_code == "finished":
             return
+        c = await session.scalar(select(Collection).where(Collection.anime_season_release_id == t.anime_season_release_id))
+        if c is not None:
+            # a collection: the heads it read are not a finished download; each picked file reports on its own
+            if c.collection_state_code == "downloading":
+                c.collection_state_code = "processing"
+            if c.collection_state_code in ("reading", "analysing", "ready"):
+                await session.commit()
+                return
         t.torrent_state_code = "seeding"
         t.progress = Decimal("1")
         t.seed_start_time = t.seed_start_time or now()
@@ -160,6 +170,11 @@ async def _finished(torrent_id: int) -> None:
             await publish_episode(session, ep.id)
     if needs_check:
         await queue.queue_media("check_media", ep.id)
+
+
+def on_file_finished(torrent_id: int, file_index: int) -> None:
+    from app import queue
+    _run(queue.collection_file_finished(torrent_id, file_index))
 
 
 def on_resume_data(torrent_id: int, data: bytes) -> None:
@@ -207,15 +222,18 @@ async def start(interface: str = "0.0.0.0", dht: bool = True, listen_port: int |
     async with SessionLocal() as session:
         s = await settings_row.load(session)
         engine.on_status, engine.on_finished, engine.on_resume_data, engine.on_error = on_status, on_finished, on_resume_data, on_error
+        engine.on_file_finished = on_file_finished
         engine.start(listen_port=s.listen_port if listen_port is None else listen_port, interface=interface,
                      max_active_downloads=s.max_active_downloads, download_limit_kbps=s.download_limit_kbps,
                      upload_limit_kbps=s.upload_limit_kbps, dht=dht)
         rows = (await session.execute(select(Torrent, AnimeSeasonRelease).join(AnimeSeasonRelease)
                                       .where(Torrent.torrent_state_code.in_(ACTIVE)))).all()
+        reading = set((await session.scalars(select(Collection.anime_season_release_id)
+                                             .where(Collection.collection_state_code == "reading"))).all())
         for t, release in rows:
             await where(session, t)
             try:
-                engine.add(add_request(t, release))
+                engine.add(add_request(t, release, reading=release.id in reading))
             except Exception:
                 log.exception("re-adding torrent %s", t.id)
 
