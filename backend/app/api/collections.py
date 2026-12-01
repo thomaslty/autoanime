@@ -359,7 +359,7 @@ async def add_collection(request: Request, session: AsyncSession = Depends(get_s
     except collections.CollectionError as e:
         raise _error(e)
     await session.commit()
-    await queue.defer("read_collection", lock=f"read-{c.id}", collection_id=c.id)
+    await queue.defer("read_collection", lock=f"read-{c.id}", serial=queue.READ_SERIAL, collection_id=c.id)
     out = summary_json(await load(session, c.id))
     hub.publish("collection.updated", out)
     return out
@@ -444,7 +444,8 @@ async def start_collection(collection_id: int, session: AsyncSession = Depends(g
 
 @router.delete("/collections/{collection_id}")
 async def remove_collection(collection_id: int, deleteData: bool = True, session: AsyncSession = Depends(get_session)):
-    """The files already in the library stay; episodes still on their way go back to wanted."""
+    """The files already in the library stay; episodes still on their way go back to wanted, or to in the library when
+    the collection was replacing a file that is still there."""
     d = await load(session, collection_id)
     t = d.torrent
     touched = []
@@ -453,7 +454,7 @@ async def remove_collection(collection_id: int, deleteData: bool = True, session
         if ep is None or ep.anime_episode_state_code == "in_library":
             continue
         await session.execute(delete(AnimeEpisodeMedia).where(AnimeEpisodeMedia.anime_episode_id == ep.id))
-        ep.anime_episode_state_code = "wanted"
+        ep.anime_episode_state_code = "in_library" if ep.file_path else "wanted"
         touched.append(ep.id)
     if t is not None:
         engine.remove(t.id, delete_files=deleteData)

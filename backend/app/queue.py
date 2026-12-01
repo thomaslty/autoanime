@@ -36,7 +36,8 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, pipeline, settings_row, subgroups, tmdb, tvdb, zhconvert,
+    catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, media, pipeline, settings_row, subgroups, tmdb, tvdb,
+    zhconvert,
 )
 from app.services.engine import engine
 
@@ -287,7 +288,7 @@ async def convert_episode(context, episode_id: int) -> str | None:
             (log.error if last else log.warning)("ep %s: 繁化姬 unreachable (%s)%s", episode_id, e.status or e.message,
                                                  ", gave up" if last else ", trying again")
             raise
-        except convert.ConvertError as e:
+        except (convert.ConvertError, media.MediaError) as e:   # MediaError: the download is gone or unreadable
             await session.refresh(ep)
             m.error_reason_code, m.error_message, m.convert_step_code = e.code, e.message, None
             ep.anime_episode_state_code = "failed"
@@ -296,6 +297,17 @@ async def convert_episode(context, episode_id: int) -> str | None:
             _remember_error(context, e.code, message=e.message)
             log.error("ep %s: convert failed: %s", episode_id, e.message)
             return "failed"
+        except Exception:
+            # never left on converting, where Retry and Keep are refused
+            await session.rollback()
+            await session.refresh(ep)
+            m = await pipeline.media_of(session, episode_id)
+            m.error_reason_code, m.convert_step_code = "convert_failed", None
+            ep.anime_episode_state_code = "failed"
+            await session.commit()
+            await publish_episode(session, episode_id)
+            log.exception("ep %s: convert failed", episode_id)
+            raise
         if found is None:
             return None
         await session.refresh(ep)
@@ -323,6 +335,10 @@ async def publish_collection(collection_id: int) -> None:
     await publish(collection_id)
 
 
+# reads run one at a time: one waiting for peers can hold its slot for READ_FOR, and the weekly jobs keep the rest
+READ_SERIAL = "read_collection"
+
+
 @proc_app.task(name="read_collection", queue="collection", retry=RETRY, pass_context=True)
 @announced
 async def read_collection(context, collection_id: int) -> str | None:
@@ -336,7 +352,8 @@ async def read_collection(context, collection_id: int) -> str | None:
             raise RuntimeError("engine not running")
         outcome = await collections.read(session, c, publish_collection)
     if outcome == "waiting":
-        await defer("read_collection", lock=f"read-{collection_id}", schedule_in={"seconds": 60}, collection_id=collection_id)
+        await defer("read_collection", lock=f"read-{collection_id}", schedule_in={"seconds": 60}, serial=READ_SERIAL,
+                    collection_id=collection_id)
     await publish_collection(collection_id)
     return outcome
 
@@ -448,6 +465,8 @@ async def tick_seeding(timestamp: int) -> int:
             ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
             if ep is not None and ep.anime_episode_state_code in KEEP_DOWNLOAD:
                 continue
+            if ep is not None and ep.anime_episode_state_code == "failed" and await pipeline.media_of(session, ep.id) is not None:
+                continue  # a convert that failed: Retry converts this copy again
             if ep is None and await session.scalar(select(Collection.id).where(
                     Collection.anime_season_release_id == release.id, Collection.collection_state_code != "done")):
                 continue  # a collection still reading, downloading or converting its files

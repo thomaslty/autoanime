@@ -11,7 +11,7 @@ from app.api.shapes import load_seasons, episode_json
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import AnimeEpisode, AnimeEpisodeEvent, AnimeSeasonRelease
-from app.services import catalog, downloads, media, pipeline
+from app.services import catalog, downloads, media, pipeline, settings_row
 from app.services.tvdb import TvdbEpisode
 from tests import llm_server
 from tests.llm_server import LlmServer
@@ -143,3 +143,24 @@ async def test_zhconvert_down_waits_with_a_retry_time_and_retry_finishes_it(stac
     await queue.queue_media("convert_episode", ep.id)
     ep = await settle(ep.id, ("in_library", "needs_review", "failed"))
     assert ep.anime_episode_state_code == "in_library"
+
+
+async def test_a_failed_convert_keeps_its_download_and_a_retry_with_the_download_gone_fails_instead_of_hanging(stack):
+    stack["zh"].answer = 503
+    video = make_video(stack["tmp"] / "src.mkv", seconds=4, tracks=[("简体中文", "chi", SIMPLIFIED)])
+    ep = await settle(await download(stack, "[喵萌奶茶屋] 測試動畫 - 01 [1080p][简日内封]", video))
+    assert ep.anime_episode_state_code == "waiting_convert"
+    async with SessionLocal() as session:
+        (await session.get(AnimeEpisode, ep.id)).anime_episode_state_code = "failed"   # 繁化姬 stayed down past the last try
+        s = await settings_row.load(session)
+        s.seeding_ratio, s.seeding_days = 0, 0
+        await session.commit()
+    assert await queue.tick_seeding(0) == 0   # the download stays for Retry, though its seeding time is up
+    for f in (stack["tmp"] / "downloads").rglob("*.mkv"):
+        f.unlink()   # gone anyway, deleted by hand
+    stack["zh"].answer = None
+    async with SessionLocal() as session:
+        assert await pipeline.retry(session, await session.get(AnimeEpisode, ep.id)) == "convert_episode"
+    await queue.queue_media("convert_episode", ep.id)
+    ep = await settle(ep.id, ("in_library", "needs_review", "failed"))
+    assert ep.anime_episode_state_code == "failed" and (await shown(ep.id))["media"]["error"]["code"] == "media_unreadable"

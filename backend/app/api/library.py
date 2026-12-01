@@ -4,7 +4,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, Request, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import queue
@@ -29,6 +29,7 @@ from app.models import (
     AnimeSeason,
     AnimeSeasonLink,
     AnimeSeasonRelease,
+    CollectionFile,
     Subgroup,
     Torrent,
 )
@@ -478,6 +479,11 @@ async def _replace_release(session: AsyncSession, ep: AnimeEpisode, release: Ani
             library.delete_file(ep.file_path)
         except library.LibraryUnreachable:
             pass
+    # an episode a collection brought leaves it: the check then reads the new download, not the pack's file
+    await session.execute(update(CollectionFile).where(CollectionFile.anime_episode_id == ep.id,
+                                                       CollectionFile.collection_file_state_code != "in_library")
+                          .values(collection_file_state_code="skipped"))
+    await session.execute(update(CollectionFile).where(CollectionFile.anime_episode_id == ep.id).values(anime_episode_id=None))
     ep.anime_season_release_id, ep.file_path, ep.file_size_bytes = release.id, None, None
     ep.anime_episode_state_code = "available"
     await session.flush()

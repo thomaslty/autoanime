@@ -4,9 +4,11 @@ from datetime import date
 
 import httpx
 import pytest
+from sqlalchemy import select, text
 
 from app.db import SessionLocal
 from app.main import create_app
+from app.models import AnimeEpisode
 from app.services import catalog
 from app.services.tvdb import TvdbEpisode
 from tests.media_helpers import SIMPLIFIED, TRADITIONAL, make_pack, make_video
@@ -67,6 +69,10 @@ async def test_read_plan_and_start_a_pack_then_it_lands_in_the_library(api, stac
                      tracks=[("简体中文", "chi", SIMPLIFIED), ("繁體中文", "chi", TRADITIONAL)], zip_subs={".tc": TRADITIONAL})
     c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01-03][简繁内封]"), "tmdbId": TMDB})
     assert c["state"] == "ready" and c["anime"]["tmdbId"] == TMDB and c["seasonEpisodes"] == 3
+    # reads run one at a time: a pack with no peers waits up to 20 min in its job, and must not take every worker slot
+    async with SessionLocal() as session:
+        assert set((await session.scalars(text("SELECT lock FROM procrastinate_jobs WHERE task_name = 'read_collection'"))).all()) \
+            == {"read_collection"}
     # read, not started: not on Downloads, so not in the sidebar's download count either
     assert (await api.get("/api/system/status")).json()["activeDownloads"] == 0
     assert [f["episode"] for f in c["files"]] == [1, 2, 3] and c["helpers"][0]["role"] == "subtitles"
@@ -120,6 +126,42 @@ async def test_start_is_refused_until_every_file_has_a_subtitle_and_an_episode_o
     assert (await start()).status_code == 200
     done = await until(api, cid, lambda x: x["state"] == "done")
     assert [f["state"] for f in done["files"]] == ["in_library", "in_library"]
+
+
+async def test_removing_a_started_collection_keeps_a_replaced_episode_in_the_library(api, stack, tmp_path):
+    await show(1)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode))
+        ep.anime_episode_state_code, ep.file_path = "in_library", "/media/Test Anime/Season 01/Test Anime - S01E01.mkv"
+        await session.commit()
+    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=3, codec="h264", ten_bit=False,
+                     tracks=[("繁體中文", "chi", TRADITIONAL)])
+    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01][繁體內封]"), "tmdbId": TMDB})
+    await api.patch(f"/api/collections/{c['id']}", json={"replaceExisting": True})
+    assert (await api.post(f"/api/collections/{c['id']}/start")).status_code == 200
+    # removed before the new file is imported: the old file is still in /media
+    assert (await api.delete(f"/api/collections/{c['id']}")).json() == {"ok": True}
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode))
+    assert (ep.anime_episode_state_code, ep.file_path) == ("in_library", "/media/Test Anime/Season 01/Test Anime - S01E01.mkv")
+
+
+async def test_another_release_on_a_collection_episode_takes_it_out_of_the_collection(api, stack, tmp_path):
+    from app.services import collections
+    await show(1)
+    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=3, codec="h264", ten_bit=False,
+                     tracks=[("繁體中文", "chi", TRADITIONAL)])
+    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01][繁體內封]"), "tmdbId": TMDB})
+    assert (await api.post(f"/api/collections/{c['id']}/start")).status_code == 200
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode))
+    r = await api.put(f"/api/episodes/{ep.id}/release", json={"magnet": "magnet:?xt=urn:btih:" + "ab" * 20 + "&dn=[ANi] Test - 01 [CHT]"})
+    assert r.status_code == 200, r.text
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, ep.id)
+        assert await collections.source_for(session, ep) is None   # the check reads the new download, not the pack's file
+    c = (await api.get(f"/api/collections/{c['id']}")).json()
+    assert [f["state"] for f in c["files"]] == ["skipped"]
 
 
 async def test_the_other_errors_of_add(api, stack, tmp_path):
