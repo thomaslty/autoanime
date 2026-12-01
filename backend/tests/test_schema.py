@@ -2,9 +2,12 @@ import psycopg
 import pytest
 
 REFERENCE = {
-    "language": 3, "anime_status": 3, "anime_season_download_mode": 2, "anime_episode_state": 10,
-    "anime_episode_event_type": 3, "release_source": 4, "torrent_state": 7, "subgroup_source": 3,
-    "error_reason": 9, "data_migration_source": 2, "data_migration_state": 5,
+    "language": 3, "anime_status": 3, "anime_season_download_mode": 2, "anime_episode_state": 14,
+    "anime_episode_event_type": 4, "release_source": 5, "torrent_state": 7, "subgroup_source": 3,
+    "error_reason": 16, "data_migration_source": 2, "data_migration_state": 5,
+    "collection_state": 7, "collection_step": 4, "collection_file_role": 7, "collection_file_state": 11,
+    "subtitle_source": 3, "subtitle_language": 3, "decision_maker": 3, "media_plan": 5, "convert_step": 4,
+    "media_check_type": 3, "media_check_skip_reason": 2,
 }
 
 
@@ -64,3 +67,50 @@ def test_unknown_code_is_refused(db):
     anime, *_ = seed_show(db)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         db.execute("INSERT INTO anime_season (anime_id, season_number, download_mode_code) VALUES (%s, 2, 'sometimes')", (anime,))
+
+
+def seed_collection(db):
+    _, season, (ep1, _), _ = seed_show(db)
+    rel = db.execute(
+        "INSERT INTO anime_season_release (anime_season_id, release_source_code, title, info_hash, published_time) "
+        "VALUES (%s, 'collection', '[LoliHouse] BLEACH Sennen Kessen-hen [27-50 合集]', '9a2fb177e30dd4018dd404e86ab126932fe51941', now()) "
+        "RETURNING id", (season,)).fetchone()[0]
+    col = db.execute("INSERT INTO collection (anime_season_release_id, collection_state_code, season_decision_maker_code, season_confidence) "
+                     "VALUES (%s, 'ready', 'llm', 0.93) RETURNING id", (rel,)).fetchone()[0]
+    f = db.execute("INSERT INTO collection_file (collection_id, file_index, path, size_bytes, collection_file_role_code, episode_number, "
+                   "collection_file_state_code) VALUES (%s, 2, 'BLEACH - 29.mkv', 422996787, 'episode', 29, 'planned') RETURNING id",
+                   (col,)).fetchone()[0]
+    opt = db.execute("INSERT INTO collection_file_subtitle (collection_file_id, subtitle_source_code, subtitle_language_code, track_number, title) "
+                     "VALUES (%s, 'track', 'zh-Hant', 3, '繁體中文') RETURNING id", (f,)).fetchone()[0]
+    db.execute("UPDATE collection_file SET suggested_collection_file_subtitle_id = %s, chosen_collection_file_subtitle_id = %s, "
+               "anime_episode_id = %s WHERE id = %s", (opt, opt, ep1, f))
+    return rel, col, f, opt, ep1
+
+
+def test_a_collection_keeps_its_files_and_their_subtitles(db):
+    _, col, f, opt, ep1 = seed_collection(db)
+    row = db.execute("SELECT cf.episode_number, s.track_number, s.subtitle_language_code FROM collection_file cf "
+                     "JOIN collection_file_subtitle s ON s.id = cf.chosen_collection_file_subtitle_id WHERE cf.collection_id = %s", (col,)).fetchone()
+    assert row == (29, 3, "zh-Hant")
+
+
+def test_removing_a_collection_removes_its_files_and_options_but_not_the_episode(db):
+    rel, col, f, opt, ep1 = seed_collection(db)
+    db.execute("DELETE FROM collection WHERE id = %s", (col,))
+    for table in ("collection_file", "collection_file_subtitle"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+    assert db.execute("SELECT count(*) FROM anime_episode WHERE id = %s", (ep1,)).fetchone()[0] == 1
+
+
+def test_one_episode_has_one_media_row_with_one_check_of_each_type(db):
+    _, _, (ep1, _), _ = seed_show(db)
+    m = db.execute("INSERT INTO anime_episode_media (anime_episode_id, source_path, video_codec, video_bit_depth, media_plan_code) "
+                   "VALUES (%s, '/downloads/x.mkv', 'hevc', 10, 'burn_in') RETURNING id", (ep1,)).fetchone()[0]
+    db.execute("INSERT INTO anime_episode_media_check (anime_episode_media_id, media_check_type_code, passed, decision_maker_code, "
+               "sync_offset_seconds, sync_match) VALUES (%s, 'sync', false, 'code', 1.5, 0.41)", (m,))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute("INSERT INTO anime_episode_media_check (anime_episode_media_id, media_check_type_code, passed, decision_maker_code) "
+                   "VALUES (%s, 'sync', true, 'code')", (m,))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute("INSERT INTO anime_episode_media (anime_episode_id, source_path, video_codec, video_bit_depth, media_plan_code) "
+                   "VALUES (%s, '/downloads/y.mkv', 'h264', 8, 'none')", (ep1,))

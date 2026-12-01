@@ -13,6 +13,7 @@ os.environ["START_WORKER"] = "false"
 os.environ["RUN_MIGRATION"] = "false"
 
 DATA_TABLES = (
+    "anime_episode_media_check, anime_episode_media, collection_file_subtitle, collection_file, collection, "
     "anime_episode_event, torrent, anime_season_release, anime_season_link, anime_episode, anime_alias, anime_season, anime, "
     "bangumi_season_subject, bangumi_season, bangumi_subject, "
     "subgroup, app_setting, data_migration_step, procrastinate_events, procrastinate_jobs"

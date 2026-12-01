@@ -88,6 +88,50 @@ class DataMigrationState(_Reference, Base):
     __tablename__ = "data_migration_state"
 
 
+class CollectionState(_Reference, Base):
+    __tablename__ = "collection_state"
+
+
+class CollectionStep(_Reference, Base):
+    __tablename__ = "collection_step"
+
+
+class CollectionFileRole(_Reference, Base):
+    __tablename__ = "collection_file_role"
+
+
+class CollectionFileState(_Reference, Base):
+    __tablename__ = "collection_file_state"
+
+
+class SubtitleSource(_Reference, Base):
+    __tablename__ = "subtitle_source"
+
+
+class SubtitleLanguage(_Reference, Base):
+    __tablename__ = "subtitle_language"
+
+
+class DecisionMaker(_Reference, Base):
+    __tablename__ = "decision_maker"
+
+
+class MediaPlan(_Reference, Base):
+    __tablename__ = "media_plan"
+
+
+class ConvertStep(_Reference, Base):
+    __tablename__ = "convert_step"
+
+
+class MediaCheckType(_Reference, Base):
+    __tablename__ = "media_check_type"
+
+
+class MediaCheckSkipReason(_Reference, Base):
+    __tablename__ = "media_check_skip_reason"
+
+
 class Anime(Base):
     __tablename__ = "anime"
     id: Mapped[int] = pk()
@@ -330,3 +374,142 @@ class DataMigrationStep(Base):
     next_retry_time: Mapped[datetime | None] = mapped_column(TZ)
     created_time: Mapped[datetime] = created()
     updated_time: Mapped[datetime] = updated()
+
+
+# --- Phase 2: what each file holds and what the convert does; collections (Backfill) ---------------------------------
+
+class Collection(Base):
+    """One Backfill: a whole-season release read, planned and downloaded as a whole. Show and season: its release."""
+    __tablename__ = "collection"
+    id: Mapped[int] = pk()
+    anime_season_release_id: Mapped[int] = mapped_column(ForeignKey("anime_season_release.id", ondelete="CASCADE"), unique=True)
+    dmhy_page_url: Mapped[str | None] = mapped_column(Text)  # NULL for a magnet, a .torrent or a pack an RSS link found
+    collection_state_code: Mapped[str] = mapped_column(ForeignKey("collection_state.code"))
+    collection_step_code: Mapped[str | None] = mapped_column(ForeignKey("collection_step.code"))  # NULL once reading ends
+    error_reason_code: Mapped[str | None] = mapped_column(ForeignKey("error_reason.code"))
+    season_decision_maker_code: Mapped[str] = mapped_column(ForeignKey("decision_maker.code"))
+    season_confidence: Mapped[Decimal] = mapped_column(Numeric(3, 2))
+    season_note: Mapped[str | None] = mapped_column(Text)
+    folders_decision_maker_code: Mapped[str | None] = mapped_column(ForeignKey("decision_maker.code"))  # NULL while reading
+    folders_confidence: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
+    folders_note: Mapped[str | None] = mapped_column(Text)
+    # Both NULL: "As suggested". Otherwise a kind of subtitle, like track + zh-Hant, for every episode.
+    quick_subtitle_source_code: Mapped[str | None] = mapped_column(ForeignKey("subtitle_source.code"))
+    quick_subtitle_language_code: Mapped[str | None] = mapped_column(ForeignKey("subtitle_language.code"))
+    replace_existing: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+    release: Mapped[AnimeSeasonRelease] = relationship()
+    files: Mapped[list["CollectionFile"]] = relationship(
+        back_populates="collection", order_by="CollectionFile.file_index", cascade="all, delete-orphan", passive_deletes=True,
+        foreign_keys="CollectionFile.collection_id",
+    )
+
+
+class CollectionFile(Base):
+    """One file in a collection's torrent: an episode, a subtitle or font archive, or an extra never downloaded."""
+    __tablename__ = "collection_file"
+    __table_args__ = (UniqueConstraint("collection_id", "file_index"),)
+    id: Mapped[int] = pk()
+    collection_id: Mapped[int] = mapped_column(ForeignKey("collection.id", ondelete="CASCADE"))
+    file_index: Mapped[int] = mapped_column(Integer)  # libtorrent's file index
+    path: Mapped[str] = mapped_column(Text)
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    collection_file_role_code: Mapped[str] = mapped_column(ForeignKey("collection_file_role.code"))
+    episode_number: Mapped[int | None] = mapped_column(Integer)  # NULL on files that are not episodes
+    episode_decision_maker_code: Mapped[str | None] = mapped_column(ForeignKey("decision_maker.code"))
+    episode_confidence: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
+    skipped_by_user: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    suggested_collection_file_subtitle_id: Mapped[int | None] = mapped_column(
+        ForeignKey("collection_file_subtitle.id", ondelete="SET NULL", use_alter=True, name="fk_collection_file_suggested_subtitle"))
+    suggestion_decision_maker_code: Mapped[str | None] = mapped_column(ForeignKey("decision_maker.code"))
+    suggestion_confidence: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
+    suggestion_note: Mapped[str | None] = mapped_column(Text)
+    # NULL: follow the quick setting or the suggestion.
+    chosen_collection_file_subtitle_id: Mapped[int | None] = mapped_column(
+        ForeignKey("collection_file_subtitle.id", ondelete="SET NULL", use_alter=True, name="fk_collection_file_chosen_subtitle"))
+    video_codec: Mapped[str | None] = mapped_column(Text)  # ffprobe's codec name, read from the file's first 16 MB
+    video_bit_depth: Mapped[int | None] = mapped_column(Integer)
+    audio_codec: Mapped[str | None] = mapped_column(Text)
+    collection_file_state_code: Mapped[str] = mapped_column(ForeignKey("collection_file_state.code"))
+    anime_episode_id: Mapped[int | None] = mapped_column(ForeignKey("anime_episode.id", ondelete="SET NULL"), unique=True)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+    collection: Mapped[Collection] = relationship(back_populates="files", foreign_keys=[collection_id])
+    subtitles: Mapped[list["CollectionFileSubtitle"]] = relationship(
+        back_populates="file", order_by="CollectionFileSubtitle.id", cascade="all, delete-orphan", passive_deletes=True,
+        foreign_keys="CollectionFileSubtitle.collection_file_id",
+    )
+
+
+class CollectionFileSubtitle(Base):
+    """One subtitle a collection file can use: a track inside it, a file (loose or in an archive), or the picture itself."""
+    __tablename__ = "collection_file_subtitle"
+    id: Mapped[int] = pk()
+    collection_file_id: Mapped[int] = mapped_column(ForeignKey("collection_file.id", ondelete="CASCADE"))
+    subtitle_source_code: Mapped[str] = mapped_column(ForeignKey("subtitle_source.code"))
+    subtitle_language_code: Mapped[str | None] = mapped_column(ForeignKey("subtitle_language.code"))
+    track_number: Mapped[int | None] = mapped_column(Integer)  # only on track: the stream's number, like #3
+    source_collection_file_id: Mapped[int | None] = mapped_column(ForeignKey("collection_file.id", ondelete="CASCADE"))
+    path_in_archive: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    format: Mapped[str | None] = mapped_column(Text)
+    sample_line: Mapped[str | None] = mapped_column(Text)
+    sync_match: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))  # measured after a failed in-sync check
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+    file: Mapped[CollectionFile] = relationship(back_populates="subtitles", foreign_keys=[collection_file_id])
+
+
+class AnimeEpisodeMedia(Base):
+    """What the check found in one episode's downloaded file, and what the convert does with it."""
+    __tablename__ = "anime_episode_media"
+    id: Mapped[int] = pk()
+    anime_episode_id: Mapped[int] = mapped_column(ForeignKey("anime_episode.id", ondelete="CASCADE"), unique=True)
+    source_path: Mapped[str] = mapped_column(Text)
+    video_codec: Mapped[str] = mapped_column(Text)
+    video_bit_depth: Mapped[int] = mapped_column(Integer)
+    audio_codec: Mapped[str | None] = mapped_column(Text)
+    # All NULL when no Chinese subtitles were found (plan hold).
+    subtitle_source_code: Mapped[str | None] = mapped_column(ForeignKey("subtitle_source.code"))
+    subtitle_language_code: Mapped[str | None] = mapped_column(ForeignKey("subtitle_language.code"))
+    subtitle_track_number: Mapped[int | None] = mapped_column(Integer)
+    subtitle_file_path: Mapped[str | None] = mapped_column(Text)
+    subtitle_title: Mapped[str | None] = mapped_column(Text)
+    subtitle_decision_maker_code: Mapped[str | None] = mapped_column(ForeignKey("decision_maker.code"))
+    subtitle_confidence: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
+    subtitle_note: Mapped[str | None] = mapped_column(Text)
+    media_plan_code: Mapped[str] = mapped_column(ForeignKey("media_plan.code"))
+    convert_step_code: Mapped[str | None] = mapped_column(ForeignKey("convert_step.code"))
+    convert_progress: Mapped[Decimal] = mapped_column(Numeric(5, 4), server_default="0")
+    output_path: Mapped[str | None] = mapped_column(Text)
+    error_reason_code: Mapped[str | None] = mapped_column(ForeignKey("error_reason.code"))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    kept_as_is: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+    checks: Mapped[list["AnimeEpisodeMediaCheck"]] = relationship(
+        back_populates="media", order_by="AnimeEpisodeMediaCheck.id", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class AnimeEpisodeMediaCheck(Base):
+    """One check after converting: Traditional, in sync, or the picture. Only inserted; Redo deletes and runs again."""
+    __tablename__ = "anime_episode_media_check"
+    __table_args__ = (UniqueConstraint("anime_episode_media_id", "media_check_type_code"),)
+    id: Mapped[int] = pk()
+    anime_episode_media_id: Mapped[int] = mapped_column(ForeignKey("anime_episode_media.id", ondelete="CASCADE"))
+    media_check_type_code: Mapped[str] = mapped_column(ForeignKey("media_check_type.code"))
+    passed: Mapped[bool | None] = mapped_column(Boolean)  # NULL when skipped
+    media_check_skip_reason_code: Mapped[str | None] = mapped_column(ForeignKey("media_check_skip_reason.code"))
+    decision_maker_code: Mapped[str] = mapped_column(ForeignKey("decision_maker.code"))
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
+    sync_offset_seconds: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    sync_match: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_time: Mapped[datetime] = created()
+
+    media: Mapped[AnimeEpisodeMedia] = relationship(back_populates="checks")

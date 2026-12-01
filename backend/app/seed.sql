@@ -27,20 +27,26 @@ INSERT INTO anime_episode_state (code, label_en, label_zh_tw) VALUES
   ('in_library', 'In library', '已入庫'),
   ('removed', 'Removed', '已移除'),
   ('skipped', 'Skipped', '已略過'),
-  ('failed', 'Failed', '失敗')
+  ('failed', 'Failed', '失敗'),
+  ('checking', 'Checking', '檢查中'),
+  ('waiting_convert', 'Waiting to convert', '等待轉檔'),
+  ('converting', 'Converting', '轉檔中'),
+  ('needs_review', 'Needs you', '需要你')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO anime_episode_event_type (code, label_en, label_zh_tw) VALUES
   ('release_replaced', 'Release replaced', '換了資源'),
   ('file_deleted', 'File deleted', '檔案已刪除'),
-  ('imported_duplicate', 'Duplicate merged on import', '匯入時合併重複下載')
+  ('imported_duplicate', 'Duplicate merged on import', '匯入時合併重複下載'),
+  ('kept_as_is', 'Kept as it is', '保留原樣')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO release_source (code, label_en, label_zh_tw) VALUES
   ('rss', 'RSS link', 'RSS 連結'),
   ('search', 'Search', '搜尋'),
   ('magnet', 'Pasted magnet', '貼上的磁力連結'),
-  ('torrent', 'Uploaded .torrent', '上傳的種子檔')
+  ('torrent', 'Uploaded .torrent', '上傳的種子檔'),
+  ('collection', 'Collection', '合集')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO torrent_state (code, label_en, label_zh_tw) VALUES
@@ -68,7 +74,14 @@ INSERT INTO error_reason (code, label_en, label_zh_tw) VALUES
   ('sonarr_unreachable', 'Sonarr did not answer', 'Sonarr 沒有回應'),
   ('legacy_import_failed', 'Old data import failed', '舊資料匯入失敗'),
   ('library_unreachable', 'The library folder is not reachable', '媒體庫連不上'),
-  ('tmdb_unreachable', 'TMDB did not answer', 'TMDB 沒有回應')
+  ('tmdb_unreachable', 'TMDB did not answer', 'TMDB 沒有回應'),
+  ('zhconvert_unreachable', '繁化姬 did not answer', '繁化姬沒有回應'),
+  ('convert_failed', 'Converting failed', '轉檔失敗'),
+  ('no_chinese_subtitles', 'No Chinese subtitles', '沒有中文字幕'),
+  ('media_unreadable', 'The video file could not be read', '影片檔讀不出來'),
+  ('no_peers', 'No peer sent the file list', '沒有人傳來檔案清單'),
+  ('dmhy_unreachable', 'dmhy did not answer', 'dmhy 沒有回應'),
+  ('collection_unreadable', 'The collection could not be read', '讀不出這個合集')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO data_migration_source (code, label_en, label_zh_tw) VALUES
@@ -85,6 +98,91 @@ INSERT INTO data_migration_state (code, label_en, label_zh_tw) VALUES
 ON CONFLICT (code) DO NOTHING;
 
 -- Preset subgroups, in priority order; dmhy team ids checked on 2026-11-30.
+INSERT INTO collection_state (code, label_en, label_zh_tw) VALUES
+  ('reading', 'Reading', '讀取中'),
+  ('analysing', 'Reading the folders', '分析資料夾'),
+  ('ready', 'Waiting for you', '等你確認'),
+  ('downloading', 'Downloading', '下載中'),
+  ('processing', 'Processing', '處理中'),
+  ('done', 'Done', '完成'),
+  ('failed', 'Failed', '失敗')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO collection_step (code, label_en, label_zh_tw) VALUES
+  ('dmhy_page', 'Reading the dmhy page', '讀取 dmhy 頁面'),
+  ('peers', 'Getting the file list from peers', '向其他人取得檔案清單'),
+  ('probe', 'Reading the episodes'' tracks', '讀取每集的音軌和字幕軌'),
+  ('ai', 'Reading the folders', '分析資料夾')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO collection_file_role (code, label_en, label_zh_tw) VALUES
+  ('episode', 'Episode', '正片'),
+  ('subtitles', 'Subtitles', '字幕'),
+  ('fonts', 'Fonts', '字型'),
+  ('extra', 'Extras', '特典'),
+  ('music', 'Music', '音樂'),
+  ('book', 'Book', '書'),
+  ('other', 'Other', '其他')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO collection_file_state (code, label_en, label_zh_tw) VALUES
+  ('planned', 'Planned', '已規劃'),
+  ('skipped', 'Not imported', '不放入'),
+  ('waiting', 'Waiting to download', '等待下載'),
+  ('downloading', 'Downloading', '下載中'),
+  ('checking', 'Checking', '檢查中'),
+  ('waiting_convert', 'Waiting to convert', '等待轉檔'),
+  ('converting', 'Converting', '轉檔中'),
+  ('importing', 'Into the library', '放入媒體庫'),
+  ('in_library', 'In library', '已入庫'),
+  ('failed', 'Failed', '失敗'),
+  ('check_failed', 'Check failed', '檢查沒過')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO subtitle_source (code, label_en, label_zh_tw) VALUES
+  ('track', 'Track inside the video', '影片內的字幕軌'),
+  ('file', 'Subtitle file', '字幕檔'),
+  ('burned_in', 'Already on the picture', '已燒在畫面上')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO subtitle_language (code, label_en, label_zh_tw) VALUES
+  ('zh-Hant', 'Traditional', '繁體'),
+  ('zh-Hans', 'Simplified', '簡體'),
+  ('other', 'Other', '其他')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO decision_maker (code, label_en, label_zh_tw) VALUES
+  ('code', 'Code', '程式判斷'),
+  ('llm', 'AI', 'AI'),
+  ('you', 'You', '你')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO media_plan (code, label_en, label_zh_tw) VALUES
+  ('none', 'Straight into the library', '直接入庫'),
+  ('transcode', 'H.264 only', '只轉 H.264'),
+  ('burn_in', 'Burn in + H.264', '燒入字幕＋轉 H.264'),
+  ('convert_burn_in', '繁化姬 → burn in + H.264', '繁化姬轉繁＋燒入＋轉 H.264'),
+  ('hold', 'Waiting for you', '等你決定')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO convert_step (code, label_en, label_zh_tw) VALUES
+  ('extract', 'Taking out the subtitles', '取出字幕'),
+  ('zhconvert', 'Simplified → Traditional (繁化姬)', '簡轉繁（繁化姬）'),
+  ('encode', 'Burning in + encoding H.264', '燒入字幕＋轉 H.264'),
+  ('verify', 'Checking the result', '檢查結果')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO media_check_type (code, label_en, label_zh_tw) VALUES
+  ('traditional', 'Traditional', '繁體'),
+  ('sync', 'In sync', '對得上'),
+  ('picture', 'Picture', '畫面')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO media_check_skip_reason (code, label_en, label_zh_tw) VALUES
+  ('rename', 'Nothing was burned in', '沒有燒字幕'),
+  ('ai_off', 'The AI helper is off', 'AI 助手已關閉')
+ON CONFLICT (code) DO NOTHING;
+
 INSERT INTO subgroup (position, name, name_pattern, dmhy_team_id, subgroup_source_code, language_label, sample_title)
 SELECT * FROM (VALUES
   (1, 'ANi', '^\[ANi\]', 816, 'preset', '繁體', '[ANi]  轉生哥布林有問題嗎？ - 08 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]'),
