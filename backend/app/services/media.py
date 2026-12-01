@@ -58,6 +58,20 @@ def _run(cmd: list[str], timeout: float = 120, binary: bool = False) -> subproce
     return subprocess.run(cmd, capture_output=True, timeout=timeout, text=not binary)
 
 
+def _stream_seconds(stream: dict | None) -> float | None:
+    """A stream's own length: `duration`, or Matroska's DURATION tag like 00:23:40.123000000. The file's length can be
+    longer, up to the last subtitle line."""
+    if not stream:
+        return None
+    if stream.get("duration"):
+        return float(stream["duration"])
+    tag = next((v for k, v in (stream.get("tags") or {}).items() if k.upper() == "DURATION"), None)
+    if tag and re.fullmatch(r"\d+:\d{2}:\d{2}(\.\d+)?", tag):
+        h, m, sec = tag.split(":")
+        return int(h) * 3600 + int(m) * 60 + float(sec)
+    return None
+
+
 def probe(path: Path | str) -> Probe:
     r = _run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)])
     try:
@@ -71,7 +85,7 @@ def probe(path: Path | str) -> Probe:
     pix = video.get("pix_fmt")
     depth = int(video.get("bits_per_raw_sample") or 0) or (10 if pix and "10" in pix else 12 if pix and "12" in pix else 8)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    duration = (data.get("format") or {}).get("duration") or video.get("duration")
+    duration = _stream_seconds(video) or _stream_seconds(audio) or (data.get("format") or {}).get("duration")
     subs = [SubtitleTrack(index=int(s["index"]), codec=s.get("codec_name") or "", language=(s.get("tags") or {}).get("language"),
                           title=(s.get("tags") or {}).get("title")) for s in streams if s.get("codec_type") == "subtitle"]
     p = Probe(video_codec=video.get("codec_name") or "", bit_depth=depth, pix_fmt=pix, duration=float(duration) if duration else None,

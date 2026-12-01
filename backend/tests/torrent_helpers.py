@@ -1,14 +1,19 @@
 """A real second libtorrent session on 127.0.0.1 that seeds a file made in the test."""
 import os
+import shutil
 import time
 from pathlib import Path
 
 import libtorrent as lt
 
 
-def make_torrent(folder: Path, name: str, size: int = 3 * 1024 * 1024) -> tuple[bytes, str]:
+def make_torrent(folder: Path, name: str, size: int = 3 * 1024 * 1024, content: Path | None = None) -> tuple[bytes, str]:
+    """A torrent of one file: random bytes, or a copy of `content` (a real video, for the media check)."""
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / name).write_bytes(os.urandom(size))
+    if content is not None:
+        shutil.copyfile(content, folder / name)
+    else:
+        (folder / name).write_bytes(os.urandom(size))
     fs = lt.file_storage()
     lt.add_files(fs, str(folder / name))
     ct = lt.create_torrent(fs, 256 * 1024)

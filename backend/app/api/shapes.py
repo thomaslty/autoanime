@@ -5,10 +5,12 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models import (
     Anime,
     AnimeEpisode,
+    AnimeEpisodeMedia,
     DataMigrationStep,
     AnimeEpisodeEvent,
     AnimeSeason,
@@ -17,7 +19,7 @@ from app.models import (
     Subgroup,
     Torrent,
 )
-from app.services import images, library, titles
+from app.services import convert, images, library, titles
 from app.services.engine import engine
 
 
@@ -69,11 +71,13 @@ def torrent_error(t: Torrent | None) -> dict | None:
 class SeasonData:
     """Everything one season's screens need, loaded in a few queries."""
 
-    def __init__(self, season: AnimeSeason, episodes, links, releases, torrents, events, groups):
+    def __init__(self, season: AnimeSeason, episodes, links, releases, torrents, events, groups, media=None, retries=None):
         self.season, self.episodes, self.links, self.releases = season, episodes, links, releases
         self.torrents = torrents  # release id → Torrent
         self.events = events      # episode id → [event]
         self.groups = groups
+        self.media = media or {}      # episode id → AnimeEpisodeMedia (with its checks)
+        self.retries = retries or {}  # episode id → when the convert tries again
 
 
 async def load_groups(session: AsyncSession) -> dict[int, Subgroup]:
@@ -97,10 +101,60 @@ async def load_seasons(session: AsyncSession, season_ids: list[int], groups=None
     torrents = {t.anime_season_release_id: t for t in (await session.scalars(select(Torrent).where(Torrent.anime_season_release_id.in_(rel_ids)))).all()} if rel_ids else {}
     ep_ids = [e.id for v in eps.values() for e in v]
     events = defaultdict(list)
+    media, retries = {}, {}
     if ep_ids:
         for ev in (await session.scalars(select(AnimeEpisodeEvent).where(AnimeEpisodeEvent.anime_episode_id.in_(ep_ids)).order_by(AnimeEpisodeEvent.created_time))).all():
             events[ev.anime_episode_id].append(ev)
-    return {sid: SeasonData(seasons[sid], eps[sid], links[sid], rels[sid], torrents, events, groups) for sid in season_ids if sid in seasons}
+        media = {m.anime_episode_id: m for m in (await session.scalars(select(AnimeEpisodeMedia).options(selectinload(AnimeEpisodeMedia.checks))
+                                                                        .where(AnimeEpisodeMedia.anime_episode_id.in_(ep_ids)))).all()}
+        waiting = [i for i, m in media.items() if m.error_reason_code]
+        if waiting:
+            retries = {r.episode_id: r.scheduled_at for r in (await session.execute(text(
+                "SELECT (args->>'episode_id')::int AS episode_id, scheduled_at FROM procrastinate_jobs "
+                "WHERE task_name = 'convert_episode' AND status = 'todo' AND (args->>'episode_id')::int = ANY(:ids)"),
+                {"ids": waiting})).all()}
+    return {sid: SeasonData(seasons[sid], eps[sid], links[sid], rels[sid], torrents, events, groups, media, retries)
+            for sid in season_ids if sid in seasons}
+
+
+def check_json(checks) -> dict | None:
+    """The checks after converting: {traditional, sync, picture, ok}, each {ok, by, …} or {skipped: reason}."""
+    if not checks:
+        return None
+    out = {}
+    for c in checks:
+        if c.media_check_skip_reason_code:
+            out[c.media_check_type_code] = {"skipped": c.media_check_skip_reason_code}
+            continue
+        one = {"ok": c.passed, "by": c.decision_maker_code, "note": c.note}
+        if c.confidence is not None:
+            one["confidence"] = float(c.confidence)
+        if c.media_check_type_code == "sync" and c.sync_offset_seconds is not None:
+            one["offset"], one["match"] = float(c.sync_offset_seconds), float(c.sync_match or 0)
+        out[c.media_check_type_code] = one
+    out["ok"] = all(c.passed is not False for c in checks)
+    return out
+
+
+def media_json(m: AnimeEpisodeMedia | None, state: str, next_retry=None) -> dict | None:
+    """What the check found in an episode's file, and what the convert is doing (MediaLine.jsx)."""
+    if m is None:
+        return None
+    live = convert.live.get(m.anime_episode_id, {}) if state == "converting" else {}
+    return {
+        "video": {"codec": m.video_codec, "bitDepth": m.video_bit_depth} if m.video_codec else None,
+        "audio": m.audio_codec,
+        "subtitles": {"from": m.subtitle_source_code or "none", "language": m.subtitle_language_code, "label": m.subtitle_title,
+                      "decidedBy": m.subtitle_decision_maker_code or "code",
+                      "confidence": float(m.subtitle_confidence) if m.subtitle_confidence is not None else None,
+                      "note": m.subtitle_note},
+        "plan": m.media_plan_code, "step": m.convert_step_code, "progress": float(m.convert_progress or 0),
+        "fps": live.get("fps"), "etaSeconds": live.get("etaSeconds"),
+        "error": {"code": m.error_reason_code, "detail": {"message": m.error_message}} if m.error_reason_code else None,
+        "nextRetryAt": iso(next_retry) if m.error_reason_code and state == "waiting_convert" else None,
+        "converted": m.media_plan_code in ("transcode", "burn_in", "convert_burn_in") and state == "in_library",
+        "done": state == "in_library", "kept": m.kept_as_is, "check": check_json(m.checks),
+    }
 
 
 def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict:
@@ -118,12 +172,21 @@ def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict
         "rssNumber": ep.episode_number + d.season.episode_offset, "airDate": iso(ep.air_date), "state": state,
         "releaseId": ep.anime_season_release_id, "torrentId": t.id if t else None,
         "file": {"path": ep.file_path, "sizeBytes": ep.file_size_bytes} if ep.file_path else None,
-        "error": torrent_error(t) if state == "failed" else None,
+        "error": (media_error(d.media.get(ep.id)) or torrent_error(t)) if state == "failed" else None,
+        "media": media_json(d.media.get(ep.id), state, d.retries.get(ep.id)),
         "history": [{"at": iso(ev.created_time), "kind": ev.anime_episode_event_type_code, "detail": ev.description} for ev in d.events.get(ep.id, [])],
         "release": release_json(rel, ep.episode_number, d.groups) if rel else None,
         "alternativesCount": alternatives, "progress": progress,
         "downRate": st.down_rate if st and st.state == "downloading" else 0,
     }
+
+
+def media_error(m: AnimeEpisodeMedia | None) -> dict | None:
+    return {"code": m.error_reason_code, "detail": {"message": m.error_message}} if m is not None and m.error_reason_code else None
+
+
+# Between the download and the library: shown with the downloads, never as missing.
+IN_PROGRESS = ("downloading", "queued", "checking", "waiting_convert", "converting", "importing")
 
 
 def summary_json(d: SeasonData, today: date | None = None) -> dict:
@@ -133,8 +196,15 @@ def summary_json(d: SeasonData, today: date | None = None) -> dict:
     owned = sum(1 for e in eps if e.anime_episode_state_code == "in_library")
     nxt = next((e for e in eps if e.anime_episode_state_code == "not_aired"), None)
     attention = None
+    review = next((e for e in eps if e.anime_episode_state_code == "needs_review"), None)
+    convert_failed = next((e for e in eps if e.anime_episode_state_code == "failed" and media_error(d.media.get(e.id))), None)
     if any(l.error_reason_code for l in d.links):
         attention = {"code": "feed_error"}
+    elif review:
+        failed_check = (check_json(d.media[review.id].checks) or {}).get("ok") is False if review.id in d.media else False
+        attention = {"code": "check_failed" if failed_check else "needs_review", "detail": {"episode": review.episode_number}}
+    elif convert_failed:
+        attention = {"code": "convert_failed", "detail": {"episode": convert_failed.episode_number}}
     elif any(e.anime_episode_state_code == "failed" for e in eps):
         attention = {"code": "download_failed"}
     elif d.season.download_mode_code == "auto" and not d.links and any(e.anime_episode_state_code == "wanted" for e in eps):
@@ -144,7 +214,7 @@ def summary_json(d: SeasonData, today: date | None = None) -> dict:
         if late:
             attention = {"code": "no_match", "detail": {"episode": late.episode_number}}
     return {"aired": len(aired), "owned": owned, "total": len(eps),
-            "downloading": sum(1 for e in eps if e.anime_episode_state_code in ("downloading", "queued", "importing")),
+            "downloading": sum(1 for e in eps if e.anime_episode_state_code in IN_PROGRESS),
             "nextEpisode": {"number": nxt.episode_number, "airDate": iso(nxt.air_date)} if nxt else None, "attention": attention}
 
 
@@ -188,7 +258,7 @@ def airing_of(anime: Anime, seasons: list[SeasonData]) -> str:
 def files_of(seasons: list[SeasonData]) -> dict:
     eps = [e for d in seasons for e in d.episodes if e.anime_episode_state_code not in ("not_aired", "skipped")]
     owned = sum(1 for e in eps if e.anime_episode_state_code == "in_library")
-    downloading = sum(1 for e in eps if e.anime_episode_state_code in ("downloading", "queued", "importing"))
+    downloading = sum(1 for e in eps if e.anime_episode_state_code in IN_PROGRESS)
     missing = len(eps) - owned - downloading
     state = None if not eps else "missing" if missing > 0 else "downloading" if downloading else "complete"
     return {"aired": len(eps), "owned": owned, "downloading": downloading, "missing": missing, "state": state}

@@ -3,6 +3,8 @@
   fetch    fetch_feed(link_id)          a season's RSS link → releases
   match    match_season(season_id)      releases → the chosen release per episode
   download download_episode(episode_id) the chosen release → a torrent in the engine
+  media    check_media(episode_id)      a finished file → probe, which subtitles, what the convert does
+  convert  convert_episode(episode_id)  burn-in + H.264, one at a time (weekly first), then the checks
   import   import_episode(torrent_id)   a finished torrent → the file in /media, named the Sonarr way
   import   reload_jellyfin()            the picked Jellyfin library reloads at once; a burst waits for one more
 """
@@ -16,7 +18,7 @@ from pathlib import Path
 
 import procrastinate
 from procrastinate import RetryStrategy
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 
 from app.api.shapes import library_offline, publish_episode
 from app.config import get_settings
@@ -31,12 +33,16 @@ from app.models import (
     AnimeSeasonRelease,
     Torrent,
 )
-from app.services import catalog, dmhy, jellyfin, library, matcher, settings_row, subgroups, tmdb, tvdb
+from app.services import (
+    catalog, checks, convert, dmhy, jellyfin, library, matcher, pipeline, settings_row, subgroups, tmdb, tvdb, zhconvert,
+)
 from app.services.engine import engine
 
 log = logging.getLogger(__name__)
-QUEUES = ["fetch", "match", "download", "import"]
+QUEUES = ["fetch", "match", "download", "media", "convert", "import"]
 RETRY = RetryStrategy(max_attempts=5, exponential_wait=6)
+# 繁化姬 down: try again in about 1, 1.3, 2, 5 and 18 minutes, then the episode fails and waits for Retry.
+CONVERT_RETRY = RetryStrategy(max_attempts=5, wait=60, exponential_wait=4, retry_exceptions={zhconvert.ZhconvertError})
 job_errors: dict[int, dict] = {}  # last error per job id, shown on the queue page
 
 proc_app = procrastinate.App(connector=procrastinate.PsycopgConnector(conninfo=get_settings().database_url),
@@ -47,11 +53,14 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-async def defer(task_name: str, lock: str | None = None, schedule_in: dict | None = None, **kwargs) -> int | None:
-    """Queue a job unless the same target already waits in the queue; `schedule_in` holds it, like {"seconds": 30}."""
+async def defer(task_name: str, lock: str | None = None, schedule_in: dict | None = None, serial: str | None = None,
+                priority: int | None = None, **kwargs) -> int | None:
+    """Queue a job unless the same target already waits in the queue; `schedule_in` holds it, like {"seconds": 30}.
+    Jobs sharing `serial` run one at a time; a higher `priority` runs first."""
     task = proc_app.tasks[task_name]
     try:
-        return await task.configure(queueing_lock=lock, schedule_in=schedule_in).defer_async(**kwargs)
+        return await task.configure(queueing_lock=lock, schedule_in=schedule_in, lock=serial,
+                                    priority=priority).defer_async(**kwargs)
     except procrastinate.exceptions.AlreadyEnqueued:
         return None
 
@@ -137,28 +146,35 @@ async def download_episode(context, episode_id: int) -> None:
 
 @proc_app.task(name="import_episode", queue="import", retry=RETRY, pass_context=True)
 @announced
-async def import_episode(context, torrent_id: int) -> str | None:
+async def import_episode(context, torrent_id: int, episode_id: int | None = None) -> str | None:
     async with SessionLocal() as session:
         t = await session.get(Torrent, torrent_id)
         if t is None:
             return None
         release = await session.get(AnimeSeasonRelease, t.anime_season_release_id)
-        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
-        if ep is None or ep.anime_episode_state_code not in ("importing", "downloading", "failed"):
+        ep = await (session.get(AnimeEpisode, episode_id) if episode_id else
+                    session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id)))
+        if ep is None or ep.anime_season_release_id != release.id or ep.anime_episode_state_code not in ("importing", "downloading", "failed"):
             return None  # the release was replaced, or the episode is already in the library
         season = await session.get(AnimeSeason, ep.anime_season_id)
         anime = await session.get(Anime, season.anime_id)
-        picked = library.pick_video(engine.files(t.id))
-        if picked is None:
-            _remember_error(context, "copy_failed", path=t.save_path)
-            raise RuntimeError("no video file in torrent")
+        m = await pipeline.media_of(session, ep.id)
+        if m is not None and m.source_path:
+            # the converted mp4 once there is one; else the download as it is (plan none, or kept)
+            source = Path(m.output_path or m.source_path)
+        else:
+            picked = library.pick_video(engine.files(t.id))
+            if picked is None:
+                _remember_error(context, "copy_failed", path=t.save_path)
+                raise RuntimeError("no video file in torrent")
+            source = Path(t.save_path) / picked[0]
         if await library_offline(session):
             _remember_error(context, "library_unreachable", path=str(get_settings().library_dir))
             raise library.LibraryUnreachable(str(get_settings().library_dir))
-        source = Path(t.save_path) / picked[0]
         dest = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title],
                                     library.quality_of(release.title), source.suffix)
         state = ep.anime_episode_state_code
+        log.debug("import ep %s: %s → %s", ep.id, source, dest)
         try:
             size = await asyncio.to_thread(library.copy_in, source, dest)
         except library.LibraryUnreachable:
@@ -166,19 +182,119 @@ async def import_episode(context, torrent_id: int) -> str | None:
             raise
         except OSError as e:
             _remember_error(context, "copy_failed", path=str(dest))
+            log.error("import ep %s: copy failed: %s", ep.id, e)
             raise RuntimeError(str(e)) from e
         await session.refresh(ep)
         if ep.anime_season_release_id != release.id or ep.anime_episode_state_code != state:
             library.delete_file(str(dest))  # the user switched release or skipped the episode during the copy
             return None
         ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(dest), size
+        if m is not None and m.output_path:
+            convert.cleanup(Path(m.output_path).parent)
+            m.output_path = None
         learned = await subgroups.learn(session, release.title)
         await session.commit()
+        log.info("import ep %s: copied to %s", ep.id, dest)
         await publish_episode(session, ep.id)
         if learned:
             hub.publish("subgroup.learned", {"id": learned.id, "name": learned.name})
     await reload_jellyfin_soon()
     return str(dest)
+
+
+# --- media: check, convert ------------------------------------------------------------
+
+async def queue_media(job: str, episode_id: int, torrent_id: int | None = None, priority: int = pipeline.WEEKLY_PRIORITY) -> None:
+    """Queue the job an episode's state now asks for. One already waiting (a 繁化姬 retry later on) is moved to now."""
+    if job == "check_media":
+        lock, queued = f"check-{episode_id}", await defer("check_media", lock=f"check-{episode_id}", episode_id=episode_id)
+    elif job == "convert_episode":
+        lock = f"convert-{episode_id}"
+        queued = await defer("convert_episode", lock=lock, serial="convert", priority=priority, episode_id=episode_id)
+    elif job == "import_episode" and torrent_id:
+        lock = f"import-ep-{episode_id}"
+        queued = await defer("import_episode", lock=lock, torrent_id=torrent_id, episode_id=episode_id)
+    else:
+        return
+    if queued is None:
+        async with SessionLocal() as session:
+            await session.execute(text("UPDATE procrastinate_jobs SET scheduled_at = now() WHERE queueing_lock = :lock AND status = 'todo'"),
+                                  {"lock": lock})
+            await session.commit()
+
+
+@proc_app.task(name="check_media", queue="media", retry=RETRY, pass_context=True)
+@announced
+async def check_media(context, episode_id: int) -> str | None:
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, episode_id)
+        if ep is None or ep.anime_episode_state_code != "checking":
+            return None
+        t = await pipeline.torrent_of(session, ep)
+        source = pipeline.source_of(t) if t else None
+        if source is None:
+            _remember_error(context, "media_unreadable")
+            raise RuntimeError("no video file to check")
+        release = await session.get(AnimeSeasonRelease, ep.anime_season_release_id)
+        state = await pipeline.check(session, ep, source, release.title)
+        await publish_episode(session, episode_id)
+        torrent_id = t.id
+    if state == "importing":
+        await queue_media("import_episode", episode_id, torrent_id)
+    elif state == "waiting_convert":
+        await queue_media("convert_episode", episode_id)
+    return state
+
+
+@proc_app.task(name="convert_episode", queue="convert", retry=CONVERT_RETRY, pass_context=True)
+@announced
+async def convert_episode(context, episode_id: int) -> str | None:
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, episode_id)
+        m = await pipeline.media_of(session, episode_id)
+        if ep is None or m is None or ep.anime_episode_state_code not in ("waiting_convert", "converting"):
+            return None
+        ep.anime_episode_state_code, m.error_reason_code, m.error_message = "converting", None, None
+        m.convert_progress, m.convert_step_code = 0, None
+        await session.commit()
+        await publish_episode(session, episode_id)
+        try:
+            found = await pipeline.run_convert(session, ep, m, lambda: publish_episode(session, episode_id))
+        except zhconvert.ZhconvertError as e:
+            last = context.job.attempts + 1 >= CONVERT_RETRY.max_attempts
+            await session.refresh(ep)
+            m.error_reason_code, m.error_message = e.code, e.message
+            m.convert_step_code = None
+            ep.anime_episode_state_code = "failed" if last else "waiting_convert"
+            await session.commit()
+            await publish_episode(session, episode_id)
+            _remember_error(context, e.code, status=e.status)
+            (log.error if last else log.warning)("ep %s: 繁化姬 unreachable (%s)%s", episode_id, e.status or e.message,
+                                                 ", gave up" if last else ", trying again")
+            raise
+        except convert.ConvertError as e:
+            await session.refresh(ep)
+            m.error_reason_code, m.error_message, m.convert_step_code = e.code, e.message, None
+            ep.anime_episode_state_code = "failed"
+            await session.commit()
+            await publish_episode(session, episode_id)
+            _remember_error(context, e.code, message=e.message)
+            log.error("ep %s: convert failed: %s", episode_id, e.message)
+            return "failed"
+        if found is None:
+            return None
+        await session.refresh(ep)
+        if ep.anime_episode_state_code != "converting":
+            return None
+        m.convert_step_code = None
+        ep.anime_episode_state_code = "importing" if checks.all_passed(found) else "needs_review"
+        await session.commit()
+        await publish_episode(session, episode_id)
+        t = await pipeline.torrent_of(session, ep)
+        state, torrent_id = ep.anime_episode_state_code, t.id if t else None
+    if state == "importing":
+        await queue_media("import_episode", episode_id, torrent_id)
+    return state
 
 
 # --- Jellyfin -------------------------------------------------------------------------
@@ -260,6 +376,10 @@ async def tick_aired(timestamp: int) -> int:
     return len(queued)
 
 
+# The download copy stays while these still read it.
+KEEP_DOWNLOAD = ("checking", "waiting_convert", "converting", "needs_review", "importing")
+
+
 @proc_app.periodic(cron="* * * * *", periodic_id="seeding")
 @proc_app.task(name="tick_seeding", queue="download", queueing_lock="tick_seeding")
 async def tick_seeding(timestamp: int) -> int:
@@ -273,7 +393,7 @@ async def tick_seeding(timestamp: int) -> int:
         for t in rows:
             release = await session.get(AnimeSeasonRelease, t.anime_season_release_id)
             ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_release_id == release.id))
-            if ep is not None and ep.anime_episode_state_code == "importing":
+            if ep is not None and ep.anime_episode_state_code in KEEP_DOWNLOAD:
                 continue
             status = engine.status(t.id)
             size = status.size_bytes if status and status.size_bytes else (release.size_bytes or 0)

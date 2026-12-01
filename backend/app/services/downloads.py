@@ -58,11 +58,11 @@ async def start_download(session: AsyncSession, episode: AnimeEpisode) -> Torren
     """One torrent for the episode's chosen release; a second call while it exists changes nothing."""
     release = await session.get(AnimeSeasonRelease, episode.anime_season_release_id)
     t = await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == release.id))
-    if t is not None and t.torrent_state_code == "seeding":  # the download copy is still here: import it again
+    if t is not None and t.torrent_state_code == "seeding":  # the download copy is still here: check and import it again
         from app import queue
-        episode.anime_episode_state_code = "importing"
+        episode.anime_episode_state_code = "checking"
         await session.commit()
-        await queue.defer("import_episode", torrent_id=t.id, lock=f"import-{t.id}")
+        await queue.queue_media("check_media", episode.id)
         return t
     if t is not None and t.torrent_state_code == "finished":  # seeding ended and the copy is gone: start over
         if engine.has(t.id):
@@ -151,15 +151,15 @@ async def _finished(torrent_id: int) -> None:
         t.progress = Decimal("1")
         t.seed_start_time = t.seed_start_time or now()
         ep = await episode_of_torrent(session, t)
-        needs_import = ep is not None and ep.anime_episode_state_code in ("downloading", "failed", "queued", "available")
-        if needs_import:
-            ep.anime_episode_state_code = "importing"
+        needs_check = ep is not None and ep.anime_episode_state_code in ("downloading", "failed", "queued", "available")
+        if needs_check:
+            ep.anime_episode_state_code = "checking"
         await session.commit()
         await publish_torrent(session, t)
         if ep is not None:
             await publish_episode(session, ep.id)
-    if needs_import:
-        await queue.defer("import_episode", torrent_id=torrent_id, lock=f"import-{torrent_id}")
+    if needs_check:
+        await queue.queue_media("check_media", ep.id)
 
 
 def on_resume_data(torrent_id: int, data: bytes) -> None:

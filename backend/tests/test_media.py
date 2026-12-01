@@ -89,3 +89,10 @@ def test_title_hint(title, hint):
 def test_frames_are_jpegs(mkv):
     shots = media.frames(mkv, [1.5, 4.0, 6.5])
     assert len(shots) == 3 and all(s[:2] == b"\xff\xd8" for s in shots)
+
+
+def test_the_length_is_the_videos_not_the_last_subtitle_lines(tmp_path):
+    from tests.media_helpers import SIMPLIFIED, make_video
+    from app.services import media
+    p = media.probe(make_video(tmp_path / "short.mkv", seconds=4, tracks=[("简体中文", "chi", SIMPLIFIED)]))
+    assert abs(p.duration - 4.0) < 0.2   # the last line ends at 7.4 s

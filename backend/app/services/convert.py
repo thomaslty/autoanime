@@ -10,12 +10,13 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 
 from app.config import get_settings
 from app.services import media, zhconvert
 
 log = logging.getLogger(__name__)
+live: dict[int, dict] = {}   # episode id → {fps, etaSeconds} while it encodes; not stored, only sent to the page
 
 
 class ConvertError(Exception):
@@ -44,11 +45,11 @@ def work_dir(name: str) -> Path:
     return d
 
 
-async def prepare_subtitle(video: Path, sub: SubtitleInput, work: Path, on_step: Callable[[str], None]) -> Path:
+async def prepare_subtitle(video: Path, sub: SubtitleInput, work: Path, on_step: Callable[[str], Awaitable[None]]) -> Path:
     """extract → zhconvert (Simplified only). Returns the .ass to burn in, Traditional, as `work/sub.ass`."""
     import asyncio
 
-    on_step("extract")
+    await on_step("extract")
     raw = work / "source.ass"
     if sub.track_index is not None:
         await asyncio.to_thread(media.extract_track, video, sub.track_index, raw)
@@ -64,7 +65,7 @@ async def prepare_subtitle(video: Path, sub: SubtitleInput, work: Path, on_step:
         raise ConvertError("no subtitle to burn in")
     text = raw.read_text(encoding="utf-8")
     if sub.language == "zh-Hans":
-        on_step("zhconvert")
+        await on_step("zhconvert")
         before = len(media.parse_ass(text))
         converted = await zhconvert.convert(text)
         if len(media.parse_ass(converted)) != before:

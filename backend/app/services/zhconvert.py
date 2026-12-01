@@ -15,7 +15,8 @@ class ZhconvertError(Exception):
     code = "zhconvert_unreachable"
 
     def __init__(self, status: int | None = None, message: str = ""):
-        super().__init__(message or f"zhconvert answered {status}")
+        self.message = message or f"zhconvert answered {status}"
+        super().__init__(self.message)
         self.status = status
 
 

@@ -1,0 +1,145 @@
+"""A finished download goes through check_media → (convert_episode → checks) → import_episode, with the real engine,
+real small videos, a local 繁化姬 and a local AI."""
+import asyncio
+from datetime import UTC, date, datetime
+
+import pytest
+from sqlalchemy import select
+
+from app import queue
+from app.api.shapes import load_seasons, episode_json
+from app.config import get_settings
+from app.db import SessionLocal
+from app.models import AnimeEpisode, AnimeEpisodeEvent, AnimeSeasonRelease
+from app.services import catalog, downloads, media, pipeline
+from app.services.tvdb import TvdbEpisode
+from tests import llm_server
+from tests.llm_server import LlmServer
+from tests.media_helpers import SIMPLIFIED, make_video
+from tests.torrent_helpers import Seeder, make_torrent
+from tests.zhconvert_server import ZhconvertServer
+
+SEES = {"seen": True, "traditional": True, "confidence": 0.92, "reason": "畫面下方有繁體字幕"}
+NOTHING = {"seen": False, "traditional": False, "confidence": 0.9, "reason": "3 張截圖都沒有字幕"}
+DONE = ("in_library", "needs_review", "failed", "waiting_convert")
+
+
+@pytest.fixture
+async def stack(tmp_path, monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "library_dir", tmp_path / "media")
+    monkeypatch.setattr(s, "downloads_dir", tmp_path / "downloads")
+    (tmp_path / "media").mkdir()
+    zh, ai = ZhconvertServer(), LlmServer(SEES)
+    monkeypatch.setattr(s, "zhconvert_url", zh.url)
+    llm_server.use(monkeypatch, ai)
+    seeders = []
+    await downloads.start(interface="127.0.0.1", dht=False, listen_port=0)
+    async with queue.proc_app.open_async():
+        yield {"tmp": tmp_path, "zh": zh, "ai": ai, "seeders": seeders}
+    await asyncio.to_thread(downloads.stop)
+    for x in seeders:
+        x.close()
+    zh.close()
+    ai.close()
+
+
+async def run_worker():
+    await queue.proc_app.run_worker_async(queues=queue.QUEUES, wait=False, install_signal_handlers=False, listen_notify=False)
+
+
+async def download(stack, title: str, video) -> int:
+    """Episode 1 of a test show gets `title` as its release, seeded with `video`, and downloads."""
+    torrent, info_hash = make_torrent(stack["tmp"] / "seed", title + video.suffix, content=video)
+    seeder = Seeder(torrent, stack["tmp"] / "seed")
+    stack["seeders"].append(seeder)
+    async with SessionLocal() as session:
+        anime = await catalog.ensure_anime(session, tmdb_id=999002, tvdb_id=999002, name_zh="測試動畫", name_original="テスト",
+                                           name_en="Test Anime", year=2026)
+        season = await catalog.ensure_season(session, anime, 1, [TvdbEpisode(1, 1, "The Beginning", date(2026, 10, 4))])
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.anime_season_id == season.id))
+        release = AnimeSeasonRelease(anime_season_id=season.id, anime_episode_id=ep.id, release_source_code="magnet", title=title,
+                                     info_hash=info_hash, magnet_uri=seeder.magnet(info_hash, "ep1"), published_time=datetime.now(UTC))
+        session.add(release)
+        await session.flush()
+        ep.anime_season_release_id, ep.anime_episode_state_code = release.id, "queued"
+        await session.commit()
+        await downloads.start_download(session, ep)
+        return ep.id
+
+
+async def settle(episode_id: int, until=DONE) -> AnimeEpisode:
+    for _ in range(240):
+        await run_worker()
+        async with SessionLocal() as session:
+            ep = await session.get(AnimeEpisode, episode_id)
+        if ep.anime_episode_state_code in until:
+            return ep
+        await asyncio.sleep(0.25)
+    raise AssertionError(f"episode stuck at {ep.anime_episode_state_code}")
+
+
+async def shown(episode_id: int) -> dict:
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, episode_id)
+        data = (await load_seasons(session, [ep.anime_season_id]))[ep.anime_season_id]
+        return episode_json(data, ep, False)
+
+
+async def test_a_hevc_file_with_a_simplified_track_lands_as_h264_mp4_after_three_checks(stack):
+    video = make_video(stack["tmp"] / "src.mkv", tracks=[("简体中文", "chi", SIMPLIFIED)])
+    ep = await settle(await download(stack, "[喵萌奶茶屋] 測試動畫 - 01 [1080p][简日内封]", video))
+    assert ep.anime_episode_state_code == "in_library" and ep.file_path.endswith(".mp4")
+    out = media.probe(ep.file_path)
+    assert (out.video_codec, out.pix_fmt, out.subtitles) == ("h264", "yuv420p", [])
+    j = (await shown(ep.id))["media"]
+    assert (j["plan"], j["subtitles"]["from"], j["subtitles"]["language"], j["converted"]) == ("convert_burn_in", "track", "zh-Hans", True)
+    assert {k: j["check"][k]["ok"] for k in ("traditional", "sync", "picture")} == {"traditional": True, "sync": True, "picture": True}
+    assert j["check"]["sync"]["offset"] == 0.0 and len(stack["zh"].calls) == 1
+    assert not list((stack["tmp"] / "downloads" / ".autoanime" / "work").iterdir())  # the converted copy is gone after the import
+
+
+async def test_an_h264_file_with_traditional_on_the_picture_goes_in_untouched(stack):
+    video = make_video(stack["tmp"] / "ani.mp4", seconds=3, codec="h264", ten_bit=False)
+    ep = await settle(await download(stack, "[ANi] 測試動畫 - 01 [1080P][Baha][WEB-DL][AAC AVC][CHT]", video))
+    assert ep.anime_episode_state_code == "in_library"
+    from pathlib import Path
+    assert Path(ep.file_path).read_bytes() == video.read_bytes()
+    j = (await shown(ep.id))["media"]
+    assert (j["plan"], j["subtitles"]["from"], j["check"]) == ("none", "burned_in", None)
+    assert stack["ai"].calls == [] and stack["zh"].calls == []
+
+
+async def test_a_raw_waits_for_you_and_keep_puts_it_in_as_it_is(stack):
+    stack["ai"].reply = NOTHING
+    video = make_video(stack["tmp"] / "raw.mp4", seconds=3, codec="h264", ten_bit=False)
+    ep = await settle(await download(stack, "[Ohys-Raws] Test Anime - 01 (BS11 1280x720 x264 AAC)", video))
+    assert ep.anime_episode_state_code == "needs_review"
+    j = await shown(ep.id)
+    assert (j["media"]["plan"], j["media"]["subtitles"]["from"], j["media"]["subtitles"]["decidedBy"]) == ("hold", "none", "llm")
+    assert j["media"]["subtitles"]["note"] == "3 張截圖都沒有字幕"
+    async with SessionLocal() as session:
+        row = await session.get(AnimeEpisode, ep.id)
+        assert await pipeline.keep(session, row)
+        torrent_id = (await pipeline.torrent_of(session, row)).id
+    await queue.queue_media("import_episode", ep.id, torrent_id)
+    ep = await settle(ep.id, ("in_library",))
+    async with SessionLocal() as session:
+        kinds = (await session.scalars(select(AnimeEpisodeEvent.anime_episode_event_type_code)
+                                       .where(AnimeEpisodeEvent.anime_episode_id == ep.id))).all()
+    assert "kept_as_is" in kinds and (await shown(ep.id))["media"]["kept"] is True
+
+
+async def test_zhconvert_down_waits_with_a_retry_time_and_retry_finishes_it(stack):
+    stack["zh"].answer = 503
+    video = make_video(stack["tmp"] / "src.mkv", seconds=4, tracks=[("简体中文", "chi", SIMPLIFIED)])
+    ep = await settle(await download(stack, "[喵萌奶茶屋] 測試動畫 - 01 [1080p][简日内封]", video))
+    j = await shown(ep.id)
+    assert ep.anime_episode_state_code == "waiting_convert"
+    assert j["media"]["error"]["code"] == "zhconvert_unreachable" and j["media"]["nextRetryAt"]
+    stack["zh"].answer = None
+    async with SessionLocal() as session:
+        assert await pipeline.retry(session, await session.get(AnimeEpisode, ep.id)) == "convert_episode"
+    await queue.queue_media("convert_episode", ep.id)
+    ep = await settle(ep.id, ("in_library", "needs_review", "failed"))
+    assert ep.anime_episode_state_code == "in_library"

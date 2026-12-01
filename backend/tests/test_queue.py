@@ -14,6 +14,7 @@ from app.services.engine import engine
 from app.services.tvdb import TvdbEpisode
 from tests.feed_server import FeedServer, rss
 from tests.jellyfin_server import ANIME, KEY, JellyfinServer
+from tests.media_helpers import make_video
 from tests.torrent_helpers import Seeder, make_torrent
 
 TITLE = "[ANi]  測試動畫 - 01 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]"
@@ -25,7 +26,10 @@ async def stack(tmp_path, monkeypatch):
     monkeypatch.setattr(s, "library_dir", tmp_path / "media")
     monkeypatch.setattr(s, "downloads_dir", tmp_path / "downloads")
     (tmp_path / "media").mkdir()
-    torrent, info_hash = make_torrent(tmp_path / "seed", TITLE.strip() + ".mp4")
+    monkeypatch.setattr(s, "llm_base_url", "")  # the AI is off: an ANi [CHT] H.264 file needs no look
+    # a real H.264 8-bit file: the [CHT] title says its Traditional subtitles are on the picture, so it goes straight in
+    video = make_video(tmp_path / "ani.mp4", seconds=3, codec="h264", ten_bit=False)
+    torrent, info_hash = make_torrent(tmp_path / "seed", TITLE.strip() + ".mp4", content=video)
     seeder = Seeder(torrent, tmp_path / "seed")
     feeds = FeedServer()
     feeds.feeds["/rss.xml"] = rss([(TITLE, seeder.magnet(info_hash, "ep1"))])
@@ -161,7 +165,7 @@ async def test_an_import_never_copies_into_an_empty_library_while_the_database_h
         await run_worker()
         async with SessionLocal() as session:
             ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
-        if ep.anime_episode_state_code not in ("wanted", "queued", "downloading"):
+        if ep.anime_episode_state_code not in ("wanted", "queued", "downloading", "checking"):
             break
         await asyncio.sleep(0.25)
     assert ep.anime_episode_state_code == "importing"
@@ -220,7 +224,7 @@ async def test_an_aired_episode_with_a_release_downloads_in_auto_mode(stack):
     assert [j.task_kwargs["episode_id"] for j in jobs] == [ep2_id]
 
 
-async def test_download_again_on_a_removed_episode_whose_torrent_still_seeds_imports_the_copy(stack):
+async def test_download_again_on_a_removed_episode_whose_torrent_still_seeds_checks_the_copy_again(stack):
     link_id, _ = await show(stack.url("/rss.xml"))
     async with SessionLocal() as session:
         link = await session.get(AnimeSeasonLink, link_id)
@@ -234,10 +238,10 @@ async def test_download_again_on_a_removed_episode_whose_torrent_still_seeds_imp
         ep.anime_season_release_id, ep.anime_episode_state_code = seeding.id, "removed"
         await session.commit()
         await downloads.start_download(session, ep)
-        assert ep.anime_episode_state_code == "importing"
-        torrent_id = t.id
-    jobs = list(await queue.proc_app.job_manager.list_jobs_async(task="import_episode"))
-    assert [j.task_kwargs["torrent_id"] for j in jobs] == [torrent_id]
+        assert ep.anime_episode_state_code == "checking"
+        episode_id = ep.id
+    jobs = list(await queue.proc_app.job_manager.list_jobs_async(task="check_media"))
+    assert [j.task_kwargs["episode_id"] for j in jobs] == [episode_id]
 
 
 async def test_download_again_after_seeding_ended_starts_a_fresh_torrent(stack):

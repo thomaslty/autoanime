@@ -22,7 +22,11 @@ def mkv(tmp_path_factory):
 
 async def test_a_simplified_track_is_converted_by_zhconvert_and_burned_into_an_h264_mp4(mkv, zh, tmp_path):
     steps = []
-    ass = await convert.prepare_subtitle(mkv, convert.SubtitleInput("zh-Hans", track_index=2), tmp_path, steps.append)
+
+    async def note(step):
+        steps.append(step)
+
+    ass = await convert.prepare_subtitle(mkv, convert.SubtitleInput("zh-Hans", track_index=2), tmp_path, note)
     assert steps == ["extract", "zhconvert"]
     assert [l.text for l in media.read_subtitle_file(ass)][:2] == TRADITIONAL[:2]
     progress = []
@@ -53,8 +57,12 @@ def test_a_broken_video_fails_with_ffmpegs_last_line(tmp_path):
     assert e.value.code == "convert_failed" and e.value.message
 
 
+async def nothing(step):
+    pass
+
+
 async def test_zhconvert_down_stops_the_convert_with_its_code(mkv, zh, tmp_path):
     zh.answer = 503
     with pytest.raises(Exception) as e:
-        await convert.prepare_subtitle(mkv, convert.SubtitleInput("zh-Hans", track_index=2), tmp_path, lambda s: None)
+        await convert.prepare_subtitle(mkv, convert.SubtitleInput("zh-Hans", track_index=2), tmp_path, nothing)
     assert getattr(e.value, "code", None) == "zhconvert_unreachable"
