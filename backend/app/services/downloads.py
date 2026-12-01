@@ -52,10 +52,10 @@ async def publish_torrent(session: AsyncSession, t: Torrent) -> None:
 
 
 def add_request(t: Torrent, release: AnimeSeasonRelease, reading: bool = False) -> AddRequest:
-    """`reading`: a collection still being read fetches only its heads."""
-    from app.services.collections import head_plan
+    """`reading`: a collection still being read fetches only the parts it reads (the start and the middle of each episode)."""
+    from app.services.collections import read_plan
     return AddRequest(torrent_id=t.id, save_path=t.save_path, magnet=release.magnet_uri, torrent_file=release.torrent_file,
-                      fastresume=t.fastresume, paused=t.torrent_state_code == "paused", heads_of=head_plan if reading else None)
+                      fastresume=t.fastresume, paused=t.torrent_state_code == "paused", parts_of=read_plan if reading else None)
 
 
 async def start_download(session: AsyncSession, episode: AnimeEpisode) -> Torrent:
@@ -159,7 +159,7 @@ async def _finished(torrent_id: int) -> None:
             return
         c = await session.scalar(select(Collection).where(Collection.anime_season_release_id == t.anime_season_release_id))
         if c is not None:
-            # a collection: the heads it read are not a finished download; each picked file reports on its own
+            # a collection: the parts it read are not a finished download; each picked file reports on its own
             if c.collection_state_code == "downloading":
                 c.collection_state_code = "processing"
             if c.collection_state_code in ("reading", "analysing", "ready"):

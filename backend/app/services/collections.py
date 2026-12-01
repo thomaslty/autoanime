@@ -2,8 +2,9 @@
 
   add      the link → its title, hash and file list; the show (a TMDB or Bangumi id, or the pack's season) and season;
            an `anime_season_release` (source collection) and a `collection` row, reading
-  read     the `read_collection` job: peers (the metadata) → probe (the first 16 MB of every episode file, subtitle
-           archives whole) → ai (which files are episodes, the season) → each file's subtitle options and a suggestion
+  read     the `read_collection` job: peers (the metadata) → probe (the start and 16 MB from the middle of every episode
+           file, subtitle archives whole) → ai (which files are episodes, the season) → each file's subtitle options and
+           a suggestion
   start    only the picked files (and the subtitle archive they use) download; each finished file goes through
            check_media → convert → checks → import like a weekly episode
 """
@@ -38,7 +39,9 @@ from app.services.engine import AddRequest, engine
 
 log = logging.getLogger("app.collection")
 
-HEAD_BYTES = 16 * 1024 * 1024
+HEADER_BYTES = 4 * 1024 * 1024    # the start of an episode file: its track list (and an mp4's index when it sits in front)
+MIDDLE_BYTES = 16 * 1024 * 1024   # and this much from its middle, where the language is judged: a group can sing the
+                                  # opening in Simplified and subtitle the episode itself in Traditional
 NO_PEERS_AFTER = 120          # seconds without metadata before the page says no peers (it keeps waiting)
 READ_FOR = 20 * 60            # seconds one read job waits before it hands its slot back and comes again
 VIDEO = {".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm", ".mov", ".wmv", ".flv", ".rmvb"}
@@ -110,11 +113,17 @@ def episode_number_of(name: str) -> int | None:
     return None
 
 
-def head_plan(files: list[tuple[int, str, int]]) -> tuple[dict[int, int], list[int]]:
-    """Read only this much: the first 16 MB of each episode file, subtitle archives and loose subtitle files whole."""
-    heads = {i: HEAD_BYTES for i, path, size in files if role_of(path, size) == "episode"}
+def parts_of_episode(size: int) -> list[tuple[int, int]]:
+    """The byte ranges a read takes of one episode file: its start, and MIDDLE_BYTES around its middle."""
+    start = max(0, size // 2 - MIDDLE_BYTES // 2)
+    return [(0, min(size, HEADER_BYTES)), (start, min(size, start + MIDDLE_BYTES))]
+
+
+def read_plan(files: list[tuple[int, str, int]]) -> tuple[dict[int, list[tuple[int, int]]], list[int]]:
+    """Read only this much: the start and the middle of each episode file, subtitle archives and loose subtitle files whole."""
+    parts = {i: parts_of_episode(size) for i, path, size in files if role_of(path, size) == "episode"}
     whole = [i for i, path, size in files if role_of(path, size) == "subtitles"]
-    return heads, whole
+    return parts, whole
 
 
 # --- add -----------------------------------------------------------------------------------------------------------
@@ -299,7 +308,7 @@ async def torrent_of(session: AsyncSession, c: Collection) -> Torrent | None:
 
 
 async def ensure_torrent(session: AsyncSession, c: Collection) -> Torrent:
-    """The collection's torrent, in the engine; while it is read only the heads come (head_plan)."""
+    """The collection's torrent, in the engine; while it is read only the parts it reads come (read_plan)."""
     release = await session.get(AnimeSeasonRelease, c.anime_season_release_id)
     t = await torrent_of(session, c)
     if t is None:
@@ -310,7 +319,7 @@ async def ensure_torrent(session: AsyncSession, c: Collection) -> Torrent:
     if engine.running and not engine.has(t.id):
         reading = c.collection_state_code == "reading"
         engine.add(AddRequest(torrent_id=t.id, save_path=t.save_path, magnet=release.magnet_uri, torrent_file=release.torrent_file,
-                              fastresume=t.fastresume, heads_of=head_plan if reading else None))
+                              fastresume=t.fastresume, parts_of=read_plan if reading else None))
     return t
 
 
@@ -326,21 +335,27 @@ class Option:
     sample: str | None = None
 
 
-def _head_lines(path: Path, index: int) -> list[media.Line]:
-    """A track's lines from a cut-off file: what ffmpeg read before the end is kept."""
-    r = media._run(["ffmpeg", "-v", "quiet", "-i", str(path), "-map", f"0:{index}", "-c:s", "ass", "-f", "ass", "pipe:1"], binary=True)
+def _sample_lines(path: Path, index: int) -> list[media.Line]:
+    """A track's lines from a file with only some parts on disk: what ffmpeg read around the gaps is kept, at the
+    episode's own times (-copyts: when fonts fill the start, the first packet sits in the middle part)."""
+    r = media._run(["ffmpeg", "-v", "quiet", "-copyts", "-i", str(path), "-map", f"0:{index}", "-c:s", "ass", "-f", "ass", "pipe:1"], binary=True)
     return media.parse_ass(media.decode(r.stdout or b""))
 
 
-def _copy_head(source: Path, dest: Path, size: int) -> Path:
+def _copy_parts(source: Path, dest: Path, parts: list[tuple[int, int]]) -> Path:
+    """The parts a read downloaded, each at its own place in a copy with gaps (taking no disk) that ends where the last
+    part ends: ffmpeg reads the track list at the start and finds the middle after the gap."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     with open(source, "rb") as fin, open(dest, "wb") as fout:
-        fout.write(fin.read(min(size, HEAD_BYTES)))
+        for a, b in parts:
+            fin.seek(a)
+            fout.seek(a)
+            fout.write(fin.read(b - a))
     return dest
 
 
 def _language_of_file(path: Path, lines: list[media.Line]) -> str:
-    lang = media.language_of(" ".join(l.text for l in lines))
+    lang = media.language_of_lines(lines)
     if lang != "other":
         return lang
     n = path.name.lower()
@@ -359,29 +374,31 @@ def probe_files(c_id: int, save_path: Path, files: list[CollectionFile]) -> dict
     for f in files:
         if f.collection_file_role_code == "episode":
             try:
-                head = _copy_head(save_path / f.path, work / "heads" / f"{f.file_index}{Path(f.path).suffix}", f.size_bytes)
-                p = media.probe(head)
+                parts = parts_of_episode(f.size_bytes)
+                sample = _copy_parts(save_path / f.path, work / "samples" / f"{f.file_index}{Path(f.path).suffix}", parts)
+                p = media.probe(sample)
             except (OSError, media.MediaError) as e:
                 log.warning("collection %s: %s unreadable: %s", c_id, f.path, getattr(e, "message", e))
-                out[f.id] = {"probe": None, "tracks": [], "head": None}
+                out[f.id] = {"probe": None, "tracks": [], "sample": None}
                 continue
             tracks = []
             for tr in p.subtitles:
                 if not tr.is_text:
                     continue
-                lines = _head_lines(head, tr.index)
+                lines = media.middle(_sample_lines(sample, tr.index), p.duration)
                 lang = media.language_of(" ".join(l.text for l in lines))
-                log.debug("collection %s: %s track #%d %s: %d lines → %s", c_id, Path(f.path).name, tr.index, tr.title or "", len(lines), lang)
+                log.debug("collection %s: %s track #%d %s: %d lines in the middle → %s", c_id, Path(f.path).name, tr.index,
+                          tr.title or "", len(lines), lang)
                 tracks.append(Option("track", lang, track=tr.index, title=tr.title or tr.language, format=tr.codec,
                                      sample=media.sample_line(lines)))
-            out[f.id] = {"probe": p, "tracks": tracks, "head": head}
+            out[f.id] = {"probe": p, "tracks": tracks, "sample": sample, "middle_from": parts[-1][0]}
         elif f.collection_file_role_code == "subtitles":
             src = save_path / f.path
             if Path(f.path).suffix.lower() in ARCHIVES:
                 dest = work / "subs" / str(f.file_index)
                 try:
                     inside = media.extract_archive(src, dest)
-                except Exception as e:  # a broken or unsupported archive (.rar) gives no options
+                except Exception as e:  # a broken archive, or one over the cap, gives no options
                     log.warning("collection %s: %s: %s", c_id, f.path, e)
                     continue
                 entries = [(p, str(p.relative_to(dest))) for p in inside if p.suffix.lower() in SUBS]
@@ -402,8 +419,8 @@ def probe_files(c_id: int, save_path: Path, files: list[CollectionFile]) -> dict
 
 
 def fill_from_other_episodes(found: dict) -> None:
-    """A track whose first 16 MB hold too few lines to tell its language takes the language of the same track (number and
-    title) in another episode of the pack, where its head had enough lines: a pack keeps one track layout."""
+    """A track whose middle part holds too few lines to tell its language takes the language of the same track (number
+    and title) in another episode of the pack, where its middle had enough lines: a pack keeps one track layout."""
     tracks = [o for key, info in found.items() if key != "subs" for o in info["tracks"]]
     seen: dict[tuple, Counter] = {}
     for o in tracks:
@@ -452,8 +469,8 @@ async def read(session: AsyncSession, c: Collection, publish=None) -> str:
         await session.refresh(c, ["files"])
         log.info("collection %s: read: %d files, %d episodes", c.id, len(listed), sum(f.collection_file_role_code == "episode" for f in c.files))
         await say()
-    heads, whole = head_plan(listed)
-    pieces = engine.fetch_heads(t.id, heads, whole)
+    parts, whole = read_plan(listed)
+    pieces = engine.fetch_parts(t.id, parts, whole)
     while not engine.have_pieces(t.id, pieces):
         if asyncio.get_running_loop().time() - started > READ_FOR:
             return "waiting"
@@ -533,11 +550,11 @@ async def _decide(session: AsyncSession, c: Collection, found: dict) -> None:
             continue
         picture = rows[-1]
         f.suggested_collection_file_subtitle_id = picture.id
-        if ai and info.get("head") is not None and picture_verdict is None:
-            # the head is the file's first HEAD_BYTES only: the frames come from the part of the episode it holds
-            held = p.duration * min(1.0, HEAD_BYTES / f.size_bytes) if p and p.duration and f.size_bytes else 90
-            jpegs = await asyncio.to_thread(media.frames, info["head"], [held * 0.3, held * 0.5, held * 0.7])
-            if jpegs:   # no frame read: the next file's head is tried
+        if ai and info.get("sample") is not None and picture_verdict is None:
+            # only the start and the middle of the file are on disk: the frames come from the middle part
+            at = await asyncio.to_thread(media.frame_times_after, info["sample"], info["middle_from"])
+            jpegs = await asyncio.to_thread(media.frames, info["sample"], at, real_times=True) if at else []
+            if jpegs:   # no frame read: the next file's middle is tried
                 picture_verdict = await llm.frames_show_subtitles(jpegs) or False
         if picture_verdict and picture_verdict.seen:
             # the AI saw subtitles on the picture: Traditional ones go straight in, Simplified ones wait for you

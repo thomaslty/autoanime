@@ -3,7 +3,7 @@ import pytest
 from app.services import checks, media
 from tests import llm_server
 from tests.llm_server import LlmServer
-from tests.media_helpers import SIMPLIFIED, SPEECH, TRADITIONAL, make_video, write_ass
+from tests.media_helpers import LAZY_LINES, LAZY_SPEECH, SIMPLIFIED, SPEECH, TRADITIONAL, ass_text, make_video, write_ass
 
 
 def lines_at(late: float = 0.0, texts=TRADITIONAL):
@@ -39,6 +39,11 @@ async def test_in_sync_reads_the_audio_and_hands_it_back_for_the_other_options(m
     other = media.read_subtitle_file(write_ass(tmp_path / "late.ass", TRADITIONAL, late=1.5))
     measured = checks.measure_options(loud, {"7": other, "8": lines_at()})
     assert measured["7"][0] == pytest.approx(1.5, abs=0.11) and measured["8"] == (0.0, 1.0)
+
+
+def test_a_simplified_opening_does_not_fail_the_traditional_check():
+    lines = media.parse_ass(ass_text(LAZY_LINES, speech=LAZY_SPEECH))
+    assert checks.traditional(lines, 60).passed is True
 
 
 def test_simplified_text_fails_the_traditional_check():

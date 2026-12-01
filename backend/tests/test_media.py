@@ -4,8 +4,8 @@ import zipfile
 import pytest
 
 from app.services import media
-from tests.media_helpers import (SIMPLIFIED, TRADITIONAL, ass_text, make_rar, make_rar4, make_rar5_with_stream, make_video,
-                                 write_ass)
+from tests.media_helpers import (LAZY_LINES, LAZY_SPEECH, SIMPLIFIED, TRADITIONAL, ass_text, make_rar, make_rar4,
+                                 make_rar5_with_stream, make_video, write_ass)
 
 
 @pytest.fixture(scope="module")
@@ -209,3 +209,27 @@ def test_the_length_is_the_videos_not_the_last_subtitle_lines(tmp_path):
     from app.services import media
     p = media.probe(make_video(tmp_path / "short.mkv", seconds=4, tracks=[("简体中文", "chi", SIMPLIFIED)]))
     assert abs(p.duration - 4.0) < 0.2   # the last line ends at 7.4 s
+
+
+def test_a_simplified_opening_does_not_make_a_traditional_track_simplified(tmp_path):
+    video = make_video(tmp_path / "lazy.mkv", seconds=60, codec="h264", ten_bit=False, tracks=[("繁體中文", "chi", LAZY_LINES)],
+                       speech=LAZY_SPEECH)
+    lines = media.track_lines(video, 2)
+    assert media.language_of(" ".join(l.text for l in lines)) == "zh-Hans"   # the whole track, opening included
+    assert media.language_of_lines(lines, media.probe(video).duration) == "zh-Hant"
+
+
+@pytest.mark.parametrize("font_bytes", [0, 1_000_000])   # fonts in front fill the start: no video before the middle
+def test_frames_for_a_read_come_from_the_middle_part_on_disk(tmp_path, font_bytes):
+    whole = make_video(tmp_path / "ep.mkv", seconds=60, codec="h264", ten_bit=False, font_bytes=font_bytes)
+    size = whole.stat().st_size
+    a, b = size // 2 - size // 8, size // 2 + size // 8
+    sample = tmp_path / "sample.mkv"   # the start and the middle part, at their own places; nothing else came
+    with open(whole, "rb") as fin, open(sample, "wb") as fout:
+        fout.write(fin.read(64 * 1024))
+        fin.seek(a)
+        fout.seek(a)
+        fout.write(fin.read(b - a))
+    at = media.frame_times_after(sample, a)
+    assert len(at) == 3 and 15 < at[0] < at[1] < at[2] < 45
+    assert media.frames(sample, at, real_times=True) == media.frames(whole, at, real_times=True) != []

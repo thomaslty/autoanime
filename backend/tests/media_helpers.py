@@ -7,6 +7,10 @@ SIMPLIFIED = ["这一战，由我来结束。", "规则很简单，活下来就�
 TRADITIONAL = ["這一戰，由我來結束。", "規則很簡單，活下來就行。", "這就是魔法嗎？我們一起走吧。"]
 # Where the tone sounds, in seconds: the "speech" the in-sync check hears.
 SPEECH = [(1.0, 2.2), (3.6, 4.8), (6.2, 7.4)]
+# A lazy group's 60 s episode: the opening sung in Simplified (30 lines in its first 13 s), the episode itself in
+# Traditional (13 lines from 20 s to the end). All of it counted together reads as Simplified.
+LAZY_SPEECH = [(1.0 + i * 0.4, 1.3 + i * 0.4) for i in range(30)] + [(20.0 + i * 3, 21.5 + i * 3) for i in range(13)]
+LAZY_LINES = [SIMPLIFIED[i % 3] for i in range(30)] + [TRADITIONAL[i % 3] for i in range(13)]
 
 ASS_HEAD = """[Script Info]
 ScriptType: v4.00+
@@ -33,22 +37,25 @@ def ass_text(lines: list[str], late: float = 0.0, speech=SPEECH) -> str:
     return ASS_HEAD + body
 
 
-def write_ass(path: Path, lines: list[str], late: float = 0.0) -> Path:
-    path.write_text(ass_text(lines, late), encoding="utf-8")
+def write_ass(path: Path, lines: list[str], late: float = 0.0, speech=SPEECH) -> Path:
+    path.write_text(ass_text(lines, late, speech), encoding="utf-8")
     return path
 
 
 def make_video(path: Path, *, seconds: float = 8.5, codec: str = "hevc", ten_bit: bool = True,
-               tracks: list[tuple[str, str, list[str]]] = (), late: float = 0.0, audio: str = "aac") -> Path:
-    """tracks: (title, language tag, lines) per subtitle track, in order (#2, #3, … after video #0 and audio #1)."""
+               tracks: list[tuple[str, str, list[str]]] = (), late: float = 0.0, audio: str = "aac", speech=SPEECH,
+               font_bytes: int = 0) -> Path:
+    """tracks: (title, language tag, lines) per subtitle track, in order (#2, #3, … after video #0 and audio #1), each
+    line on the `speech` times where the tone sounds. font_bytes: a font of that size attached, which an mkv keeps in
+    front of the video, as fan-sub packs do."""
     work = path.parent
-    tone = "+".join(f"between(t\\,{a}\\,{b})" for a, b in SPEECH)
+    tone = "+".join(f"between(t\\,{a}\\,{b})" for a, b in speech)
     cmd = ["ffmpeg", "-v", "error", "-y",
            "-f", "lavfi", "-i", f"testsrc2=size=320x240:rate=24:duration={seconds}",
            "-f", "lavfi", "-i", f"aevalsrc=0.5*sin(2*PI*1000*t)*({tone})+0.01*(random(0)-0.5):s=48000:d={seconds}"]
     subs = []
     for i, (_, _, lines) in enumerate(tracks):
-        subs.append(write_ass(work / f".{path.stem}.{i}.ass", lines, late))
+        subs.append(write_ass(work / f".{path.stem}.{i}.ass", lines, late, speech))
         cmd += ["-i", str(subs[-1])]
     cmd += ["-map", "0:v", "-map", "1:a"] + [x for i in range(len(tracks)) for x in ("-map", f"{i + 2}:s")]
     if codec == "hevc":
@@ -61,6 +68,12 @@ def make_video(path: Path, *, seconds: float = 8.5, codec: str = "hevc", ten_bit
         cmd += [f"-metadata:s:s:{i}", f"title={title}", f"-metadata:s:s:{i}", f"language={lang}"]
     if tracks:
         cmd += ["-c:s", "ass"]
+    if font_bytes:
+        import os
+        font = work / f".{path.stem}.ttf"
+        font.write_bytes(os.urandom(font_bytes))
+        subs.append(font)
+        cmd += ["-attach", str(font), "-metadata:s:t", "mimetype=application/x-truetype-font"]
     cmd.append(str(path))
     subprocess.run(cmd, check=True)
     for s in subs:

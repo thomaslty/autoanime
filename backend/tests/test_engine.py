@@ -123,23 +123,27 @@ def test_only_the_files_with_a_priority_are_written_and_each_one_reports_when_do
         e.stop()
 
 
-def test_a_magnet_being_read_fetches_only_the_head_of_each_episode_into_the_file_itself(folder, tmp_path):
+def test_a_magnet_being_read_fetches_only_the_start_and_the_middle_of_each_episode_into_the_file_itself(folder, tmp_path):
     torrent, info_hash, seeder, root = folder
     e = start_engine()
+    MB, KB = 1024 * 1024, 1024
 
-    def heads(files):
-        return ({i: 200 * 1024 for i, p, _ in files if p.endswith(".mkv")}, [i for i, p, _ in files if p.endswith(".zip")])
+    def parts(files):
+        return ({i: [(0, 128 * KB), (MB // 2 - 64 * KB, MB // 2 + 64 * KB)] for i, p, _ in files if p.endswith(".mkv")},
+                [i for i, p, _ in files if p.endswith(".zip")])
 
     try:
-        e.add(AddRequest(torrent_id=10, save_path=str(tmp_path / "dl"), magnet=seeder.magnet(info_hash, "pack"), heads_of=heads))
+        e.add(AddRequest(torrent_id=10, save_path=str(tmp_path / "dl"), magnet=seeder.magnet(info_hash, "pack"), parts_of=parts))
         assert wait_for(lambda: e.has_metadata(10))
-        h, w = heads(e.file_list(10))
-        pieces = e.fetch_heads(10, h, w)
+        p, w = parts(e.file_list(10))
+        pieces = e.fetch_parts(10, p, w)
         assert wait_for(lambda: e.have_pieces(10, pieces))
         for name in ("01.mkv", "02.mkv"):
-            got = (tmp_path / "dl" / "Pack" / name).read_bytes()
-            assert got[:200 * 1024] == (root / name).read_bytes()[:200 * 1024]
-            assert got[512 * 1024:] == b"\0" * len(got[512 * 1024:])   # the rest never came
+            got, real = (tmp_path / "dl" / "Pack" / name).read_bytes(), (root / name).read_bytes()
+            assert got[:128 * KB] == real[:128 * KB]
+            assert got[MB // 2 - 64 * KB:MB // 2 + 64 * KB] == real[MB // 2 - 64 * KB:MB // 2 + 64 * KB]
+            between = got[256 * KB:MB // 2 - 128 * KB]
+            assert between == b"\0" * len(between)   # the part between never came
         assert (tmp_path / "dl" / "Pack/Subs.zip").read_bytes() == (root / "Subs.zip").read_bytes()
     finally:
         e.stop()

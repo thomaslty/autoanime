@@ -429,7 +429,7 @@ class CollectionFile(Base):
     # NULL: follow the quick setting or the suggestion.
     chosen_collection_file_subtitle_id: Mapped[int | None] = mapped_column(
         ForeignKey("collection_file_subtitle.id", ondelete="SET NULL", use_alter=True, name="fk_collection_file_chosen_subtitle"))
-    video_codec: Mapped[str | None] = mapped_column(Text)  # ffprobe's codec name, read from the file's first 16 MB
+    video_codec: Mapped[str | None] = mapped_column(Text)  # ffprobe's codec name, read from the start and the middle of the file
     video_bit_depth: Mapped[int | None] = mapped_column(Integer)
     audio_codec: Mapped[str | None] = mapped_column(Text)
     collection_file_state_code: Mapped[str] = mapped_column(ForeignKey("collection_file_state.code"))

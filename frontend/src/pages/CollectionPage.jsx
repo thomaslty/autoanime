@@ -309,7 +309,7 @@ function ShowCard({ c }) {
 
 function FoundCard({ c }) {
   const { t } = useT()
-  // null when the first 16 MB could not be read, like an .mp4 whose index sits at the end: read once it is downloaded
+  // null when the start and the middle could not be read, like an .mp4 whose index sits at the end: read once it is downloaded
   const needsVideo = !!c.video && !(c.video.codec === "h264" && c.video.bitDepth === 8)
   const rows = [
     {

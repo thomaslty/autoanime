@@ -201,6 +201,18 @@ def language_of(text: str) -> str:
     return "other"
 
 
+def middle(lines: list[Line], duration: float | None = None) -> list[Line]:
+    """The lines that start in the middle half of the episode (25–75 % of its length, else of its last line): a group
+    can sing the opening in Simplified and subtitle the episode itself in Traditional, so the start never decides."""
+    end = duration or max((l.end for l in lines), default=0.0)
+    return [l for l in lines if end * 0.25 <= l.start <= end * 0.75]
+
+
+def language_of_lines(lines: list[Line], duration: float | None = None) -> str:
+    """Traditional or Simplified by the characters of the middle half of the episode."""
+    return language_of(" ".join(l.text for l in middle(lines, duration)))
+
+
 # --- what a release title says -------------------------------------------------------------------------------------
 
 def title_hint(title: str) -> tuple[str | None, str | None]:
@@ -234,14 +246,35 @@ def plan_for(video_codec: str, bit_depth: int, subtitle_source: str | None, subt
 
 # --- frames for the AI ---------------------------------------------------------------------------------------------
 
-def frames(path: Path | str, at_seconds: list[float], width: int = 960) -> list[bytes]:
+def frames(path: Path | str, at_seconds: list[float], width: int = 960, real_times: bool = False) -> list[bytes]:
+    """real_times: the times are the episode's own (a read's copy, whose first video may sit in the middle part when
+    fonts fill its start), not counted from the file's first packet."""
     out = []
     for t in at_seconds:
-        r = _run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(path), "-frames:v", "1",
+        r = _run(["ffmpeg", "-v", "error", *(["-seek_timestamp", "1"] if real_times else []), "-ss", f"{max(0.0, t):.2f}",
+                  "-i", str(path), "-frames:v", "1",
                   "-vf", f"scale={width}:-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"], timeout=60, binary=True)
         if r.returncode == 0 and r.stdout:
             out.append(r.stdout)
     return out
+
+
+def frame_times_after(path: Path | str, start_byte: int) -> list[float]:
+    """3 times whose frames are inside the file's bytes from `start_byte` on (the middle part a read downloaded, in a
+    file where nothing before it came but the start): 30 / 50 / 70 % between the first keyframe there and its last
+    packet, so each frame decodes from a keyframe on disk."""
+    r = _run(["ffprobe", "-v", "quiet", "-select_streams", "v:0", "-show_entries", "packet=pts_time,pos,flags",
+              "-of", "csv=p=0", str(path)], timeout=120)
+    inside = []
+    for row in (r.stdout or "").split():
+        t, pos, flags = (row.split(",") + ["", "", ""])[:3]
+        if pos.isdigit() and int(pos) >= start_byte and re.fullmatch(r"[\d.]+", t):
+            inside.append((float(t), "K" in flags))
+    first_key = next((t for t, key in inside if key), None)
+    if first_key is None:
+        return []
+    last = max(t for t, _ in inside)
+    return [first_key + (last - first_key) * x for x in (0.3, 0.5, 0.7)] if last > first_key else []
 
 
 # --- archives ------------------------------------------------------------------------------------------------------

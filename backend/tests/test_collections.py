@@ -9,9 +9,9 @@ from sqlalchemy import select
 from app import queue
 from app.db import SessionLocal
 from app.models import AnimeEpisode, Collection, CollectionFile
-from app.services import catalog, collections, dmhy
+from app.services import catalog, collections, dmhy, media
 from app.services.tvdb import TvdbEpisode
-from tests.media_helpers import SIMPLIFIED, TRADITIONAL, make_pack
+from tests.media_helpers import LAZY_LINES, LAZY_SPEECH, SIMPLIFIED, TRADITIONAL, make_pack, make_video
 from tests.test_pipeline import NOTHING, SEES, run_worker, stack  # noqa: F401  (the same engine, 繁化姬 and AI)
 from tests.torrent_helpers import Seeder, make_folder_torrent
 
@@ -43,13 +43,13 @@ def test_what_each_file_is_and_its_episode():
 
 
 def test_a_track_too_short_to_tell_takes_its_language_from_the_same_track_in_another_episode():
-    # 死亡遊戯で飯を食う BD: ep 1's first 16 MB hold no line of SweetSub's tracks (20 tracks, FLAC); ep 3's do
-    def head(*tracks):
+    # 死亡遊戯で飯を食う BD: ep 1's part read holds no line of SweetSub's tracks (20 tracks, FLAC); ep 3's does
+    def read(*tracks):
         return {"tracks": [collections.Option("track", lang, track=n, title=title) for n, title, lang in tracks]}
     found = {"subs": [],
-             1: head((2, "Himejoshi · NF", "other"), (3, "SweetSub", "other"), (4, "SweetSub", "other"), (5, "English", "other")),
-             3: head((2, "Himejoshi · NF", "other"), (3, "SweetSub", "zh-Hans"), (4, "SweetSub", "zh-Hant"), (5, "English", "other")),
-             4: {"probe": None, "tracks": [], "head": None}}
+             1: read((2, "Himejoshi · NF", "other"), (3, "SweetSub", "other"), (4, "SweetSub", "other"), (5, "English", "other")),
+             3: read((2, "Himejoshi · NF", "other"), (3, "SweetSub", "zh-Hans"), (4, "SweetSub", "zh-Hant"), (5, "English", "other")),
+             4: {"probe": None, "tracks": [], "sample": None}}
     collections.fill_from_other_episodes(found)
     assert [o.language for o in found[1]["tracks"]] == ["other", "zh-Hans", "zh-Hant", "other"]
 
@@ -123,10 +123,44 @@ async def test_with_the_ai_off_a_burned_in_only_pack_waits_for_you(stack, tmp_pa
         assert e.value.code == "collection_subtitles_unpicked"
 
 
-async def test_with_the_ai_on_the_picture_frames_come_from_inside_each_files_first_16_mb(stack, tmp_path, monkeypatch):
-    # a 10 s file whose head holds about its first 3 s, like the first minute of a 24-minute episode
-    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=10, codec="h264", ten_bit=False)
-    monkeypatch.setattr(collections, "HEAD_BYTES", next(root.glob("*.mkv")).stat().st_size // 3)
+def small_parts(monkeypatch, root: Path) -> None:
+    """A read of the small test files the way a read of a 24-minute episode goes: a little of the start, and a quarter
+    of the file from its middle."""
+    monkeypatch.setattr(collections, "HEADER_BYTES", 64 * 1024)
+    monkeypatch.setattr(collections, "MIDDLE_BYTES", next(root.glob("*.mkv")).stat().st_size // 4)
+
+
+def test_a_read_fetches_the_start_and_the_middle_of_each_episode():
+    MB = 1024 * 1024
+    parts, whole = collections.read_plan([(0, "S/[G] Show - 01 [1080p].mkv", 1200 * MB), (1, "S/Subs.zip", MB),
+                                          (2, "S/[G] Show - 02 [1080p].mkv", 10 * MB)])
+    assert parts == {0: [(0, 4 * MB), (592 * MB, 608 * MB)], 2: [(0, 4 * MB), (0, 10 * MB)]}
+    assert whole == [1]
+
+
+def test_a_read_keeps_the_real_times_of_the_middle_lines_when_fonts_fill_the_start(tmp_path, monkeypatch):
+    # fan-sub mkvs keep their fonts in front: the start holds no video, and ffmpeg would count time from the middle
+    whole = make_video(tmp_path / "ep.mkv", seconds=60, codec="h264", ten_bit=False, tracks=[("繁體中文", "chi", LAZY_LINES)],
+                       speech=LAZY_SPEECH, font_bytes=1_000_000)
+    monkeypatch.setattr(collections, "HEADER_BYTES", 64 * 1024)
+    monkeypatch.setattr(collections, "MIDDLE_BYTES", whole.stat().st_size // 4)
+    sample = collections._copy_parts(whole, tmp_path / "sample.mkv", collections.parts_of_episode(whole.stat().st_size))
+    lines = collections._sample_lines(sample, 2)
+    assert lines and all(15 <= l.start <= 45 for l in lines)
+    assert media.language_of_lines(lines, 60) == "zh-Hant"
+
+
+async def test_a_pack_that_sings_its_opening_in_simplified_is_read_as_traditional_from_the_middle(stack, tmp_path, monkeypatch):
+    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=60, codec="h264", ten_bit=False,
+                     tracks=[("繁體中文", "chi", LAZY_LINES)], speech=LAZY_SPEECH)
+    small_parts(monkeypatch, root)
+    cid, _ = await seeded_pack(stack, root, "[Test] 測試動畫 [01][繁日内封]", 1)
+    assert await plan(cid) == {1: ("track", "zh-Hant", 2, "code")}
+
+
+async def test_with_the_ai_on_the_picture_frames_come_from_the_middle_of_each_file(stack, tmp_path, monkeypatch):
+    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=60, codec="h264", ten_bit=False)
+    small_parts(monkeypatch, root)
     cid, _ = await seeded_pack(stack, root, "【喵萌奶茶屋】[測試動畫][01][1080p][繁日雙語]", 1)
     images = [sum(1 for m in c["messages"] for part in (m["content"] if isinstance(m["content"], list) else [])
                   if part.get("type") == "image_url") for c in stack["ai"].calls]

@@ -13,7 +13,8 @@ from app import queue
 from app.db import SessionLocal
 from app.models import AnimeEpisode, Collection, CollectionFile
 from app.services import collections, media
-from tests.media_helpers import SIMPLIFIED, TRADITIONAL, bottom_strip, difference, make_pack, make_video
+from tests.media_helpers import (LAZY_LINES, LAZY_SPEECH, SIMPLIFIED, TRADITIONAL, bottom_strip, difference, make_pack,
+                                 make_video)
 from tests.test_collections import seeded_pack
 from tests.test_pipeline import DONE, SEES, download, run_worker, settle, shown, stack  # noqa: F401
 
@@ -100,6 +101,18 @@ async def test_1c_a_pack_with_both_tracks_burns_in_the_traditional_one(stack, tm
         assert ep.anime_episode_state_code == "in_library", n
         assert_burned_in(next(root.glob(f"*- {n:02d} *.mkv")), ep.file_path)
         assert (await shown(ep.id))["media"]["subtitles"]["language"] == "zh-Hant"
+    assert stack["zh"].calls == []
+
+
+async def test_1d_a_traditional_track_whose_opening_is_simplified_is_burned_in_as_traditional(stack):
+    # a lazy group: the opening sung in Simplified, the episode in Traditional; the middle of the episode decides
+    video = make_video(stack["tmp"] / "lazy.mkv", seconds=60, codec="h264", ten_bit=False, tracks=[("繁體中文", "chi", LAZY_LINES)],
+                       speech=LAZY_SPEECH)
+    ep = await settle(await download(stack, "[Group] 測試動畫 - 01 [1080p][繁日内封]", video))
+    assert ep.anime_episode_state_code == "in_library"
+    j = await shown(ep.id)
+    assert (j["media"]["plan"], j["media"]["subtitles"]["from"], j["media"]["subtitles"]["language"]) == ("burn_in", "track", "zh-Hant")
+    assert checks_of(j)["traditional"] is True
     assert stack["zh"].calls == []
 
 

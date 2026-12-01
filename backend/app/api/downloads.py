@@ -22,7 +22,7 @@ async def torrent_rows(session: AsyncSession, ids: list[int] | None = None) -> l
             .join(Anime, Anime.id == AnimeSeason.anime_id).order_by(Torrent.created_time.desc()))
     if ids:
         stmt = stmt.where(Torrent.id.in_(ids))
-    # a collection's torrent shows once it is started; while it is read only its heads come
+    # a collection's torrent shows once it is started; while it is read only the parts it reads come
     stmt = stmt.add_columns(Collection).outerjoin(Collection, Collection.anime_season_release_id == AnimeSeasonRelease.id)
     rows = [r for r in (await session.execute(stmt)).all()
             if r[5] is None or r[5].collection_state_code not in ("reading", "analysing", "ready")]

@@ -76,13 +76,13 @@ def source_of(t: Torrent) -> Path | None:
 # --- which subtitles -----------------------------------------------------------------------------------------------
 
 def _tracks(path: Path, probe: media.Probe) -> list[tuple[media.SubtitleTrack, str, int]]:
-    """(track, language by the characters, line count) of every text subtitle track. Blocking."""
+    """(track, language by the characters of the episode's middle half, line count) of every text subtitle track. Blocking."""
     out = []
     for tr in probe.subtitles:
         if not tr.is_text:
             continue
         lines = media.track_lines(path, tr.index)
-        lang = media.language_of(" ".join(l.text for l in lines))
+        lang = media.language_of_lines(lines, probe.duration)
         log.debug("track #%d %s (%s): %d lines → %s", tr.index, tr.title or "", tr.language or "", len(lines), lang)
         out.append((tr, lang, len(lines)))
     return out
@@ -234,7 +234,7 @@ async def run_checks(session: AsyncSession, video: Path, m: AnimeEpisodeMedia, l
                      duration: float | None) -> list[checks.Check]:
     if m.media_plan_code in BURNS:
         sync, loud = await checks.in_sync(video, lines or [])
-        found = [checks.traditional(lines or []), sync]
+        found = [checks.traditional(lines or [], duration), sync]
         if sync.passed is False and loud:
             from app.services import collections
             await collections.measure_others(session, m.anime_episode_id, loud)
