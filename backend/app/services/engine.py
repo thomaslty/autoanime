@@ -40,6 +40,13 @@ class AddRequest:
     torrent_file: bytes | None = None
     fastresume: bytes | None = None
     paused: bool = False
+    file_priorities: list[int] | None = None
+    # A collection being read: given the file list (index, path, size) once the metadata arrives, says which files to
+    # fetch the head of ({index: bytes}) and which whole ([index]); nothing else downloads. Applied in the engine's own
+    # thread the moment the metadata lands; until then the torrent is in upload mode, so no piece is asked for. Not all
+    # files at 0 instead: the torrent would count as finished as the metadata lands and drop its seeds, which
+    # libtorrent then waits about a minute to call again.
+    heads_of: Callable[[list[tuple[int, str, int]]], tuple[dict[int, int], list[int]]] | None = None
 
 
 class Engine:
@@ -48,6 +55,7 @@ class Engine:
         self._ids: dict[str, int] = {}          # info hash (hex) → torrent id
         self._handles: dict[int, lt.torrent_handle] = {}
         self._status: dict[int, TorrentStatus] = {}
+        self._heads_of: dict[int, Callable] = {}
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -55,6 +63,7 @@ class Engine:
         self.on_finished: Callable[[int], None] = lambda torrent_id: None
         self.on_resume_data: Callable[[int, bytes], None] = lambda torrent_id, data: None
         self.on_error: Callable[[int, str], None] = lambda torrent_id, message: None
+        self.on_file_finished: Callable[[int, int], None] = lambda torrent_id, file_index: None
 
     # --- lifecycle ---------------------------------------------------------------
 
@@ -71,7 +80,8 @@ class Engine:
         settings = {
             "listen_interfaces": f"{interface}:{listen_port}",
             "user_agent": "AutoAnime/2.0 libtorrent/" + lt.__version__,
-            "alert_mask": lt.alert_category.error | lt.alert_category.status | lt.alert_category.storage,
+            "alert_mask": lt.alert_category.error | lt.alert_category.status | lt.alert_category.storage
+            | lt.alert_category.file_progress,
             "disk_write_mode": ALWAYS_PWRITE,
             "enable_dht": dht,
             "enable_lsd": dht,
@@ -141,16 +151,34 @@ class Engine:
         else:
             raise ValueError("nothing to add")
         params.save_path = req.save_path
+        if req.file_priorities is not None and not req.fastresume:
+            params.file_priorities = req.file_priorities
         flags = lt.torrent_flags.auto_managed | lt.torrent_flags.duplicate_is_error
         params.flags = (params.flags | flags) & ~lt.torrent_flags.paused
         if req.paused:
             params.flags = (params.flags | lt.torrent_flags.paused) & ~lt.torrent_flags.auto_managed
+        if req.heads_of is not None and not req.fastresume:
+            params.flags |= lt.torrent_flags.upload_mode  # the metadata comes, no piece is asked for until the heads are set
         handle = self.session.add_torrent(params)
         info_hash = str(handle.info_hashes().v1)
         with self._lock:
             self._ids[info_hash] = req.torrent_id
             self._handles[req.torrent_id] = handle
+            if req.heads_of is not None:
+                self._heads_of[req.torrent_id] = req.heads_of
+        if req.heads_of is not None and handle.status().has_metadata:
+            self._apply_heads(req.torrent_id)
         return info_hash
+
+    def _apply_heads(self, torrent_id: int) -> None:
+        with self._lock:
+            plan = self._heads_of.pop(torrent_id, None)
+        if plan:
+            heads, whole = plan(self.file_list(torrent_id))
+            self.fetch_heads(torrent_id, heads, whole)
+            h = self._handle(torrent_id)
+            if h:
+                h.unset_flags(lt.torrent_flags.upload_mode)
 
     def _handle(self, torrent_id: int) -> lt.torrent_handle | None:
         with self._lock:
@@ -194,6 +222,65 @@ class Engine:
             return []
         fs = ti.layout() if hasattr(ti, "layout") else ti.files()
         return [(fs.file_path(i), fs.file_size(i)) for i in range(fs.num_files())]
+
+    def file_list(self, torrent_id: int) -> list[tuple[int, str, int]]:
+        """(libtorrent's file index, path, size) of every real file: the padding files some torrents carry are left out."""
+        h = self._handle(torrent_id)
+        ti = h.torrent_file() if h else None
+        if ti is None:
+            return []
+        fs = ti.files()
+        return [(i, fs.file_path(i), fs.file_size(i)) for i in range(fs.num_files())
+                if not fs.file_flags(i) & lt.file_storage.flag_pad_file]
+
+    def has_metadata(self, torrent_id: int) -> bool:
+        h = self._handle(torrent_id)
+        return bool(h and h.status().has_metadata)
+
+    def metadata(self, torrent_id: int) -> bytes | None:
+        """The .torrent of a torrent added from a magnet, once its metadata arrived."""
+        h = self._handle(torrent_id)
+        ti = h.torrent_file() if h else None
+        return bytes(lt.bencode(lt.create_torrent(ti).generate())) if ti else None
+
+    def set_file_priorities(self, torrent_id: int, priorities: list[int]) -> None:
+        """0 skips a file, 4 is normal, 7 first. Resets the piece priorities to follow the files."""
+        h = self._handle(torrent_id)
+        if h:
+            h.prioritize_files(priorities)
+            h.save_resume_data(lt.torrent_handle.save_info_dict)
+            h.force_reannounce()  # peers that left while nothing was wanted come back sooner
+
+    def fetch_heads(self, torrent_id: int, heads: dict[int, int], whole: list[int]) -> list[int]:
+        """Download only the first `heads[index]` bytes of those files and the `whole` files, nothing else, by piece
+        priorities alone: file priorities stay as they are (not 0), so the pieces land in the files themselves and not
+        in libtorrent's hidden .parts file, and no file-priority change (applied later, on the disk thread) resets them.
+        Returns the pieces to wait for; calling it again changes nothing."""
+        h = self._handle(torrent_id)
+        ti = h.torrent_file() if h else None
+        if not ti:
+            return []
+        fs = ti.files()
+        wanted: set[int] = set()
+        spans = [(i, min(size, fs.file_size(i))) for i, size in heads.items()] + [(i, fs.file_size(i)) for i in whole]
+        for i, length in spans:
+            if length > 0:
+                wanted.update(range(ti.map_file(i, 0, 1).piece, ti.map_file(i, length - 1, 1).piece + 1))
+        h.prioritize_pieces([7 if p in wanted else 0 for p in range(ti.num_pieces())])
+        return sorted(wanted)
+
+    def complete_files(self, torrent_id: int) -> list[int]:
+        """The indexes of the files already whole on disk."""
+        h = self._handle(torrent_id)
+        ti = h.torrent_file() if h else None
+        if not ti:
+            return []
+        fs, done = ti.files(), h.file_progress()
+        return [i for i in range(fs.num_files()) if fs.file_size(i) > 0 and done[i] >= fs.file_size(i)]
+
+    def have_pieces(self, torrent_id: int, pieces: list[int]) -> bool:
+        h = self._handle(torrent_id)
+        return bool(h) and all(h.have_piece(p) for p in pieces)
 
     def save_path(self, torrent_id: int) -> str | None:
         h = self._handle(torrent_id)
@@ -259,7 +346,14 @@ class Engine:
             if tid is not None:
                 a.handle.save_resume_data(lt.torrent_handle.save_info_dict)
                 self.on_finished(tid)
+        elif isinstance(a, lt.file_completed_alert):
+            tid = self._id_of(a.handle)
+            if tid is not None:
+                self.on_file_finished(tid, int(a.index))
         elif isinstance(a, lt.metadata_received_alert):
+            tid = self._id_of(a.handle)
+            if tid is not None:
+                self._apply_heads(tid)
             a.handle.save_resume_data(lt.torrent_handle.save_info_dict)
         elif isinstance(a, lt.save_resume_data_alert):
             tid = self._id_of(a.handle)

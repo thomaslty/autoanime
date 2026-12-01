@@ -86,3 +86,60 @@ def test_remove_with_delete_files_deletes_the_download_copy(seeded, tmp_path):
         assert wait_for(lambda: not (tmp_path / "downloads" / path).exists(), 10)
     finally:
         e.stop()
+
+
+@pytest.fixture
+def folder(tmp_path):
+    import os
+    root = tmp_path / "seed" / "Pack"
+    root.mkdir(parents=True)
+    for name in ("01.mkv", "02.mkv", "Subs.zip"):
+        (root / name).write_bytes(os.urandom(1024 * 1024 if name.endswith(".mkv") else 100 * 1024))
+    from tests.torrent_helpers import make_folder_torrent
+    torrent, info_hash = make_folder_torrent(root)
+    seeder = Seeder(torrent, tmp_path / "seed")
+    yield torrent, info_hash, seeder, root
+    seeder.close()
+
+
+def test_only_the_files_with_a_priority_are_written_and_each_one_reports_when_done(folder, tmp_path):
+    torrent, info_hash, seeder, root = folder
+    e = start_engine()
+    done = []
+    e.on_file_finished = lambda tid, index: done.append(index)
+    try:
+        # as after a collection is read: nothing wanted yet, then Start picks two of the three files
+        e.add(AddRequest(torrent_id=9, save_path=str(tmp_path / "dl"), torrent_file=torrent, file_priorities=[0, 0, 0]))
+        index = {p: i for i, p, _ in e.file_list(9)}
+        assert sorted(index) == ["Pack/01.mkv", "Pack/02.mkv", "Pack/Subs.zip"]
+        priorities = [0, 0, 0]
+        priorities[index["Pack/01.mkv"]] = priorities[index["Pack/Subs.zip"]] = 4
+        e.set_file_priorities(9, priorities)
+        e._handles[9].connect_peer(("127.0.0.1", seeder.port))
+        assert wait_for(lambda: sorted(done) == sorted([index["Pack/01.mkv"], index["Pack/Subs.zip"]]))
+        assert (tmp_path / "dl" / "Pack/01.mkv").read_bytes() == (root / "01.mkv").read_bytes()
+        assert not (tmp_path / "dl" / "Pack/02.mkv").exists() or (tmp_path / "dl" / "Pack/02.mkv").stat().st_blocks == 0
+    finally:
+        e.stop()
+
+
+def test_a_magnet_being_read_fetches_only_the_head_of_each_episode_into_the_file_itself(folder, tmp_path):
+    torrent, info_hash, seeder, root = folder
+    e = start_engine()
+
+    def heads(files):
+        return ({i: 200 * 1024 for i, p, _ in files if p.endswith(".mkv")}, [i for i, p, _ in files if p.endswith(".zip")])
+
+    try:
+        e.add(AddRequest(torrent_id=10, save_path=str(tmp_path / "dl"), magnet=seeder.magnet(info_hash, "pack"), heads_of=heads))
+        assert wait_for(lambda: e.has_metadata(10))
+        h, w = heads(e.file_list(10))
+        pieces = e.fetch_heads(10, h, w)
+        assert wait_for(lambda: e.have_pieces(10, pieces))
+        for name in ("01.mkv", "02.mkv"):
+            got = (tmp_path / "dl" / "Pack" / name).read_bytes()
+            assert got[:200 * 1024] == (root / name).read_bytes()[:200 * 1024]
+            assert got[512 * 1024:] == b"\0" * len(got[512 * 1024:])   # the rest never came
+        assert (tmp_path / "dl" / "Pack/Subs.zip").read_bytes() == (root / "Subs.zip").read_bytes()
+    finally:
+        e.stop()

@@ -22,6 +22,17 @@ def make_torrent(folder: Path, name: str, size: int = 3 * 1024 * 1024, content: 
     return data, str(lt.torrent_info(lt.bdecode(data)).info_hashes().v1)
 
 
+def make_folder_torrent(folder: Path, piece_size: int = 64 * 1024) -> tuple[bytes, str]:
+    """A torrent of every file under `folder` (a collection), named after the folder, in sorted path order."""
+    fs = lt.file_storage()
+    for f in sorted(p for p in folder.rglob("*") if p.is_file()):
+        fs.add_file(str(f.relative_to(folder.parent)), f.stat().st_size)
+    ct = lt.create_torrent(fs, piece_size, flags=lt.create_torrent.v1_only)  # like dmhy's: v1, no padding files
+    lt.set_piece_hashes(ct, str(folder.parent))
+    data = lt.bencode(ct.generate())
+    return data, str(lt.torrent_info(lt.bdecode(data)).info_hashes().v1)
+
+
 class Seeder:
     def __init__(self, torrent: bytes, folder: Path):
         self.session = lt.session({"listen_interfaces": "127.0.0.1:0", "enable_dht": False, "enable_lsd": False,
