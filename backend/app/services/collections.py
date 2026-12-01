@@ -497,8 +497,10 @@ async def _decide(session: AsyncSession, c: Collection, found: dict) -> None:
         p = info["probe"]
         if p is not None:
             f.video_codec, f.video_bit_depth, f.audio_codec = p.video_codec, p.bit_depth, p.audio_codec
-        options = list(info["tracks"]) + [o for fid, number, o in found["subs"] if number == f.episode_number or
-                                          (number is None and len(episodes) == 1)]
+        # a track or file whose text is neither Traditional nor Simplified (signs only, another language) is no choice
+        options = [o for o in info["tracks"] if o.language in ("zh-Hant", "zh-Hans")] + \
+            [o for fid, number, o in found["subs"] if o.language in ("zh-Hant", "zh-Hans") and
+             (number == f.episode_number or (number is None and len(episodes) == 1))]
         options.append(Option("burned_in", hint_language if hint_source == "burned_in" else None))
         rows = []
         for o in options:

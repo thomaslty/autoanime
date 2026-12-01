@@ -230,8 +230,15 @@ def summary_json(d: Loaded, files: list[dict] | None = None) -> dict:
         "active": {"episode": active["episode"], "state": active["state"],
                    "progress": active["convertProgress"] if active["state"] == "converting" else active["progress"]} if active else None,
         "addedAt": iso(c.created_time), "finishedAt": iso(c.updated_time) if c.collection_state_code == "done" else None,
-        "aiReadsFolders": d.ai,
+        "aiReadsFolders": d.ai, "layout": layout_of(d),
     }
+
+
+def layout_of(d: Loaded) -> str:
+    """What most files' suggested subtitles are: tracks in the video, files beside it, or already on the picture."""
+    sources = Counter(o.subtitle_source_code for f in d.files for o in f.subtitles if o.id == f.suggested_collection_file_subtitle_id)
+    top = sources.most_common(1)[0][0] if sources else "burned_in"
+    return {"track": "embedded", "file": "external"}.get(top, "burned_in")
 
 
 def _short(title: str) -> str:
@@ -286,7 +293,8 @@ def shape_json(d: Loaded) -> dict:
         "analysis": {"decidedBy": c.folders_decision_maker_code or "code", "confidence": float(c.folders_confidence or 0), "note": c.folders_note},
         "video": {"codec": first.video_codec, "bitDepth": first.video_bit_depth} if first and first.video_codec else None,
         "audio": first.audio_codec if first else None,
-        "plan": next((j["action"] for j in files if j["action"] not in ("skip", "skip_have", "pick")), "none"),
+        "plan": next((_plan_of(f, *collections.picked_option(c, f)[:2]) for f, j in zip(d.files, files)
+                      if j["action"] not in ("skip", "skip_have")), "none"),
         "quick": {"subtitle": quick}, "quickOptions": list(kinds.values()),
         "suggestion": {"kind": top, "decidedBy": lead.suggestion_decision_maker_code if lead else "code",
                        "confidence": float(lead.suggestion_confidence or 0) if lead else 1, "differs": differs,
