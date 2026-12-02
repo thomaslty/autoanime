@@ -9,6 +9,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 
 ## Library and files
 - Library folders and file names follow Sonarr's standard format exactly: `<Title> (<Year>) [tvdb-<id>]/Season 01/<Title> - S01E05 - <Episode Title> <Quality>.<ext>`, with the episode title shortened with `...` when the name would pass 255 bytes, like `backend/app/services/library.py` — seen 3, human, 2026-11-30
+- A show folder's name is always English or romaji, never Japanese: TheTVDB's then TMDB's English name, the original title when it is in Latin letters, an other name in Latin letters, and last romaji made from the Japanese title by cutlet, all through `library.folder_title`, like `catalog.ensure_anime` and the search's `tvdbName` — seen 1, human, 2026-12-02
 - Before anything writes to or judges files in `/media`, check `library_offline(session)` or `root_reachable(expect_files=True)`: an empty `/media` while the database lists files is an unmounted share, so nothing is copied, deleted or marked removed, like `backend/app/queue.py` `import_episode`, `reconcile_library` and `catalog.rename_tba_files` — seen 10, code, 2026-11-30
 - A pasted magnet or uploaded `.torrent` is read by libtorrent (`lt.parse_magnet_uri`, `lt.torrent_info`) before the old release or file is touched; a refusal answers `invalid_magnet` / `invalid_torrent`, like `backend/app/api/library.py` `set_episode_release` — seen 2, code, 2026-11-30
 
