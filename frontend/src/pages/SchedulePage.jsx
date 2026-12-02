@@ -92,7 +92,7 @@ export function SchedulePage() {
         }
         actions={
           <div className="flex items-center gap-1">
-            <Button variant="outline" size="icon-sm" disabled={pos <= 0} onClick={() => goSeason(index[pos - 1].key)} aria-label={t("wall.newer")}>
+            <Button variant="outline" size="icon-sm" disabled={pos < 0 || pos >= index.length - 1} onClick={() => goSeason(index[pos + 1].key)} aria-label={t("wall.older")}>
               <ChevronLeft />
             </Button>
             <Select value={seasonKey} onValueChange={goSeason}>
@@ -108,7 +108,7 @@ export function SchedulePage() {
                 ))}
               </SelectContent>
             </Select>
-            <Button variant="outline" size="icon-sm" disabled={pos < 0 || pos >= index.length - 1} onClick={() => goSeason(index[pos + 1].key)} aria-label={t("wall.older")}>
+            <Button variant="outline" size="icon-sm" disabled={pos <= 0} onClick={() => goSeason(index[pos - 1].key)} aria-label={t("wall.newer")}>
               <ChevronRight />
             </Button>
           </div>
