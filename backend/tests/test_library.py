@@ -81,3 +81,26 @@ def test_a_long_episode_title_is_shortened_so_the_file_name_fits_255_bytes():
     assert len(name.encode()) <= 255
     assert name.startswith("I Was Reincarnated as the 7th Prince so I Can Take My Time Perfecting My Magical Ability - S01E01 - Everyone Knows")
     assert name.endswith("... WEBDL-1080p.mp4")
+
+
+# A show folder is named in English or romaji, never in Japanese: TheTVDB's or TMDB's English name, the original
+# title when it is already in Latin letters, a romaji or English other name, and last romaji made from the Japanese title.
+
+def test_a_folder_is_named_with_the_english_name_when_there_is_one():
+    assert library.folder_title("The Demon Castle's Hibernation Diary", ["Maoujou no Toumin Nikki"], "魔王城の冬眠日記") == \
+        "The Demon Castle's Hibernation Diary"
+
+
+def test_a_latin_original_title_names_the_folder_when_there_is_no_english_name():
+    assert library.folder_title(None, ["凍結地球"], "SNOWBALL EARTH") == "SNOWBALL EARTH"
+
+
+def test_an_english_name_in_japanese_is_skipped_for_a_romaji_other_name():
+    # TMDB's en-US name is sometimes just the Japanese title again.
+    assert library.folder_title("魔王城の冬眠日記", ["魔王城冬眠日记", "Maoujou no Toumin Nikki"], "魔王城の冬眠日記") == \
+        "Maoujou no Toumin Nikki"
+
+
+def test_a_show_with_no_english_or_romaji_name_gets_romaji_made_from_its_japanese_title():
+    assert library.folder_title(None, ["魔王城冬眠日记"], "魔王城の冬眠日記") == "Maoujou no Toumin Nikki"
+    assert library.folder_title(None, [], "勇者パーティーの会計士") == "Yuusha Party no Kaikeishi"

@@ -126,18 +126,21 @@ async def update_anime(anime_id: int, body: AnimePatch, session: AsyncSession = 
 
 async def _candidate(show: tmdb.TmdbShow, library_ids: dict[int, int]) -> dict:
     full = await tmdb.details(show.tmdb_id)
-    seasons, tvdb_name, status = [], None, "continuing"
+    seasons, status = [], "continuing"
+    name_en, other_names = full.name_en, full.alt_titles
     if full.tvdb_id:
         try:
             series = await tvdb.series(full.tvdb_id)
             seasons = [{"number": n, "episodeCount": len(series.season(n)),
                         "airDate": next((e.air_date.isoformat() for e in series.season(n) if e.air_date), None)}
                        for n in series.season_numbers]
-            tvdb_name = library.sonarr_clean(series.name_en or series.name)
+            name_en, other_names = series.name_en or full.name_en, series.aliases + full.alt_titles
             status = series.status
         except tvdb.TvdbError:
             pass
-    return {"tmdbId": full.tmdb_id, "tvdbId": full.tvdb_id, "tvdbName": tvdb_name or library.sonarr_clean(full.name_en or full.name_original),
+    # The same name track_anime gives the folder, so the dialog shows the folder that will be made.
+    title = await asyncio.to_thread(library.folder_title, name_en, other_names, full.name_original or full.name_zh)
+    return {"tmdbId": full.tmdb_id, "tvdbId": full.tvdb_id, "tvdbName": library.sonarr_clean(title),
             "nameZh": full.name_zh, "nameOriginal": full.name_original, "nameEn": full.name_en, "firstAirYear": full.first_air_year,
             "overview": full.overview, "posterUrl": images.poster_src(full.poster_url), "hue": hue_of(full.tmdb_id), "seasons": seasons,
             "status": status, "inLibrary": library_ids.get(full.tmdb_id)}
@@ -230,7 +233,8 @@ async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session
     anime = await catalog.ensure_anime(
         session, tmdb_id=show.tmdb_id, tvdb_id=tvdb_id, name_zh=body.nameZh or show.name_zh, name_original=show.name_original,
         name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
-        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing")
+        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing",
+        other_names=(series.aliases if series else []) + show.alt_titles)
     if body.nameZh and body.nameZh.strip() != show.name_zh and anime.name_zh == body.nameZh:
         anime.name_zh_set_by_user = True
     episodes = series.season(body.seasonNumber) if series else []

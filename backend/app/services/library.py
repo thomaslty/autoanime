@@ -4,6 +4,7 @@
 
 A missing or empty library root is "unknown", never "gone": nothing is marked removed while it is away.
 """
+import functools
 import hashlib
 import os
 import re
@@ -38,6 +39,34 @@ def quality_of(release_title: str) -> str:
     p = titles.parse(release_title)
     resolution = p.resolution or "1080p"
     return f"{titles.quality_source(release_title)}-{resolution}{' v2' if p.version >= 2 else ''}"
+
+
+# Latin letters, digits and punctuation (accents and signs like × too): what a folder name may be written in.
+LATIN = re.compile(r"[\x00-\u024f\u1e00-\u1eff\u2000-\u206f]+")
+
+
+def is_latin(name: str | None) -> bool:
+    return bool(name and LATIN.fullmatch(name.strip()) and re.search(r"[A-Za-z]", name))
+
+
+@functools.cache
+def _romaji_maker():
+    import cutlet  # its dictionary takes a second to load, so only a show with no name in Latin letters pays for it
+    return cutlet.Cutlet()
+
+
+def romaji(japanese: str) -> str:
+    """勇者パーティーの会計士 → Yuusha Party no Kaikeishi (Hepburn, loanwords back in English)."""
+    return _romaji_maker().romaji(japanese, title=True).strip()
+
+
+def folder_title(name_en: str | None, other_names: list[str], name_original: str) -> str:
+    """A show folder's name, always English or romaji, never Japanese: the English name (TheTVDB, then TMDB), the original
+    title when it is already in Latin letters, an other name in Latin letters, and last romaji made from the Japanese title."""
+    for name in (name_en, name_original, *other_names):
+        if is_latin(name):
+            return name.strip()
+    return romaji(name_original)
 
 
 def folder_name(name: str, year: int | None, tvdb_id: int | None, tmdb_id: int) -> str:

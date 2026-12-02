@@ -210,7 +210,8 @@ async def _show(session: AsyncSession, tmdb_id: int | None, bangumi_id: int | No
     anime = await catalog.ensure_anime(
         session, tmdb_id=show.tmdb_id, tvdb_id=show.tvdb_id, name_zh=show.name_zh, name_original=show.name_original,
         name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
-        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "ended")
+        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "ended",
+        other_names=(series.aliases if series else []) + show.alt_titles)
     await catalog.refresh_anime(session, anime, show, series)
     return anime, series
 

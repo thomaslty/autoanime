@@ -16,6 +16,8 @@ dependencies = [
     "pydantic-settings>=2.6",
     "python-multipart>=0.0.20",
     "pillow>=13.0.0",
+    "cutlet>=0.5.2",
+    "unidic-lite>=1.0.8",
 ]
 
 [dependency-groups]

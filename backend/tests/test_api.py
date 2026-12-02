@@ -84,6 +84,29 @@ async def test_track_then_list_then_detail(api, feeds):
     assert missing.status_code == 404 and missing.json() == {"code": "not_found", "detail": {}}
 
 
+async def test_a_show_with_no_english_name_anywhere_gets_a_romaji_folder(api, feeds, monkeypatch):
+    async def details(tmdb_id):
+        return tmdb.TmdbShow(tmdb_id=tmdb_id, name_zh="勇者隊伍的會計師", name_original="勇者パーティーの会計士", name_en=None,
+                             first_air_year=2026, first_air_date="2026-10-04", overview="", poster_url=None, animation=True,
+                             tvdb_id=480028, alt_titles=["勇者队伍的会计师"])
+
+    async def series(tvdb_id):
+        return tvdb.TvdbSeries(tvdb_id=tvdb_id, name="勇者パーティーの会計士", name_en=None, name_zhtw=None, year=2026,
+                               status="continuing", episodes=weekly(date(2026, 10, 4), 12), aliases=["勇者隊伍的會計師"])
+
+    async def search(query):
+        return [await details(300028)]
+
+    monkeypatch.setattr(tmdb, "details", details)
+    monkeypatch.setattr(tvdb, "series", series)
+    monkeypatch.setattr(tmdb, "search", search)
+    found = (await api.get("/api/tmdb/search", params={"q": "勇者"})).json()
+    assert found[0]["tvdbName"] == "Yuusha Party no Kaikeishi"
+    tracked = await track(api, feeds)
+    card = next(c for c in (await api.get("/api/anime")).json()["items"] if c["id"] == tracked["animeId"])
+    assert card["folder"].endswith("/Yuusha Party no Kaikeishi (2026) [tvdb-480028]")
+
+
 async def test_library_facets_show_ended_and_missing(api, db):
     async with SessionLocal() as session:
         for tmdb_id, status, owned in ((1, "ended", 12), (2, "ended", 10), (3, "continuing", 3)):

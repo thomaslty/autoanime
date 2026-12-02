@@ -23,12 +23,12 @@ def initial_state(air_date: date | None) -> str:
 
 async def ensure_anime(session: AsyncSession, *, tmdb_id: int, tvdb_id: int | None, name_zh: str, name_original: str,
                        name_en: str | None, year: int | None, overview: str = "", poster_url: str | None = None,
-                       status: str = "continuing", folder: str | None = None) -> Anime:
+                       status: str = "continuing", folder: str | None = None, other_names: list[str] = ()) -> Anime:
     anime = await session.scalar(select(Anime).where(Anime.tmdb_id == tmdb_id))
     if anime:
         return anime
     if folder is None:
-        name = name_en or name_original or name_zh
+        name = await asyncio.to_thread(library.folder_title, name_en, list(other_names), name_original or name_zh)
         folder = str(get_settings().library_dir / library.folder_name(name, year, tvdb_id, tmdb_id))
     anime = Anime(tmdb_id=tmdb_id, tvdb_id=tvdb_id, name_zh=name_zh, name_original=name_original, name_en=name_en,
                   first_air_year=year or today().year, overview=overview, poster_url=poster_url,

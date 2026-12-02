@@ -32,7 +32,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
-RUN uv sync --frozen --no-dev --no-install-project
+# g++ only while uv builds mojimoji (cutlet's helper for romaji folder names has no Python 3.13 wheel), gone in the same layer
+RUN apt-get update && apt-get install -y --no-install-recommends g++ \
+    && uv sync --frozen --no-dev --no-install-project \
+    && apt-get purge -y --auto-remove g++ && rm -rf /var/lib/apt/lists/*
 
 COPY backend/alembic.ini ./
 COPY backend/alembic ./alembic
