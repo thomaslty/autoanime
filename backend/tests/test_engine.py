@@ -50,6 +50,32 @@ def test_magnet_downloads_to_seeding_with_pwrite(seeded, tmp_path):
         e.stop()
 
 
+def test_a_download_is_reported_finished_only_once_every_byte_is_on_disk(tmp_path):
+    """libtorrent says a torrent finished as its last piece passes the hash check, while its disk thread may still be
+    writing: on the CIFS share behind /downloads the file then read back as zeros. A local disk writes too fast to
+    show it; run this on the share with `--basetemp=<the mounted share>/<a folder>`."""
+    e = start_engine()
+    try:
+        for n in range(5):
+            name = f"[ANi] Test Show - {n:02d} [1080P][Baha][WEB-DL].mp4"
+            torrent, _ = make_torrent(tmp_path / "seed", name, size=512 * 1024)
+            seeder = Seeder(torrent, tmp_path / "seed")
+            got, done = {}, threading.Event()
+
+            def finished(tid, name=name, got=got, done=done):
+                got["bytes"] = (tmp_path / "downloads" / name).read_bytes()  # what the media check would read now
+                done.set()
+
+            e.on_finished = finished
+            e.add(AddRequest(torrent_id=n, save_path=str(tmp_path / "downloads"), torrent_file=torrent))
+            e._handles[n].connect_peer(("127.0.0.1", seeder.port))
+            assert done.wait(40), f"download {n} did not finish"
+            assert got["bytes"] == (tmp_path / "seed" / name).read_bytes(), f"download {n} was reported finished before it was all on disk"
+            seeder.close()
+    finally:
+        e.stop()
+
+
 def test_restart_resumes_from_fastresume_without_downloading_again(seeded, tmp_path):
     torrent, info_hash, seeder = seeded
     e = start_engine()
@@ -119,6 +145,22 @@ def test_only_the_files_with_a_priority_are_written_and_each_one_reports_when_do
         assert wait_for(lambda: sorted(done) == sorted([index["Pack/01.mkv"], index["Pack/Subs.zip"]]))
         assert (tmp_path / "dl" / "Pack/01.mkv").read_bytes() == (root / "01.mkv").read_bytes()
         assert not (tmp_path / "dl" / "Pack/02.mkv").exists() or (tmp_path / "dl" / "Pack/02.mkv").stat().st_blocks == 0
+    finally:
+        e.stop()
+
+
+def test_a_collection_file_is_reported_done_only_once_every_byte_is_on_disk(folder, tmp_path):
+    """The same as a whole download, for each file a collection picks (its media check starts at once)."""
+    torrent, info_hash, seeder, root = folder
+    e = start_engine()
+    got = {}
+    e.on_file_finished = lambda tid, index: got.__setitem__(index, (tmp_path / "dl" / e.file_list(9)[index][1]).read_bytes())
+    try:
+        e.add(AddRequest(torrent_id=9, save_path=str(tmp_path / "dl"), torrent_file=torrent))
+        e._handles[9].connect_peer(("127.0.0.1", seeder.port))
+        assert wait_for(lambda: len(got) == 3)
+        for index, path, _ in e.file_list(9):
+            assert got[index] == (root / path.split("/", 1)[1]).read_bytes(), f"{path} was reported done before it was all on disk"
     finally:
         e.stop()
 

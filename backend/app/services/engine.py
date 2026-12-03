@@ -56,6 +56,7 @@ class Engine:
         self._handles: dict[int, lt.torrent_handle] = {}
         self._status: dict[int, TorrentStatus] = {}
         self._parts_of: dict[int, Callable] = {}
+        self._flushing: dict[int, list[Callable[[], None]]] = {}  # torrent id → the reports waiting on each flush_cache(), in order
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -208,6 +209,7 @@ class Engine:
         with self._lock:
             self._handles.pop(torrent_id, None)
             self._status.pop(torrent_id, None)
+            self._flushing.pop(torrent_id, None)
             for k, v in list(self._ids.items()):
                 if v == torrent_id:
                     del self._ids[k]
@@ -331,6 +333,15 @@ class Engine:
             except Exception:  # the loop must survive one bad alert
                 log.exception("libtorrent alert loop")
 
+    def _after_writes(self, tid: int, handle: lt.torrent_handle, report: Callable[[], None]) -> None:
+        """libtorrent says a torrent or a file is done once its pieces pass the hash check, while its disk thread may
+        still be writing them: on the CIFS share behind /downloads the file then reads as zeros, or is not there yet.
+        flush_cache() waits for those writes and answers with one cache_flushed_alert per call, in order; the report
+        goes then."""
+        with self._lock:
+            self._flushing.setdefault(tid, []).append(report)
+        handle.flush_cache()
+
     def _id_of(self, handle: lt.torrent_handle) -> int | None:
         try:
             return self._ids.get(str(handle.info_hashes().v1))
@@ -354,11 +365,19 @@ class Engine:
             tid = self._id_of(a.handle)
             if tid is not None:
                 a.handle.save_resume_data(lt.torrent_handle.save_info_dict)
-                self.on_finished(tid)
+                self._after_writes(tid, a.handle, lambda: self.on_finished(tid))
         elif isinstance(a, lt.file_completed_alert):
             tid = self._id_of(a.handle)
             if tid is not None:
-                self.on_file_finished(tid, int(a.index))
+                index = int(a.index)
+                self._after_writes(tid, a.handle, lambda: self.on_file_finished(tid, index))
+        elif isinstance(a, lt.cache_flushed_alert):
+            tid = self._id_of(a.handle)
+            with self._lock:
+                waiting = self._flushing.get(tid) if tid is not None else None
+                report = waiting.pop(0) if waiting else None
+            if report:
+                report()
         elif isinstance(a, lt.metadata_received_alert):
             tid = self._id_of(a.handle)
             if tid is not None:
