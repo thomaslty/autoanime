@@ -182,7 +182,13 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
         state = ep.anime_episode_state_code
         log.debug("import ep %s: %s → %s", ep.id, source, dest)
         try:
-            size = await asyncio.to_thread(library.copy_in, source, dest)
+            if await asyncio.to_thread(dest.exists) and str(dest) != ep.file_path:
+                # a file the library already has under this episode's name, like one Sonarr never listed: it stays as it
+                # is and becomes the episode's file; a download never replaces a file that is not the episode's own
+                log.warning("import ep %s: %s is already in the library, kept as it is", ep.id, dest)
+                copied, size = False, (await asyncio.to_thread(dest.stat)).st_size
+            else:
+                copied, size = True, await asyncio.to_thread(library.copy_in, source, dest)
         except library.LibraryUnreachable:
             _remember_error(context, "library_unreachable", path=str(get_settings().library_dir))
             raise
@@ -192,7 +198,8 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
             raise RuntimeError(str(e)) from e
         await session.refresh(ep)
         if await pipeline.release_id_of(session, ep) != release.id or ep.anime_episode_state_code != state:
-            library.delete_file(str(dest))  # the user switched release or skipped the episode during the copy
+            if copied:
+                library.delete_file(str(dest))  # the user switched release or skipped the episode during the copy
             return None
         if replaced and replaced != str(dest):
             library.delete_file(replaced)

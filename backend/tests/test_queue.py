@@ -1,20 +1,23 @@
 import asyncio
 import time
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 
 from app import queue
 from app.config import get_settings
 from app.db import SessionLocal
+from app.main import create_app
 from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Torrent
-from app.services import catalog, downloads, library
+from app.services import catalog, downloads, library, migration, tmdb, tvdb
 from app.services.engine import engine
 from app.services.tvdb import TvdbEpisode
 from tests.feed_server import FeedServer, rss
 from tests.jellyfin_server import ANIME, KEY, JellyfinServer
 from tests.media_helpers import make_video
+from tests.test_migration import FakeSonarr
 from tests.torrent_helpers import Seeder, make_torrent
 
 TITLE = "[ANi]  測試動畫 - 01 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]"
@@ -323,3 +326,106 @@ async def test_an_import_reloads_the_picked_jellyfin_library_once(stack, db, mon
         assert jf.refreshes(ANIME) == 1
     finally:
         jf.close()
+
+
+SHOW_FOLDER = "Test Anime (2026) [tvdb-999001]"
+
+
+def ani(n: int) -> str:
+    return f"[ANi] 測試動畫 - {n:02d} [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]"
+
+
+async def sonarr_then_track(stack, tmp_path, monkeypatch, sonarr_files: set[int], on_disk: set[int]):
+    """Sonarr has a show of 12 aired episodes and lists a file for each one in `sonarr_files`; /media holds a file for
+    each one in `on_disk`, under the very name AutoAnime gives a download of that episode. The first start imports
+    Sonarr, then you track the show in auto with Backfill (12 releases, each a real torrent), and every job runs until
+    no episode is still on its way. Returns {episode: its name in the library}, {episode: the bytes on disk before}."""
+    s = get_settings()
+    folder = s.library_dir / SHOW_FOLDER
+    tv = [TvdbEpisode(1, n, f"Episode {n}", date(2026, 1, 4) + timedelta(days=7 * (n - 1))) for n in range(1, 13)]
+    names = {n: library.episode_path(str(folder), 1, [n], [f"Episode {n}"], library.quality_of(ani(n)), ".mp4") for n in range(1, 13)}
+    before = {}
+    for n in sorted(on_disk):
+        names[n].parent.mkdir(parents=True, exist_ok=True)
+        names[n].write_bytes(f"my own copy of episode {n}".encode())
+        before[n] = names[n].read_bytes()
+
+    path = f"/tv/{SHOW_FOLDER}"
+    sonarr = FakeSonarr(
+        [{"id": 1, "title": "Test Anime", "tvdbId": 999001, "tmdbId": 999001, "year": 2026, "path": path, "status": "continuing",
+          "seasons": [{"seasonNumber": 1, "monitored": True}], "statistics": {"episodeFileCount": len(sonarr_files)}}],
+        {1: [{"id": n, "seriesId": 1, "seasonNumber": 1, "episodeNumber": n, "title": e.title, "airDate": str(e.air_date),
+              "hasFile": n in sonarr_files, "monitored": True, "episodeFileId": 100 + n if n in sonarr_files else 0}
+             for n, e in enumerate(tv, 1)]},
+        {1: [{"id": 100 + n, "seriesId": 1, "seasonNumber": 1, "path": f"{path}/Season 01/{names[n].name}",
+              "relativePath": f"Season 01/{names[n].name}", "size": len(before[n])} for n in sorted(sonarr_files)]})
+
+    async def details(tmdb_id):
+        return tmdb.TmdbShow(tmdb_id=tmdb_id, name_zh="測試動畫", name_original="テストアニメ", name_en="Test Anime", first_air_year=2026,
+                             first_air_date="2026-01-04", overview="", poster_url=None, animation=True, tvdb_id=999001)
+
+    async def series(tvdb_id):
+        return tvdb.TvdbSeries(tvdb_id=tvdb_id, name="テストアニメ", name_en="Test Anime", name_zhtw="測試動畫", year=2026,
+                               status="continuing", episodes=tv)
+
+    monkeypatch.setattr(tmdb, "details", details)
+    monkeypatch.setattr(tvdb, "series", series)
+    monkeypatch.setattr(s, "migrate_sonarr_url", sonarr.url)
+    monkeypatch.setattr(s, "migrate_sonarr_api_key", "key")
+    try:
+        await migration.import_sonarr()
+    finally:
+        sonarr.close()
+
+    seeders, items = [], []
+    for n in range(1, 13):
+        torrent, info_hash = make_torrent(tmp_path / "seeds", ani(n) + ".mp4", content=tmp_path / "ani.mp4")
+        seeders.append(Seeder(torrent, tmp_path / "seeds"))
+        items.append((ani(n), seeders[-1].magnet(info_hash, f"ep{n}")))
+    stack.feeds["/rss.xml"] = rss(items)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://test") as api:
+            r = await api.post("/api/anime", json={
+                "tmdbId": 999001, "seasonNumber": 1, "mode": "auto", "backfill": True,
+                "link": {"url": stack.url("/rss.xml"), "keyword": "ani 測試", "group": "ANi", "teamId": None,
+                         "filter": "測試動畫 - :ep: [1080P]:*:"}})
+            assert r.status_code == 200, r.text
+        for _ in range(600):
+            await run_worker()
+            async with SessionLocal() as session:
+                states = dict((await session.execute(select(AnimeEpisode.episode_number, AnimeEpisode.anime_episode_state_code))).all())
+            if not set(states.values()) & {"wanted", "queued", "downloading", "checking", "waiting_convert", "converting", "importing"}:
+                break
+            await asyncio.sleep(0.25)
+    finally:
+        for seeder in seeders:
+            seeder.close()
+    return names, before
+
+
+async def episodes() -> dict[int, AnimeEpisode]:
+    async with SessionLocal() as session:
+        return {e.episode_number: e for e in (await session.scalars(select(AnimeEpisode))).all()}
+
+
+async def test_auto_after_the_sonarr_import_downloads_only_the_episodes_without_a_file_and_never_touches_yours(stack, tmp_path, monkeypatch):
+    names, before = await sonarr_then_track(stack, tmp_path, monkeypatch, sonarr_files={1, 2, 3, 4, 5}, on_disk={1, 2, 3, 4, 5})
+    eps = await episodes()
+    assert {n: e.anime_episode_state_code for n, e in eps.items()} == {n: "in_library" for n in range(1, 13)}
+    for n in range(1, 6):
+        assert eps[n].file_path == str(names[n]) and names[n].read_bytes() == before[n], f"episode {n}: your file was touched"
+        assert eps[n].anime_season_release_id is None, f"episode {n} got a release"
+    for n in range(6, 13):
+        assert eps[n].file_path == str(names[n]) and names[n].read_bytes() == (tmp_path / "ani.mp4").read_bytes()
+    async with SessionLocal() as session:
+        assert await session.scalar(select(func.count()).select_from(Torrent)) == 7
+
+
+async def test_a_download_never_replaces_a_file_the_library_already_has_under_its_name(stack, tmp_path, monkeypatch):
+    # episode 6's file is in the show's folder, but Sonarr never listed it: the episode is wanted and downloads
+    names, before = await sonarr_then_track(stack, tmp_path, monkeypatch, sonarr_files={1, 2, 3, 4, 5}, on_disk={1, 2, 3, 4, 5, 6})
+    eps = await episodes()
+    assert names[6].read_bytes() == before[6], "episode 6: your file was replaced by the download"
+    assert eps[6].anime_episode_state_code == "in_library" and eps[6].file_path == str(names[6])
+    assert all(names[n].read_bytes() == before[n] for n in range(1, 6))
+    assert sorted(p.name for p in names[6].parent.iterdir()) == sorted(names[n].name for n in range(1, 13))
