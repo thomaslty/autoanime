@@ -1,112 +1,155 @@
+<div align="center">
+<img src="docs/logo.png" alt="AutoAnime" width="112">
+
 # AutoAnime
 
-Chinese Community focused anime auto download tool.
+[![release](https://img.shields.io/github/v/release/thomaslty/autoanime)](https://github.com/thomaslty/autoanime/releases) [![image](https://img.shields.io/badge/image-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/thomaslty/autoanime/pkgs/container/autoanime) [![build](https://img.shields.io/github/actions/workflow/status/thomaslty/autoanime/release.yml?label=build)](https://github.com/thomaslty/autoanime/actions/workflows/release.yml) [![stars](https://img.shields.io/github/stars/thomaslty/autoanime)](https://github.com/thomaslty/autoanime/stargazers)
 
-## Motivation
-Similar project that does not fit all my needs:
-- **AutoBangumi**: Mature but heavily depends on Mikan Project
-  - I would like to use dhmy as main source
-  - and pick my favorite sub-group
-- **xarr-rss**: Exactly what I needed but
-  - have premium subscription
-  - author banned my ip, I cannot login, thus cannot use the app.
+**Track this season's anime from a 新番表, and every episode comes from dmhy into your library with Traditional Chinese subtitles.**
+</div>
+
+> AutoAnime is a downloader for your own library, not a media server or a torrent site. It only fetches from the dmhy links you give a season — it never replaces a file you already have.
+
+<div align="center"><img src="docs/screenshots/schedule.webp" alt="The 新番表: this season's shows by weekday, with what you track" width="860"></div>
+
+## Contents
+
+- [Features](#features)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Screens](#screens)
+- [Motivation](#motivation)
+- [Attribution](#attribution)
 
 ## Features
 
-- **新番表 wall**: this season's shows from Bangumi, with what you track, own and still miss; one click to track.
-- **RSS per season**: each season of a show has its own dmhy links, filter (`:ep:`, `:*:`) and episode offset. The release finder builds the link for you from your subgroup list.
-- **Built-in downloads**: libtorrent runs inside the app. No qBittorrent, no Sonarr.
-- **Per-episode control**: auto or manual per season, download one episode, skip it, or replace its release with a magnet or a `.torrent`.
-- **Sonarr naming**: files land as `/media/<Title> (<Year>) [tvdb-<id>]/Season 01/<Title> - S01E05 - <Episode Title> WEBDL-1080p.mp4`, numbered by TheTVDB.
-- **Optional AI check**: an OpenAI-compatible LLM is asked only when the code is unsure whether a release is the right show. It never downloads anything.
-- **First-start import**: the old AutoAnime tables and (optionally) Sonarr are imported once, read only.
+- **The whole season on one page**: the 新番表 shows every show airing this season with what you track, own and still miss, and one click tracks a show, named in 繁體中文.
+- **Releases from the subgroups you trust**: each season follows your own dmhy links, ranked by your subgroup list, and you can still pick, skip or replace any single episode.
+- **Traditional Chinese that plays everywhere**: Simplified subtitles become Traditional and go onto the picture of a file every TV and phone plays; an episode that fails the check waits for you instead of landing broken.
+- **One app instead of three**: no qBittorrent or Sonarr to keep running; files land in Sonarr's folder names, and Jellyfin reloads as soon as an episode arrives.
+- **Your library stays yours**: the first start brings in your Sonarr shows without touching Sonarr, a file you already have is never replaced, and Backfill fills an old season from one season pack.
 
-## Tech Stack
+## Quick start
 
-- **Frontend**: Vite + React (JavaScript), shadcn/ui, Tailwind
-- **Backend**: Python 3.13, FastAPI, SQLAlchemy, Alembic, Procrastinate (job queues in Postgres), libtorrent
-- **Database**: PostgreSQL
-- **Deployment**: one Docker image (app) + Postgres
+### Docker Compose
 
-## Getting Started
+1. Save this as `docker-compose.yml`:
+   ```yaml
+   services:
+     autoanime:
+       image: ghcr.io/thomaslty/autoanime:latest
+       container_name: autoanime
+       env_file: .env
+       ports:
+         - "3000:3000"
+         - "6881:6881"
+         - "6881:6881/udp"
+       volumes:
+         - ./media:/media
+         - ./downloads:/downloads
+         - ./data:/data
+       depends_on:
+         postgres:
+           condition: service_healthy
+       restart: unless-stopped
 
-1. Copy the example environment file and fill in the keys:
-   ```bash
-   cp .env.example .env
+     postgres:
+       image: postgres:16-alpine
+       container_name: autoanime-postgres
+       environment:
+         - POSTGRES_USER=autoanime
+         - POSTGRES_PASSWORD=autoanime
+         - POSTGRES_DB=autoanime
+       volumes:
+         - ./data/postgres:/var/lib/postgresql/data
+       healthcheck:
+         test: ["CMD-SHELL", "pg_isready -U autoanime"]
+         interval: 5s
+         timeout: 5s
+         retries: 5
+       restart: unless-stopped
    ```
-   Part 1 (`DATABASE_URL`, `TMDB_API_KEY`, `TVDB_API_KEY`, optional `LLM_*` and `JELLYFIN_*`) is read on every start.
-   Part 2 (`MIGRATE_SONARR_*`) is read only on the first start, to import from Sonarr.
-2. Start it:
+2. Get the settings file, and fill in `TMDB_API_KEY` and `TVDB_API_KEY`:
    ```bash
-   docker compose up --build -d
+   curl -o .env https://raw.githubusercontent.com/thomaslty/autoanime/master/.env.example
    ```
-3. Open http://localhost:3000.
+3. Start it, then open http://localhost:3000:
+   ```bash
+   docker compose up -d
+   ```
 
-Volumes in `docker-compose.yml`:
-
-| Path in the container | What it holds |
-|---|---|
-| `/media` | your library (the Sonarr-style show folders) |
-| `/downloads` | torrents while they download and seed |
-| `/data` | covers and posters as WebP under `images/` (safe to delete: they download again) |
-| `./data/postgres` | the database, in the `postgres` container (never delete it) |
-
-Upgrading an install that kept the database in the Docker volume `autoanime_postgres_data`: copy it into the empty `./data/postgres` once, before the first start, or AutoAnime starts on a blank database and My anime shows no shows. The old volume stays until you remove it.
+### Build from source
 
 ```bash
-docker compose down
-docker compose run --rm --no-deps -v autoanime_postgres_data:/old:ro --entrypoint sh postgres -c 'cp -a /old/. /var/lib/postgresql/data/'
-docker compose up -d
+git clone https://github.com/thomaslty/autoanime.git && cd autoanime
+cp .env.example .env              # fill in TMDB_API_KEY and TVDB_API_KEY
+docker compose up --build -d      # http://localhost:3000
 ```
 
-Port 6881 (TCP and UDP) is the torrent port. `PUID`/`PGID` set the owner of the files AutoAnime writes.
+### Without Docker
 
-Jellyfin: with `JELLYFIN_URL` and `JELLYFIN_API_KEY` set, pick a library in Settings → Jellyfin and AutoAnime reloads it as soon as an episode lands.
+Python 3.13, Node, Postgres, ffmpeg and 7z: see [docs/development.md](docs/development.md).
 
-Test services, each started beside the app with `docker compose -f docker-compose.yml -f <file> up -d`, their config under `./data/<service>`:
+## Configuration
 
-| File | Starts |
-|---|---|
-| `docker-compose.jellyfin.yml` | Jellyfin 10.11.8 on :8096, reading `./media` |
-| `docker-compose.sonarr.yml` | Sonarr 4.0.16 on :8989, for the first-start import |
+Nothing is required to start; the TMDB and TheTVDB keys are needed to add shows.
 
-## Development
+| Variable | Required | Default | What it does |
+|---|---|---|---|
+| `TMDB_API_KEY` | to add shows | — | Chinese names, posters and search, from [TMDB](https://www.themoviedb.org/settings/api) |
+| `TVDB_API_KEY` | to add shows | — | season and episode numbers and air dates, from [TheTVDB](https://thetvdb.com/api-information) |
+| `TVDB_PIN` | for a subscriber key | — | your TheTVDB subscriber PIN |
+| `PUID`, `PGID` | no | `1000` | owner of the files written to `/downloads` and `/media`; on an SMB share, mount with this uid and gid ([storage](docs/storage.md#on-an-smb-share-a-nas)) |
+| `TZ` | no | `America/Toronto` | time zone of the schedule and the logs |
+| `DATABASE_URL` | no | the compose `postgres` | the Postgres to use |
+| `JELLYFIN_URL`, `JELLYFIN_API_KEY` | for Jellyfin | — | reload the library you pick in Settings → Jellyfin as soon as an episode lands |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | for the AI helper | — | any OpenAI-compatible endpoint, like Ollama's `http://localhost:11434/v1`; without it, a release the code is unsure of waits for you |
+| `MIGRATE_SONARR_URL`, `MIGRATE_SONARR_API_KEY` | for the Sonarr import | — | read once on the first start; Sonarr only gets GET requests |
 
-Backend (needs [uv](https://docs.astral.sh/uv/) and a Postgres):
-```bash
-cd backend
-uv sync
-uv run uvicorn app.main:app --reload --port 3000
-uv run pytest -m "not network"     # offline tests
-uv run pytest                      # also the live TMDB, TheTVDB, Bangumi, dmhy and LLM tests
-```
+**Tuning**, which you rarely change:
 
-Frontend (proxies `/api` to :3000):
-```bash
-cd frontend
-npm install
-npm run dev        # http://localhost:5173
-npm run lint
-```
+| Variable | Default | What it does |
+|---|---|---|
+| `JELLYFIN_RELOAD_GAP_SECONDS` | `30` | shortest gap between two Jellyfin reloads while many episodes land |
+| `LOG_LEVEL` | `INFO` in the image | `DEBUG`, `INFO`, `WARNING` or `ERROR`; logs go to `./data/log/` |
+| `LOG_RETENTION_DAYS` | `30` | days a log file is kept |
+| `ZHCONVERT_URL` | `https://api.zhconvert.org` | 繁化姬, which turns Simplified subtitles into Traditional |
+| `FONT_DIR`, `FONT_NAME` | `/app/fonts`, `GenSenRounded2 TW R` | the font subtitles are drawn with |
 
-## Project Structure
+Folders: `/media` is your library, `/downloads` holds torrents while they seed, `/data` holds covers and logs, and `./data/postgres` is the database. Port 6881 (TCP and UDP) is the torrent port. Putting the library on a NAS, or moving an old database in: [docs/storage.md](docs/storage.md).
 
-```
-autoanime/
-├── backend/
-│   ├── app/
-│   │   ├── api/          # one router per screen; JSON in the shapes the screens read
-│   │   ├── services/     # dmhy, TMDB, TheTVDB, Bangumi, finder, matcher, engine, library, migration
-│   │   ├── queue.py      # Procrastinate queues: fetch → match → download → import, plus periodic ticks
-│   │   ├── models.py     # SQLAlchemy tables
-│   │   ├── seed.sql      # reference rows, preset subgroups, settings row
-│   │   └── main.py       # FastAPI app; starts the worker, the engine and the first-start import
-│   ├── alembic/          # schema migrations
-│   └── tests/
-├── frontend/src/         # pages, components, i18n (English and Traditional Chinese), api/client.js
-├── Dockerfile
-└── docker-compose.yml
-```
+## Screens
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/schedule.webp" alt="Schedule"><br><b>Schedule</b>: the 新番表, by weekday, with what you track</td>
+<td width="50%"><img src="docs/screenshots/my-anime.webp" alt="My anime"><br><b>My anime</b>: every show you have, and what is still missing</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/anime.webp" alt="A show"><br><b>A show</b>: its RSS links, auto or manual, and each episode's release</td>
+<td><img src="docs/screenshots/search.webp" alt="Search &amp; add"><br><b>Search &amp; add</b>: any anime on TMDB, old ones too, to Track or Backfill</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/backfill.webp" alt="Backfill"><br><b>Backfill</b>: a season pack read before it downloads, and what will be burned in</td>
+<td><img src="docs/screenshots/downloads.webp" alt="Downloads"><br><b>Downloads</b>: the built-in engine, seeding, and free space</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/jobs.webp" alt="Job queues"><br><b>Job queues</b>: each step's queue, with retries and history</td>
+<td><img src="docs/screenshots/settings.webp" alt="Settings"><br><b>Settings</b>: language, subgroup order, media, Jellyfin and more</td>
+</tr>
+</table>
+
+## Motivation
+
+Similar projects that do not fit all my needs:
+- **AutoBangumi**: mature, but depends heavily on Mikan Project
+  - I would like to use dmhy as the main source
+  - and pick my favorite subgroup
+- **xarr-rss**: exactly what I needed, but
+  - it has a premium subscription
+  - its author banned my IP, so I cannot log in or use the app.
+
+Building or running it from source: [docs/development.md](docs/development.md).
 
 ## Attribution
 
