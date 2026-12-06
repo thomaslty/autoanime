@@ -382,6 +382,25 @@ async def test_a_hung_media_share_never_stops_the_app_answering(api, monkeypatch
     assert (await status).json()["library"]["state"] == "unreachable"
 
 
+async def test_the_status_asked_on_every_torrent_update_reads_each_share_once_in_5_seconds(api, monkeypatch):
+    real_check, real_usage, reads = storage._check, storage._usage, []
+
+    def check(code, expect_files):
+        reads.append(("check", code))
+        return real_check(code, expect_files)
+
+    def usage(code):
+        reads.append(("usage", code))
+        return real_usage(code)
+
+    monkeypatch.setattr(storage, "_check", check)
+    monkeypatch.setattr(storage, "_usage", usage)
+    monkeypatch.setattr(storage, "_asking", {})
+    for _ in range(50):  # the sidebar asks once per torrent update: 81 torrents send about 81 a second
+        assert (await api.get("/api/system/status")).json()["library"]["state"] == "ok"
+    assert sorted(reads) == [("check", "media"), ("usage", "downloads"), ("usage", "media")]
+
+
 async def test_replacing_a_release_while_media_is_lost_changes_nothing(api, feeds, media):
     await track(api, feeds)
     file = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E03 - Three HDTV-1080p.mp4"
