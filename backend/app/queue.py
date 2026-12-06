@@ -19,9 +19,10 @@ from pathlib import Path
 
 import procrastinate
 from procrastinate import RetryStrategy
+from procrastinate.retry import BaseRetryStrategy, RetryDecision
 from sqlalchemy import or_, select, text
 
-from app.api.shapes import library_offline, publish_episode
+from app.api.shapes import publish_episode
 from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
@@ -36,8 +37,8 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, media, pipeline, settings_row, subgroups, tmdb, tvdb,
-    zhconvert,
+    catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, media, pipeline, settings_row, storage, subgroups, tmdb,
+    tvdb, zhconvert,
 )
 from app.services.engine import engine
 
@@ -47,6 +48,23 @@ RETRY = RetryStrategy(max_attempts=5, exponential_wait=6)
 # 繁化姬 down: try again in about 1, 1.3, 2, 5 and 18 minutes, then the episode fails and waits for Retry.
 CONVERT_RETRY = RetryStrategy(max_attempts=5, wait=60, exponential_wait=4, retry_exceptions={zhconvert.ZhconvertError})
 job_errors: dict[int, dict] = {}  # last error per job id, shown on the queue page
+
+
+class ShareRetry(BaseRetryStrategy):
+    """A lost /media or /downloads: again every minute, with no end, and tick_storage pulls it to now once the share is
+    back. Any other error: like RETRY, 5 tries."""
+    max_attempts = None
+    WAIT = {"seconds": 60}
+
+    def get_retry_decision(self, *, exception, job) -> RetryDecision | None:
+        if isinstance(exception, storage.StorageUnreachable):
+            return RetryDecision(retry_in=self.WAIT)
+        if job.attempts + 1 >= RETRY.max_attempts:  # RETRY alone runs a 6th time; the episode was marked Failed on the 5th
+            return None
+        return RETRY.get_retry_decision(exception=exception, job=job)
+
+
+SHARE_RETRY = ShareRetry()
 
 proc_app = procrastinate.App(connector=procrastinate.PsycopgConnector(conninfo=get_settings().database_url),
                              import_paths=["app.queue"])
@@ -147,7 +165,27 @@ async def download_episode(context, episode_id: int) -> None:
         await publish_episode(session, ep.id)
 
 
-@proc_app.task(name="import_episode", queue="import", retry=RETRY, pass_context=True)
+async def _waits_for(context, share: storage.StorageUnreachable) -> storage.StorageUnreachable:
+    _remember_error(context, storage.StorageUnreachable.code, path=share.path)
+    log.warning("job %s waits for %s: %s", context.job.id if context and context.job else "-", share.path, share.message)
+    return share
+
+
+async def _give_up_if_last(context, session, ep: AnimeEpisode, code: str, message: str) -> None:
+    """The 5th failed try of a job that is not waiting for a share: the episode shows Failed with why, never stays Importing."""
+    if context and context.job and context.job.attempts + 1 >= RETRY.max_attempts:
+        await session.rollback()
+        await session.refresh(ep)
+        ep.anime_episode_state_code = "failed"
+        m = await pipeline.media_of(session, ep.id)
+        if m is not None:
+            m.error_reason_code, m.error_message = code, message
+        await session.commit()
+        await publish_episode(session, ep.id)
+        log.error("ep %s: gave up after %d tries: %s", ep.id, RETRY.max_attempts, message)
+
+
+@proc_app.task(name="import_episode", queue="import", retry=SHARE_RETRY, pass_context=True)
 @announced
 async def import_episode(context, torrent_id: int, episode_id: int | None = None) -> str | None:
     async with SessionLocal() as session:
@@ -172,11 +210,12 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
             picked = library.pick_video(engine.files(t.id))
             if picked is None:
                 _remember_error(context, "copy_failed", path=t.save_path)
+                await _give_up_if_last(context, session, ep, "copy_failed", "no video file in the torrent")
                 raise RuntimeError("no video file in torrent")
             source = Path(t.save_path) / picked[0]
-        if await library_offline(session):
-            _remember_error(context, "library_unreachable", path=str(get_settings().library_dir))
-            raise library.LibraryUnreachable(str(get_settings().library_dir))
+        if reason := await storage.probe_media(session):
+            await storage.report("media", reason)
+            raise await _waits_for(context, library.LibraryUnreachable(reason))
         dest = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title],
                                     library.quality_of(release.title), source.suffix)
         state = ep.anime_episode_state_code
@@ -189,12 +228,20 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
                 copied, size = False, (await asyncio.to_thread(dest.stat)).st_size
             else:
                 copied, size = True, await asyncio.to_thread(library.copy_in, source, dest)
-        except library.LibraryUnreachable:
-            _remember_error(context, "library_unreachable", path=str(get_settings().library_dir))
+        except library.LibraryUnreachable as e:
+            await storage.report("media", e.message)
+            raise await _waits_for(context, e)
+        except library.CopyMismatch as e:
+            _remember_error(context, "copy_failed", path=str(dest))
+            log.error("import ep %s: %s", ep.id, e)
+            await _give_up_if_last(context, session, ep, "copy_failed", str(e))
             raise
         except OSError as e:
+            if share := await storage.lost(e):
+                raise await _waits_for(context, share) from e
             _remember_error(context, "copy_failed", path=str(dest))
             log.error("import ep %s: copy failed: %s", ep.id, e)
+            await _give_up_if_last(context, session, ep, "copy_failed", str(e))
             raise RuntimeError(str(e)) from e
         await session.refresh(ep)
         if await pipeline.release_id_of(session, ep) != release.id or ep.anime_episode_state_code != state:
@@ -547,20 +594,62 @@ async def tick_library(timestamp: int) -> int:
 
 
 async def reconcile_library() -> int:
+    """The file checks run in a thread, so a slow share never holds the app; a share error stops the scan and nothing
+    changes."""
     async with SessionLocal() as session:
         rows = (await session.scalars(select(AnimeEpisode).where(
             AnimeEpisode.anime_episode_state_code == "in_library", AnimeEpisode.file_path.is_not(None)))).all()
-        if not rows or not library.root_reachable(expect_files=True):
+        if not rows:
+            return 0
+        if reason := await storage.probe("media", expect_files=True):
+            await storage.report("media", reason)
+            return 0
+        paths = [ep.file_path for ep in rows]
+        try:
+            present = await asyncio.to_thread(lambda: [library.file_present(p) for p in paths])
+        except OSError as e:
+            if storage.is_share_error(e):
+                await storage.report("media", storage.describe(e))
+            log.warning("library scan stopped, no episode marked removed: %s on %s", storage.describe(e), e.filename)
             return 0
         removed = 0
-        for ep in rows:
-            if not library.file_present(ep.file_path):
+        for ep, here in zip(rows, present):
+            if not here:
                 session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="file_deleted",
                                               description=ep.file_path))
                 ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "removed", None, None
                 removed += 1
         await session.commit()
     return removed
+
+
+@proc_app.periodic(cron="* * * * *", periodic_id="storage")
+@proc_app.task(name="tick_storage", queue="match", queueing_lock="tick_storage")
+async def tick_storage(timestamp: int) -> int:
+    """Every minute: is /media or /downloads lost, or back (storage_outage)."""
+    return len(await check_storage())
+
+
+# The jobs that wait for each share while it is lost (SHARE_RETRY).
+WAITING_ON = {"media": ["import_episode"], "downloads": ["check_media", "convert_episode", "import_episode"]}
+
+
+async def check_storage() -> list[str]:
+    """Probe both shares; the torrents and jobs waiting for one that answers again go on now, not at their next try."""
+    from app.services import downloads
+
+    back = await storage.check_all()
+    if "downloads" in back:
+        async with SessionLocal() as session:
+            await downloads.resume_waiting(session)
+    tasks = sorted({task for code in back for task in WAITING_ON[code]})
+    if tasks:
+        async with SessionLocal() as session:
+            await session.execute(text("UPDATE procrastinate_jobs SET scheduled_at = now() "
+                                       "WHERE status = 'todo' AND task_name = ANY(:tasks) AND scheduled_at > now()"),
+                                  {"tasks": tasks})
+            await session.commit()
+    return back
 
 
 async def retry_stalled_jobs() -> int:

@@ -88,6 +88,27 @@ async def probe_media(session) -> str | None:
     return await probe("media", expect_files=await library_lists_files(session))
 
 
+async def lost(e: BaseException) -> StorageUnreachable | None:
+    """The share an error came from, when the share is lost: one that does not answer now, or a share error number.
+    It is saved as an outage. None for any other error, like a file that is not there."""
+    if not isinstance(e, OSError):
+        return None
+    async with SessionLocal() as session:
+        has_files = await library_lists_files(session)
+    for code in CODES:
+        reason = await probe(code, expect_files=has_files and code == "media")
+        if reason:
+            break
+    else:
+        if not is_share_error(e):
+            return None
+        downloads = str(path_of("downloads"))
+        code = "downloads" if e.filename and str(e.filename).startswith(downloads) else "media"
+        reason = describe(e)
+    await report(code, reason)
+    return StorageUnreachable(code, reason)
+
+
 async def _open_outage(session, storage_code: str) -> StorageOutage | None:
     # The lock on the share's own storage row makes two jobs that find it away at once write one row.
     await session.execute(select(Storage.code).where(Storage.code == storage_code).with_for_update())
