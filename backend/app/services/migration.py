@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
 from app.models import Anime, AnimeEpisode, AnimeEpisodeEvent, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, DataMigrationStep
-from app.services import catalog, dmhy, library, subgroups, titles, tmdb
+from app.services import catalog, dmhy, http, library, subgroups, titles, tmdb
 from app.services.tvdb import TvdbEpisode
 
 log = logging.getLogger(__name__)
@@ -347,7 +347,7 @@ async def import_sonarr() -> None:
             await session.commit()
         return
     async with httpx.AsyncClient(base_url=env.migrate_sonarr_url.rstrip("/"), headers={"X-Api-Key": env.migrate_sonarr_api_key},
-                                 timeout=30) as client:
+                                 timeout=30, transport=http.LoggingTransport()) as client:
         async def get(path: str, **params):
             try:
                 r = await client.get(path, params=params)
