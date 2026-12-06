@@ -42,6 +42,7 @@ export function DownloadsPage() {
   const [busy, setBusy] = useState(null)
   const list = useApi(listDownloads, [])
   const status = useApi(getSystemStatus, [])
+  const media = status.data?.library?.state // undefined while the status loads: the card shows "—", never Unreachable
   useEvents((e) => {
     if (e.type === "torrent.updated") {
       if (!list.data?.some((r) => r.id === e.payload.id)) return list.reload({ quiet: true })
@@ -75,7 +76,7 @@ export function DownloadsPage() {
           <Stat icon={ArrowDown} label={t("downloads.statDown")} value={formatRate(down)} sub={t("downloads.statActive", { n: count("active") })} />
           <Stat icon={ArrowUp} label={t("downloads.statUp")} value={formatRate(up)} sub={t("downloads.statSeeding", { n: count("seeding") })} />
           <Stat icon={HardDrive} label="/downloads" value={formatBytes(status.data?.downloads?.freeBytes)} sub={t("downloads.free")} />
-          <Stat icon={HardDrive} label="/media" value={status.data?.library?.state === "ok" ? formatBytes(status.data?.library?.freeBytes) : t("health.unreachable")} sub={t("downloads.free")} warn={status.data?.library?.state !== "ok"} />
+          <Stat icon={HardDrive} label="/media" value={media === "ok" ? formatBytes(status.data.library.freeBytes) : media === "unreachable" ? t("health.unreachable") : "—"} sub={t("downloads.free")} warn={media === "unreachable"} />
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>

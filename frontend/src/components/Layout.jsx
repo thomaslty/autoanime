@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useLocation } from "react-router"
 import {
   CalendarDays, Clapperboard, Database, Download, FlaskConical, HardDrive, ListChecks, RotateCcw, Search, Settings, Zap,
@@ -37,6 +37,7 @@ function AppSidebar({ status }) {
   const { t } = useT()
   const { pathname } = useLocation()
   const libraryOk = status?.library?.state === "ok"
+  const libraryDown = status?.library?.state === "unreachable"
   return (
     <Sidebar collapsible="icon" className="overflow-hidden">
       <SidebarHeader className="flex flex-row items-center justify-between py-4">
@@ -79,9 +80,10 @@ function AppSidebar({ status }) {
             <FooterRow
               icon={HardDrive}
               ok={libraryOk}
-              warn={!libraryOk}
+              warn={libraryDown}
+              loading={!status}
               label={t("health.library", { path: status?.library?.path || "/media" })}
-              tip={libraryOk ? t("health.free", { size: formatBytes(status?.library?.freeBytes) }) : t("health.unreachable")}
+              tip={libraryOk ? t("health.free", { size: formatBytes(status?.library?.freeBytes) }) : libraryDown ? t("health.unreachable") : null}
             />
             <TvdbAttribution short className="block pt-1 text-[11px]" />
           </div>
@@ -91,12 +93,12 @@ function AppSidebar({ status }) {
   )
 }
 
-function FooterRow({ icon: Icon, ok, warn, label, tip }) {
+function FooterRow({ icon: Icon, ok, warn, loading, label, tip }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <div className="flex items-center gap-2">
-          <StatusDot ok={ok} warn={warn} />
+          <StatusDot ok={ok} warn={warn} loading={loading} />
           <Icon className="size-3.5" />
           <span className="truncate">{label}</span>
         </div>
@@ -159,10 +161,19 @@ function MigrationBanner({ migration, onChange }) {
 export function Layout({ children }) {
   const { t } = useT()
   const { data: status, setData } = useApi(getSystemStatus, [])
+  // The sidebar counts follow torrent and job events, one status call every 5 s at most: a busy engine sends dozens
+  // of torrent updates a second, and one call each flooded the server.
+  const countsDue = useRef(null)
+  const countsAt = useRef(0)
+  useEffect(() => () => clearTimeout(countsDue.current), [])
   useEvents((e) => {
     if (e.type === "migration.updated") setData((s) => (s ? { ...s, migration: e.payload } : s))
-    if (e.type === "torrent.updated" || e.type === "torrent.removed" || e.type === "job.updated") {
-      getSystemStatus().then((s) => setData((prev) => (prev ? { ...prev, activeDownloads: s.activeDownloads, failedJobs: s.failedJobs } : s)))
+    if ((e.type === "torrent.updated" || e.type === "torrent.removed" || e.type === "job.updated") && !countsDue.current) {
+      countsDue.current = setTimeout(() => {
+        countsDue.current = null
+        countsAt.current = Date.now()
+        getSystemStatus().then((s) => setData((prev) => (prev ? { ...prev, activeDownloads: s.activeDownloads, failedJobs: s.failedJobs } : s)))
+      }, Math.max(0, countsAt.current + 5000 - Date.now()))
     }
   })
   const libraryDown = status?.library?.state === "unreachable"

@@ -155,7 +155,7 @@ export function QueuePage() {
                           {t(`queue.status.${j.status}`)}
                         </span>
                       </TableCell>
-                      <TableCell className="text-right text-xs tabular-nums text-muted-foreground">{j.attempts}/{j.maxAttempts}</TableCell>
+                      <TableCell className="text-right text-xs tabular-nums text-muted-foreground">{j.maxAttempts ? `${j.attempts}/${j.maxAttempts}` : j.attempts}</TableCell>
                       <TableCell className="pr-5 text-right">
                         {j.status === "failed" ? (
                           <Button size="xs" variant="outline" disabled={busy === j.id} onClick={() => act(j.id, () => retryJob(j.id), t("queue.retried"))} data-testid="retry-job">
