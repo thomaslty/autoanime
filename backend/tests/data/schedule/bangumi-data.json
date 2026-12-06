@@ -1,0 +1,408 @@
+{
+ "siteMeta": {},
+ "items": [
+  {
+   "title": "転生したら剣でしたⅡ",
+   "titleTranslate": {
+    "en": [
+     "Reincarnated as a Sword Season 2"
+    ],
+    "zh-Hans": [
+     "转生成为魔剑 第二季",
+     "转生就是剑 第二季",
+     "转生成为魔剑了 第二季"
+    ],
+    "zh-Hant": [
+     "轉生就是劍 第二季"
+    ]
+   },
+   "type": "tv",
+   "lang": "ja",
+   "officialSite": "https://tenken-anime.com/",
+   "begin": "2026-10-07T15:00:00.000Z",
+   "broadcast": "R/2026-10-07T15:00:00.000Z/P7D",
+   "end": "",
+   "comment": "",
+   "sites": [
+    {
+     "site": "bangumi",
+     "id": "412008"
+    },
+    {
+     "site": "anibt",
+     "id": "412008"
+    },
+    {
+     "site": "gamer",
+     "id": "129331",
+     "begin": "2026-09-30T15:30:00.000Z",
+     "broadcast": "R/2026-09-30T15:30:00.000Z/P7D"
+    },
+    {
+     "site": "gamer_hk",
+     "id": "129331",
+     "begin": "2026-09-30T15:30:00.000Z",
+     "broadcast": "R/2026-09-30T15:30:00.000Z/P7D"
+    },
+    {
+     "site": "ani_one",
+     "id": "PLda0nlUh5ys0",
+     "url": "https://www.youtube.com/show/VLPLda0nlUh5ys0?season=2&sbp=CgEyGgAqC2xhOWdtZVlyNGVBQAFKDVBTU3VsdkxmU0d6bjg%253D",
+     "begin": "2026-09-30T15:30:07.000Z",
+     "broadcast": "R/2026-09-30T15:30:07.000Z/P7D"
+    },
+    {
+     "site": "ani_one_asia",
+     "id": "PLcSpWjb7H0lk",
+     "url": "https://www.youtube.com/show/VLPLcSpWjb7H0lk?season=2&sbp=CgEyGgAqCzBSUmZrSmxmQldrQAFKDVBTUHEzMHU0dXNaZ1E%253D",
+     "begin": "2026-09-30T15:30:07.000Z",
+     "broadcast": "R/2026-09-30T15:30:07.000Z/P7D"
+    },
+    {
+     "site": "abema",
+     "id": "11-46",
+     "begin": "",
+     "broadcast": ""
+    },
+    {
+     "site": "mikan",
+     "id": "4056"
+    },
+    {
+     "site": "bangumi_moe",
+     "id": "6abdf90b98d9339c5c7431a4"
+    },
+    {
+     "site": "acgnx",
+     "id": "轉生 劍|魔劍"
+    },
+    {
+     "site": "dmhy",
+     "id": "轉生 劍|魔劍"
+    },
+    {
+     "site": "tmdb",
+     "id": "tv/134667/season/2"
+    },
+    {
+     "site": "mal",
+     "id": "53913"
+    },
+    {
+     "site": "aniList",
+     "id": "159042"
+    }
+   ]
+  },
+  {
+   "title": "薬屋のひとりごと(第3期)",
+   "titleTranslate": {
+    "zh-Hans": [
+     "药屋少女的呢喃 第三季",
+     "药师少女的独语 第三季"
+    ],
+    "zh-Hant": [
+     "藥師少女的獨語 第三季"
+    ]
+   },
+   "type": "tv",
+   "lang": "ja",
+   "officialSite": "https://kusuriyanohitorigoto.jp/season3/",
+   "begin": "2026-10-02T14:00:00.000Z",
+   "broadcast": "R/2026-10-02T14:00:00.000Z/P7D",
+   "end": "",
+   "comment": "",
+   "sites": [
+    {
+     "site": "bangumi",
+     "id": "568244"
+    },
+    {
+     "site": "nicovideo",
+     "id": "kusuriyanohitorigoto3",
+     "begin": "",
+     "broadcast": ""
+    },
+    {
+     "site": "unext",
+     "id": "SID0316422",
+     "begin": "2026-09-16T03:00:00.000Z",
+     "broadcast": "R/2026-09-16T03:00:00.000Z/P7D"
+    },
+    {
+     "site": "abema",
+     "id": "19-174",
+     "begin": "",
+     "broadcast": ""
+    },
+    {
+     "site": "netflix",
+     "id": "81712068",
+     "begin": "2026-10-01T16:00:00.000Z",
+     "broadcast": "R/2026-10-01T16:00:00.000Z/P7D"
+    },
+    {
+     "site": "danime",
+     "id": "26610",
+     "begin": "2026-10-02T15:00:00.000Z",
+     "broadcast": "R/2026-10-02T15:00:00.000Z/P7D"
+    },
+    {
+     "site": "prime",
+     "id": "B0HF81TV1T",
+     "begin": "",
+     "broadcast": ""
+    },
+    {
+     "site": "acgnx",
+     "id": "藥師|藥屋 獨語|呢喃"
+    },
+    {
+     "site": "anibt",
+     "id": "568244"
+    },
+    {
+     "site": "dmhy",
+     "id": "藥師|藥屋 獨語|呢喃"
+    },
+    {
+     "site": "mikan",
+     "id": "4106"
+    },
+    {
+     "site": "bangumi_moe",
+     "id": "6abdf90d98d9339c5c7431b6"
+    },
+    {
+     "site": "tmdb",
+     "id": "tv/220542/season/1/episode/49"
+    }
+   ]
+  },
+  {
+   "title": "フールナイト",
+   "titleTranslate": {
+    "zh-Hans": [
+     "愚者之夜"
+    ],
+    "zh-Hant": [
+     "愚者之夜"
+    ]
+   },
+   "type": "web",
+   "lang": "ja",
+   "officialSite": "https://foolnight.com",
+   "begin": "2026-11-25T16:00:00.000Z",
+   "broadcast": "",
+   "end": "",
+   "comment": "",
+   "sites": [
+    {
+     "site": "bangumi",
+     "id": "661692"
+    },
+    {
+     "site": "netflix",
+     "id": "81991076",
+     "begin": "2026-11-26T00:00:00.000Z",
+     "broadcast": "R/2026-11-26T00:00:00.000Z/P7D"
+    },
+    {
+     "site": "mal",
+     "id": "64459"
+    },
+    {
+     "site": "aniList",
+     "id": "213457"
+    },
+    {
+     "site": "anidb",
+     "id": "20121"
+    },
+    {
+     "site": "tmdb",
+     "id": "tv/326247"
+    }
+   ]
+  },
+  {
+   "title": "GROTESQQQUE -グロテスク-",
+   "titleTranslate": {
+    "zh-Hans": [
+     "GROTESQQQUE -怪异-"
+    ]
+   },
+   "type": "movie",
+   "lang": "ja",
+   "officialSite": "https://movie-gtq123.com/",
+   "begin": "2026-11-05T16:00:00.000Z",
+   "broadcast": "",
+   "end": "2026-11-05T16:00:00.000Z",
+   "comment": "",
+   "sites": [
+    {
+     "site": "bangumi",
+     "id": "502499"
+    },
+    {
+     "site": "mikan",
+     "id": "4128"
+    },
+    {
+     "site": "anibt",
+     "id": "502499"
+    }
+   ]
+  },
+  {
+   "title": "TANK CHAIR-戦車椅子-",
+   "titleTranslate": {
+    "zh-Hans": [
+     "战车椅子"
+    ]
+   },
+   "type": "tv",
+   "lang": "ja",
+   "officialSite": "https://www.tankchair-anime.com/",
+   "begin": "2026-10-04T14:00:00.000Z",
+   "broadcast": "R/2026-10-04T14:00:00.000Z/P7D",
+   "end": "",
+   "comment": "",
+   "sites": [
+    {
+     "site": "bangumi",
+     "id": "636023"
+    },
+    {
+     "site": "nicovideo",
+     "id": "tankchair",
+     "begin": "",
+     "broadcast": ""
+    },
+    {
+     "site": "unext",
+     "id": "SID0316446",
+     "begin": "2026-09-30T03:00:00.000Z",
+     "broadcast": "R/2026-09-30T03:00:00.000Z/P7D"
+    },
+    {
+     "site": "bangumi_moe",
+     "id": "6abdf90398d9339c5c74316c"
+    },
+    {
+     "site": "danime",
+     "id": "29251",
+     "begin": "2026-10-07T14:30:00.000Z",
+     "broadcast": "R/2026-10-07T14:30:00.000Z/P7D"
+    },
+    {
+     "site": "prime",
+     "id": "B0HFRVGX87",
+     "begin": "",
+     "broadcast": ""
+    },
+    {
+     "site": "mikan",
+     "id": "4075"
+    },
+    {
+     "site": "anibt",
+     "id": "636023"
+    },
+    {
+     "site": "acgnx",
+     "id": "戰車椅子"
+    },
+    {
+     "site": "dmhy",
+     "id": "戰車椅子"
+    },
+    {
+     "site": "tmdb",
+     "id": "tv/320377"
+    }
+   ]
+  },
+  {
+   "title": "ヒロイン？聖女？いいえ、オールワークスメイドです(誇)！",
+   "titleTranslate": {
+    "zh-Hans": [
+     "女主角？圣女？不，我是杂役女仆（自豪）！"
+    ],
+    "zh-Hant": [
+     "女主角？聖女？都不對，我是雜役女僕（自豪）！"
+    ],
+    "en": [
+     "Heroine? Saint? No, I'm an All-Works Maid (and Proud of It)!"
+    ]
+   },
+   "type": "tv",
+   "lang": "ja",
+   "officialSite": "https://all-works-maid-anime.com/",
+   "begin": "2026-07-01T13:00:00.000Z",
+   "broadcast": "R/2026-07-01T13:00:00.000Z/P7D",
+   "end": "2026-09-09T14:00:00.000Z",
+   "comment": "",
+   "sites": [
+    {
+     "site": "bangumi",
+     "id": "558064"
+    },
+    {
+     "site": "mal",
+     "id": "61686"
+    },
+    {
+     "site": "aniList",
+     "id": "192800"
+    },
+    {
+     "site": "anidb",
+     "id": "19327"
+    },
+    {
+     "site": "tmdb",
+     "id": "tv/286346"
+    },
+    {
+     "site": "crunchyroll",
+     "id": "GT00378069",
+     "begin": "2026-06-24T14:30:00.000Z",
+     "broadcast": "R/2026-06-24T14:30:00.000Z/P7D"
+    },
+    {
+     "site": "danime",
+     "id": "29038",
+     "begin": "2026-06-24T13:30:00.000Z",
+     "broadcast": "R/2026-06-24T13:30:00.000Z/P7D"
+    },
+    {
+     "site": "abema",
+     "id": "54-121",
+     "begin": "",
+     "broadcast": ""
+    },
+    {
+     "site": "mikan",
+     "id": "3980"
+    },
+    {
+     "site": "bangumi_moe",
+     "id": "6a71538ab56eb30ad03fd507"
+    },
+    {
+     "site": "acgnx",
+     "id": "雜役女僕"
+    },
+    {
+     "site": "anibt",
+     "id": "558064"
+    },
+    {
+     "site": "dmhy",
+     "id": "雜役女僕"
+    }
+   ]
+  }
+ ]
+}

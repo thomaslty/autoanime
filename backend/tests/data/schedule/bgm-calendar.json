@@ -1,0 +1,72 @@
+[
+ {
+  "weekday": {
+   "en": "Mon",
+   "cn": "星期一",
+   "ja": "月耀日",
+   "id": 1
+  },
+  "items": [
+   {
+    "id": 418229,
+    "type": 2,
+    "name": "魔法少女育成計画 restart",
+    "name_cn": "魔法少女育成计划 restart",
+    "air_date": "2026-10-05",
+    "air_weekday": 1,
+    "images": {
+     "large": "https://lain.bgm.tv/pic/cover/l/52/fe/418229_gcFij.jpg"
+    },
+    "rating": {
+     "score": 6.1
+    }
+   }
+  ]
+ },
+ {
+  "weekday": {
+   "en": "Fri",
+   "cn": "星期五",
+   "ja": "金耀日",
+   "id": 5
+  },
+  "items": [
+   {
+    "id": 568244,
+    "type": 2,
+    "name": "薬屋のひとりごと 第3期",
+    "name_cn": "药屋少女的呢喃 第三季",
+    "air_date": "2026-10-02",
+    "air_weekday": 5,
+    "images": {
+     "large": "https://lain.bgm.tv/pic/cover/l/80/6f/568244_Cj9mZ.jpg"
+    },
+    "rating": {
+     "score": 7.9
+    }
+   }
+  ]
+ },
+ {
+  "weekday": {
+   "en": "Sat",
+   "cn": "星期六",
+   "ja": "土耀日",
+   "id": 6
+  },
+  "items": [
+   {
+    "id": 733809,
+    "type": 2,
+    "name": "Vikings Versus Cannibals",
+    "name_cn": "",
+    "air_date": "2026-10-31",
+    "air_weekday": 6,
+    "images": null,
+    "rating": {
+     "score": 0
+    }
+   }
+  ]
+ }
+]

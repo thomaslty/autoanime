@@ -47,6 +47,22 @@ def clean_db():
 
 
 @pytest.fixture
+def sites(monkeypatch):
+    """The four Schedule sites on one local server; bgm.tv answers its "Can not connect to MySQL server" page until a
+    test clears sites.mysql."""
+    from app.services import acgsecrets, bangumi, bangumi_data, syoboi
+    from tests.schedule_sites_server import SitesServer
+
+    server = SitesServer()
+    monkeypatch.setattr(bangumi, "BASE", server.url)
+    monkeypatch.setattr(bangumi_data, "DATA_URL", f"{server.url}/npm/bangumi-data@0.3/dist/data.json")
+    monkeypatch.setattr(acgsecrets, "BASE", server.url)
+    monkeypatch.setattr(syoboi, "BASE", server.url)
+    yield server
+    server.close()
+
+
+@pytest.fixture
 def db():
     with psycopg.connect(TEST_URL, autocommit=True) as conn:
         yield conn

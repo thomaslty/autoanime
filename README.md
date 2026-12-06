@@ -153,7 +153,7 @@ Building or running it from source: [docs/development.md](docs/development.md).
 
 ## Attribution
 
-Schedule data from [Bangumi](https://bgm.tv). Show data and posters from [TMDB](https://www.themoviedb.org); this product uses the TMDB API but is not endorsed or certified by TMDB.
+Schedule data from [Bangumi](https://bgm.tv), and when Bangumi does not answer from [bangumi-data](https://github.com/bangumi-data/bangumi-data) (CC BY 4.0), [acgsecrets.hk](https://acgsecrets.hk) and [しょぼいカレンダー](https://cal.syoboi.jp). Show data and posters from [TMDB](https://www.themoviedb.org); this product uses the TMDB API but is not endorsed or certified by TMDB.
 
 [![TheTVDB](https://www.thetvdb.com/images/attribution/logo1.png)](https://thetvdb.com/subscribe)
 
