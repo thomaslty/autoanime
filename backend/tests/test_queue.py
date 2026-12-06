@@ -176,7 +176,7 @@ async def test_an_import_never_copies_into_an_empty_library_while_the_database_h
         if ep.anime_episode_state_code not in ("wanted", "queued", "downloading", "checking"):
             break
         await asyncio.sleep(0.25)
-    assert ep.anime_episode_state_code == "importing"
+    assert ep.anime_episode_state_code == "importing", (ep.anime_episode_state_code, queue.job_errors)
     assert list((tmp_path / "media").iterdir()) == []  # the unmounted share stays empty
 
 
