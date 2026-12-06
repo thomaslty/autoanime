@@ -23,13 +23,6 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 ## Logging
 - Each module logs through `logging.getLogger(__name__)` into `./data/log/<date>.log`: DEBUG for each command, prompt and answer (cut to 2,000 characters), INFO for each step done, WARNING for a retry or a fallback, ERROR for a give-up, and never a key's value, like `backend/app/services/convert.py` — seen 9, human, 2026-12-01
 
-## Outside data and images
-- Covers and posters never reach the browser as their site's URL: the API sends `/api/images/…` (`images.poster_src`, `images.cover_src`) and the app saves each one once as WebP under `/data/images`, like `backend/app/services/images.py` — seen 1, human, 2026-11-30
-- The Schedule's covers are Bangumi's large cover through its 400 px resizer (`/r/400/pic/<cover_path>`), never the 150 px `common` one, like `_cover_path` in `backend/app/services/bangumi.py` — seen 1, human, 2026-11-30
-- What a screen or job reads from an outside site (the Schedule list, show details, other names) is stored in the database, not kept in memory or a file cache, like `bangumi_subject` read by `entries_for` in `backend/app/api/schedule.py` — seen 2, human, 2026-11-30
-- Stored outside data has a fetched time and is fetched again on a schedule: a show every 12 h until it ends, a running Bangumi season every 6 h, a past one once; a blank from the site never erases ours and a value you set (`name_zh_set_by_user`) is kept, like `catalog.refresh_anime` — seen 2, human, 2026-11-30
-- A call AutoAnime makes to another app on its own events, like the Jellyfin reload, starts at once on the first event; later events join one waiting job (`queueing_lock`) that goes when the other app is idle and a gap has passed, never a fixed wait before the first call, like `reload_jellyfin` in `backend/app/queue.py` — seen 1, human, 2026-12-01
-
 ## Settings
 - A `.env` setting that tunes behaviour has a default in `backend/app/config.py` and sits commented out with that default in `.env.example`, so nobody has to set it, like `JELLYFIN_RELOAD_GAP_SECONDS`, and `LOG_LEVEL`, `ZHCONVERT_URL`, `FONT_NAME` — seen 2, human, 2026-12-01
 
@@ -38,11 +31,14 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - Engine callbacks run on libtorrent's thread and reach the database only through `_run(...)` onto the event loop; keep the future when the write must finish before shutdown, like `backend/app/services/downloads.py` `on_resume_data` — seen 5, code, 2026-11-30
 - After an `await` that lets API requests run (a thread copy, a network call), reload the row and check it did not change before writing a result onto it, like the release check after the copy in `backend/app/queue.py` `import_episode` and `session.refresh(anime)` after the TMDB call in `refresh_due_shows` — seen 3, code, 2026-11-30
 
+## Database
+- `alembic revision --autogenerate` against the local database also writes drops of the 13 old `legacy_*` tables, which only that database has: delete them from the revision and keep only this change, like `backend/alembic/versions/0006_anime_season_bangumi_id_without_foreign_.py` — seen 2, code, 2026-12-06
+
 ## Errors
-- An error code stored on a row (episode, torrent, link) gets an `error_reason` row in `backend/app/seed.sql` with English and 繁體 labels, and every code the API sends gets `errors.<code>` in both languages in `frontend/src/i18n/messages.js`, like `library_unreachable`, and `media_unreadable` — seen 4, code, 2026-12-01
+- An error code stored on a row (episode, torrent, link) gets an `error_reason` row in `backend/app/seed.sql` with English and 繁體 labels, and every code the API sends gets `errors.<code>` in both languages in `frontend/src/i18n/messages.js`, like `library_unreachable`, `media_unreadable` and `schedule_unreachable` — seen 5, code, 2026-12-06
 
 ## Testing
-- An outside app a test talks to is a real HTTP server on 127.0.0.1 (`ThreadingHTTPServer`) that records the calls it got and can answer an error, never a mock of httpx; one that several test files use sits in `backend/tests/<app>_server.py`, like `jellyfin_server.py`, and `zhconvert_server.py`, `llm_server.py` — seen 6, code, 2026-12-01
+- An outside app a test talks to is a real HTTP server on 127.0.0.1 (`ThreadingHTTPServer`) that records the calls it got and can answer an error, never a mock of httpx; one that several test files use sits in `backend/tests/<app>_server.py`, like `jellyfin_server.py`, and `zhconvert_server.py`, `llm_server.py`, `schedule_sites_server.py` (four sites from real saved pages) — seen 7, code, 2026-12-06
 - A bug fix starts with a failing test named as the behaviour in plain English, like `test_a_long_episode_title_is_shortened_so_the_file_name_fits_255_bytes` in `backend/tests/test_library.py`, and `test_a_japanese_track_is_not_read_as_chinese` in `backend/tests/test_media.py` — seen 25, code, 2026-12-01
 - Media tests use real files made by ffmpeg (`tests/media_helpers.py`) and real torrents from a libtorrent seeder (`tests/torrent_helpers.Seeder`), never a mocked probe or engine, like `backend/tests/test_scenarios.py` — seen 9, code, 2026-12-01
 - A change to how subtitles are found, converted or checked keeps `backend/tests/test_scenarios.py` passing: the user's three cases (a track in the mkv, an .ass in a zip or next to the video, a title saying Traditional), each Traditional and Simplified through 繁化姬, and a Traditional track whose opening is Simplified (1d) — seen 2, human, 2026-12-01
