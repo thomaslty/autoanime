@@ -101,7 +101,7 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
       const r = await trackAnime({
         tmdbId: candidate.tmdbId, tvdbId: candidate.tvdbId, tvdbName: candidate.tvdbName, nameZh: candidate.nameZh, nameOriginal: candidate.nameOriginal, year: candidate.firstAirYear,
         hue: candidate.hue, overview: candidate.overview, seasonNumber, episodeCount: season.episodeCount, premiere: season.airDate,
-        link, offset: Number(finder.offset) || 0, mode, backfill, bangumiId: entry?.bangumiId, subtitle: finder.primary?.subtitleSource === "track" ? finder.subtitle || "track:zh-Hant" : "keep",
+        link, offset: Number(finder.offset) || 0, mode, backfill, bangumiId: entry?.bangumiId, subtitle: (finder.primary?.subtitleSource === "track" && finder.subtitle) || "track:zh-Hant",
       })
       if (finder.backup) await addSeasonLink(r.seasonId, { ...finder.backup.link })
       toast({

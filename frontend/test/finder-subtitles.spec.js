@@ -36,6 +36,35 @@ test("a season nothing is known about shows its pick and offers every kind", asy
   await page.screenshot({ path: "test/screenshots/finder-subtitles-spec-season-list.png" })
 })
 
+test("a release that names no track inside the file tracks the season with the Traditional burn-in, not Keep", async ({ page }) => {
+  test.setTimeout(120000)
+  // every group found reads as burned in, like ANi's [CHT]; the Track box shows no Subtitles box for it
+  await page.route("**/api/seasons/find-releases", async (route) => {
+    const body = await (await route.fetch()).json()
+    for (const c of body.candidates) Object.assign(c, { subtitleSource: "burned_in", subtitleLanguages: ["zh-Hant"], subtitleReadBy: "code" })
+    await route.fulfill({ json: body })
+  })
+  let sent
+  await page.route("**/api/anime", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    sent = route.request().postDataJSON()
+    await route.fulfill({ status: 500, json: { code: "unknown", detail: {} } })
+  })
+  await page.goto("/search?q=" + encodeURIComponent("黑色五葉草"))
+  await page.getByTestId("tmdb-search").press("Enter")
+  const result = page.getByTestId("result-73223")
+  await result.getByRole("button", { name: /^(Track|Add season)/ }).click()
+  const dialog = page.getByTestId("track-dialog")
+  await dialog.getByRole("combobox").filter({ hasText: /Season \d/ }).first().click()
+  await page.getByRole("option", { name: /^Season 2\b/ }).first().click()
+  await page.getByTestId("track-next").click()
+  await expect(page.locator('[data-testid^="candidate-c-"]').first()).toBeVisible({ timeout: 90000 })
+  await expect(page.getByTestId("subtitle-pick")).toHaveCount(0)
+  await page.getByTestId("track-next").click()
+  await page.getByTestId("track-submit").click()
+  await expect.poll(() => sent?.subtitle).toBe("track:zh-Hant")
+})
+
 test("the season sets every episode, and one episode picks its own until you go back", async ({ page, request }) => {
   found = await findShow(request)
   const { show, ep } = found
