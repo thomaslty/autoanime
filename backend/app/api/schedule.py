@@ -3,45 +3,23 @@ that has it, with your status on each tile; Sync by hand; and the TMDB match for
 import asyncio
 import re
 from datetime import date
-from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.library import _candidate, library_ids
+from app.api.library import ScheduleSyncIn, _candidate, library_ids, sync_schedule_json
 from app.api.shapes import ApiError, hue_of, load_seasons, summary_json
 from app.db import get_session
 from app.models import Anime, AnimeSeason
 from app.services import bangumi, schedule, tmdb
 from app.services.finder import base_name
 from app.services.names import normalize
+from app.services.schedule import season_number_of
 
 router = APIRouter(prefix="/api/schedule")
 SEASON_KEY = re.compile(r"(\d{4})-(01|04|07|10)")
-SEASON_NO = re.compile(r"第\s*([一二三四五六七八九十\d]+)\s*[季期]|Season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+Season", re.I)
 
-
-def season_number_of(name: str) -> int:
-    from app.services.titles import _cn
-    m = SEASON_NO.search(name or "")
-    if not m:
-        return 1
-    return _cn(m.group(1)) if m.group(1) else int(m.group(2) or m.group(3))
-
-
-class SyncIn(BaseModel):
-    site: Literal["bgm_tv", "bangumi_data", "acgsecrets", "syoboi"] | None = None
-
-
-async def sync(session: AsyncSession, key: str, site: str | None) -> dict:
-    """Sync by hand: always downloads; the list stops at the first site that answers."""
-    try:
-        r = await schedule.sync_season(session, key, site, force=True)
-    except bangumi.BangumiError as e:
-        raise ApiError(e.code, 502)
-    return {"site": r.site, "shows": r.shows, "tried": r.tried}
 
 
 async def shows_for(session: AsyncSession, key: str) -> list[schedule.Show]:
@@ -118,10 +96,10 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
 
 
 @router.post("/{key}/sync")
-async def sync_schedule(key: str, body: SyncIn, session: AsyncSession = Depends(get_session)):
+async def sync_schedule(key: str, body: ScheduleSyncIn, session: AsyncSession = Depends(get_session)):
     if not SEASON_KEY.fullmatch(key):
         raise ApiError("not_found", 404)
-    return await sync(session, key, body.site)
+    return await sync_schedule_json(session, key, body.site)
 
 
 @router.post("/entries/{bangumi_id}/match")

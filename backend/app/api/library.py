@@ -1,6 +1,7 @@
 """My Anime, the detail page, seasons, links and episodes; tracking; TMDB search; the release finder."""
 import asyncio
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, UploadFile
 from pydantic import BaseModel
@@ -34,7 +35,7 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    catalog, collections, dmhy, finder, images, library, matcher, settings_row, subgroups, titles, tmdb, tvdb,
+    bangumi, catalog, collections, dmhy, finder, images, library, matcher, schedule, settings_row, subgroups, titles, tmdb, tvdb,
 )
 
 router = APIRouter(prefix="/api")
@@ -105,8 +106,38 @@ async def get_anime(anime_id: int, session: AsyncSession = Depends(get_session))
     data = await load_seasons(session, [s.id for s in seasons])
     offline = await library_offline(session)
     from app.api.shapes import airing_of
-    return {**anime_fields(a), "airing": airing_of(a, list(data.values())),
-            "seasons": [season_json(data[s.id], offline) for s in seasons], "libraryOffline": offline}
+    out = []
+    for s in seasons:
+        j = season_json(data[s.id], offline)
+        j["schedule"] = await schedule.show_line(session, a, s, date.fromisoformat(j["premiere"]) if j["premiere"] else None)
+        out.append(j)
+    return {**anime_fields(a), "airing": airing_of(a, list(data.values())), "seasons": out, "libraryOffline": offline}
+
+
+class ScheduleSyncIn(BaseModel):
+    site: Literal["bgm_tv", "bangumi_data", "acgsecrets", "syoboi"] | None = None
+
+
+async def sync_schedule_json(session: AsyncSession, key: str, site: str | None) -> dict:
+    """Sync by hand (Schedule page and anime page): always downloads; the list stops at the first site that answers."""
+    try:
+        r = await schedule.sync_season(session, key, site, force=True)
+    except bangumi.BangumiError as e:
+        raise ApiError(e.code, 502)
+    return {"site": r.site, "shows": r.shows, "tried": r.tried}
+
+
+@router.post("/seasons/{season_id}/schedule-sync")
+async def sync_season_schedule(season_id: int, body: ScheduleSyncIn, session: AsyncSession = Depends(get_session)):
+    """Sync the Schedule season this season's first episode aired in, then answer its new schedule line."""
+    season = await session.get(AnimeSeason, season_id)
+    premiere = await session.scalar(select(func.min(AnimeEpisode.air_date)).where(AnimeEpisode.anime_season_id == season_id))
+    if season is None or premiere is None:
+        raise ApiError("not_found", 404)
+    out = await sync_schedule_json(session, bangumi.season_key(premiere), body.site)
+    season = await session.get(AnimeSeason, season_id)
+    out["schedule"] = await schedule.show_line(session, await session.get(Anime, season.anime_id), season, premiere)
+    return out
 
 
 class AnimePatch(BaseModel):

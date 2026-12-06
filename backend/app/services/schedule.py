@@ -16,12 +16,16 @@ from app.models import (AcgsecretsAnime, AcgsecretsSeason, AcgsecretsSeasonAnime
                         SyoboiQuarterTitle, SyoboiTitle)
 from app.services import acgsecrets, bangumi, bangumi_data, images, syoboi
 from app.services.bangumi import BangumiError
+from app.services.finder import base_name
 from app.services.names import normalize
+from app.services.titles import _cn
 
 log = logging.getLogger(__name__)
 SITES = ("bgm_tv", "bangumi_data", "acgsecrets", "syoboi")
 STALE = timedelta(hours=6)
 KANA = re.compile(r"[\u3040-\u30ff]")
+SEASON_NO = re.compile(r"第\s*([一二三四五六七八九十\d]+)\s*[季期]|Season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+Season", re.I)
+NEAR = timedelta(days=45)  # how far a saved show's premiere may be from a season's first episode to be that season
 # Each site's season table, order table and its season column, show table, and the show's Bangumi id.
 TABLES = {
     "bgm_tv": (BangumiSeason, BangumiSeasonSubject, BangumiSeasonSubject.bangumi_season_id, BangumiSubject, BangumiSubject.id),
@@ -64,6 +68,13 @@ class Row(NamedTuple):
     premiere: date | None
     poster_url: str | None
     score: float | None
+
+
+def season_number_of(name: str) -> int:
+    m = SEASON_NO.search(name or "")
+    if not m:
+        return 1
+    return _cn(m.group(1)) if m.group(1) else int(m.group(2) or m.group(3))
 
 
 def season_end(year: int, month: int) -> datetime:
@@ -212,6 +223,36 @@ async def wall(session: AsyncSession, key: str) -> list[Show] | None:
 async def show(session: AsyncSession, bangumi_id: int) -> Show | None:
     """One show, mixed the same way, for Track's TMDB match."""
     return _mix(bangumi_id, {s: await _rows(session, s, [bangumi_id]) for s in SITES})
+
+
+async def _find_by_name(session: AsyncSession, anime, number: int, premiere: date) -> int | None:
+    """A saved show whose name, without its season words, is the anime's and whose season number is this season's; the
+    one that premiered nearest the season's first episode, within 45 days."""
+    names = {normalize(base_name(n)) for n in (anime.name_zh, anime.name_original) if n}
+    found = []
+    for site in SITES:
+        show_model, bid = TABLES[site][3:]
+        if site == "bangumi_data":
+            start = datetime.combine(premiere - NEAR, datetime.min.time(), bangumi_data.JAPAN)
+            rows = await session.execute(select(bid, show_model.name_zh, show_model.name_ja, show_model.begin_time).where(
+                bid.is_not(None), show_model.begin_time.between(start, start + 2 * NEAR)))
+            rows = [(i, zh, ja, bangumi_data.japan_date(t)) for i, zh, ja, t in rows]
+        else:
+            zh = show_model.name_ja if site == "syoboi" else show_model.name_zh  # syoboi has only the Japanese name
+            rows = await session.execute(select(bid, zh, show_model.name_ja, show_model.premiere_date).where(
+                bid.is_not(None), show_model.premiere_date.between(premiere - NEAR, premiere + NEAR)))
+        for i, zh, ja, day in rows:
+            if any(n and normalize(base_name(n)) in names and season_number_of(n) == number for n in (zh, ja)):
+                found.append((abs((day - premiere).days), SITES.index(site), i))
+    return min(found)[2] if found else None
+
+
+async def show_line(session: AsyncSession, anime, season, premiere: date | None) -> dict | None:
+    """The anime page's schedule line for a season: its Bangumi id, else a show found by name and season number; then the
+    mixed show's name, weekday and premiere, and the site its name came from."""
+    bangumi_id = season.bangumi_subject_id or (await _find_by_name(session, anime, season.season_number, premiere) if premiere else None)
+    s = await show(session, bangumi_id) if bangumi_id else None
+    return {"nameZh": s.name_zh, "weekday": s.weekday, "premiere": s.premiere, "site": s.site} if s else None
 
 
 async def probe(site: str) -> dict:

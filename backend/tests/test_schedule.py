@@ -259,3 +259,45 @@ async def test_sync_refuses_a_site_or_season_it_does_not_know(api, sites):
     assert (await api.post(f"/api/schedule/{KEY}/sync", json={"site": "mikan"})).status_code == 422
     assert (await api.post("/api/schedule/2026-05/sync", json={"site": None})).status_code == 404
     assert sites.calls == []
+
+
+async def kusuriya(session) -> tuple[int, int]:
+    """藥師少女的獨語 season 3, episode 1 on 2026-10-02 (season 95 on the server), not linked to a Bangumi id."""
+    from app.services import catalog
+    from tests.factories import weekly
+
+    anime = await catalog.ensure_anime(session, tmdb_id=219246, tvdb_id=None, name_zh="藥師少女的獨語", name_original="薬屋のひとりごと",
+                                       name_en="The Apothecary Diaries", year=2023, folder="/media/The Apothecary Diaries (2023)")
+    season = await catalog.ensure_season(session, anime, 3, weekly(date(2026, 10, 2), 12, season=3), mode="manual")
+    await session.commit()
+    return anime.id, season.id
+
+
+async def test_the_anime_page_line_names_the_site_its_name_came_from(api, sites, session):
+    anime_id, _ = await kusuriya(session)
+    line = lambda r: r.json()["seasons"][0]["schedule"]  # noqa: E731
+    assert line(await api.get(f"/api/anime/{anime_id}")) is None
+    await api.post(f"/api/schedule/{KEY}/sync", json={"site": "bangumi_data"})
+    assert line(await api.get(f"/api/anime/{anime_id}")) == {
+        "nameZh": "藥師少女的獨語 第三季", "weekday": 5, "premiere": "2026-10-02", "site": "bangumi_data"}
+    sites.mysql.clear()
+    await api.post(f"/api/schedule/{KEY}/sync", json={"site": "bgm_tv"})
+    assert line(await api.get(f"/api/anime/{anime_id}")) == {
+        "nameZh": "藥屋少女的呢喃 第三季", "weekday": 5, "premiere": "2026-10-02", "site": "bgm_tv"}
+
+
+async def test_anime_sync_syncs_the_season_its_first_episode_aired_in(api, sites, session, db):
+    _, season_id = await kusuriya(session)
+    r = await api.post(f"/api/seasons/{season_id}/schedule-sync", json={"site": None})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"site": "bangumi_data", "shows": 4, "tried": [{"site": "bgm_tv", "ok": False}, {"site": "bangumi_data", "ok": True}],
+                        "schedule": {"nameZh": "藥師少女的獨語 第三季", "weekday": 5, "premiere": "2026-10-02", "site": "bangumi_data"}}
+    assert db.execute("SELECT year, month FROM bangumi_data_season").fetchall() == [(2026, 10)]
+    r = await api.post(f"/api/seasons/{season_id}/schedule-sync", json={"site": "acgsecrets"})
+    assert r.json()["site"] == "acgsecrets" and r.json()["schedule"]["site"] == "bangumi_data"
+    sites.down.add("syoboi")
+    r = await api.post(f"/api/seasons/{season_id}/schedule-sync", json={"site": "syoboi"})
+    assert r.status_code == 502 and r.json()["code"] == "syoboi_unreachable"
+    db.execute("UPDATE anime_episode SET air_date = NULL")
+    assert (await api.post(f"/api/seasons/{season_id}/schedule-sync", json={"site": None})).status_code == 404
+    assert (await api.post("/api/seasons/999999/schedule-sync", json={"site": None})).status_code == 404
