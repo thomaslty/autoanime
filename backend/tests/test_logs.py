@@ -211,3 +211,34 @@ async def test_an_outside_error_answer_is_a_warning_with_its_body(caplog):
     assert r.status_code == 500 and r.json() == {"error": "down"}
     rec = next(rec for rec in caplog.records if rec.name == "app.services.http")
     assert rec.levelno == logging.WARNING and "→ 500" in rec.getMessage() and '{"error": "down"}' in rec.getMessage()
+
+
+
+# --- quiet fallbacks ----------------------------------------------------------------------------------------------------
+
+async def test_an_ai_that_does_not_answer_is_a_warning(monkeypatch, caplog):
+    from app.config import get_settings
+    from app.services import llm
+    s = get_settings()
+    monkeypatch.setattr(s, "llm_base_url", f"http://127.0.0.1:{closed_port()}/v1")
+    monkeypatch.setattr(s, "llm_model", "test-model")
+    caplog.set_level(logging.DEBUG)
+    verdict = await llm.same_show(name_zh="測試動畫", name_ja="テストアニメ", name_en=None, season=1, premiere=None, aliases=[],
+                                  sample_titles=["[ANi] 測試動畫 - 01 [1080P]"])
+    assert verdict is None
+    rec = next(rec for rec in caplog.records if rec.name == "app.services.llm")
+    assert rec.levelno == logging.WARNING and "waits for you" in rec.getMessage()
+
+
+def test_a_pack_file_that_does_not_read_is_skipped_with_a_warning(tmp_path, caplog):
+    import os
+    from app.models import CollectionFile
+    from app.services import collections
+    (tmp_path / "Pack").mkdir()
+    (tmp_path / "Pack" / "05.mkv").write_bytes(os.urandom(3 * 1024 * 1024))  # not a video
+    f = CollectionFile(id=1, file_index=0, path="Pack/05.mkv", size_bytes=3 * 1024 * 1024, collection_file_role_code="episode")
+    caplog.set_level(logging.DEBUG)
+    out = collections.probe_files(12, tmp_path, [f])
+    assert out[1]["probe"] is None
+    rec = next(rec for rec in caplog.records if rec.name == "app.collection")
+    assert rec.levelno == logging.WARNING and "Pack/05.mkv" in rec.getMessage()

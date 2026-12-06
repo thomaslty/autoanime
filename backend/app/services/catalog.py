@@ -1,5 +1,6 @@
 """Shows, seasons and episodes in the database, built from TMDB and TheTVDB."""
 import asyncio
+import logging
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, AnimeSeason
 from app.services import library, schedule
 from app.services.tmdb import TmdbShow
 from app.services.tvdb import TvdbEpisode, TvdbSeries
+
+log = logging.getLogger(__name__)
 
 
 def today() -> date:
@@ -114,13 +117,17 @@ async def rename_tba_files(session: AsyncSession, anime_id: int) -> list[int]:
         old = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [None], quality, ext)
         if str(old) == ep.file_path:
             due.append((ep, old, library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title], quality, ext)))
-    if not due or not library.root_reachable(expect_files=True):
+    if not due:
+        return []
+    if not library.root_reachable(expect_files=True):
+        log.warning("show %s: %d TBA files keep their names, /media is not reachable", anime_id, len(due))
         return []
     renamed = []
     for ep, old, new in due:
         try:
             moved = await asyncio.to_thread(library.rename_episode_file, str(old), new)
         except library.LibraryUnreachable:
+            log.warning("show %s: TBA renames stopped, /media is not reachable", anime_id)
             break
         await session.refresh(ep)  # you may have deleted or replaced the file while it was renamed
         if moved and ep.file_path == str(old):

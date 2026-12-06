@@ -1,5 +1,6 @@
 """My Anime, the detail page, seasons, links and episodes; tracking; TMDB search; the release finder."""
 import asyncio
+import logging
 from datetime import date
 from typing import Literal
 
@@ -39,6 +40,7 @@ from app.services import (
 )
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 ROWS = ("airing", "files", "mode", "year")
 SHOWN_YEARS = 6
 
@@ -167,8 +169,8 @@ async def _candidate(show: tmdb.TmdbShow, library_ids: dict[int, int]) -> dict:
                        for n in series.season_numbers]
             name_en, other_names = series.name_en or full.name_en, series.aliases + full.alt_titles
             status = series.status
-        except tvdb.TvdbError:
-            pass
+        except tvdb.TvdbError as e:
+            log.warning("show tmdb-%s: TheTVDB did not answer, its seasons and English name come from TMDB only: %s", full.tmdb_id, e.code)
     # The same name track_anime gives the folder, so the dialog shows the folder that will be made.
     title = await asyncio.to_thread(library.folder_title, name_en, other_names, full.name_original or full.name_zh)
     return {"tmdbId": full.tmdb_id, "tvdbId": full.tvdb_id, "tvdbName": library.sonarr_clean(title),
