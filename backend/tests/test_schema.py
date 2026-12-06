@@ -87,6 +87,18 @@ def test_deleting_an_anime_removes_its_rows(db):
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
 
 
+def test_a_show_keeps_one_row_per_tvdb_season_and_a_tile_links_one_season_only(db):
+    anime, *_ = seed_show(db)
+    db.execute("INSERT INTO anime_tvdb_season (anime_id, season_number, episode_count, first_air_date, bangumi_subject_id) "
+               "VALUES (%s, 1, 13, '2026-10-04', 657656), (%s, 2, 12, NULL, NULL)", (anime, anime))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute("INSERT INTO anime_tvdb_season (anime_id, season_number, episode_count) VALUES (%s, 1, 13)", (anime,))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute("UPDATE anime_tvdb_season SET bangumi_subject_id = 657656 WHERE season_number = 2")
+    db.execute("DELETE FROM anime WHERE id = %s", (anime,))
+    assert db.execute("SELECT count(*) FROM anime_tvdb_season").fetchone()[0] == 0
+
+
 def test_unknown_code_is_refused(db):
     anime, *_ = seed_show(db)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):

@@ -306,13 +306,66 @@ async def test_a_magnet_libtorrent_refuses_keeps_the_episode_file(api, feeds, me
     assert file.exists()
 
 
-async def test_tracking_with_a_bangumi_id_the_schedule_never_stored_keeps_no_link(api, db):
-    r = await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual", "bangumiId": 999999})
+async def test_add_show_saves_its_seasons_tracks_none_and_links_a_tile_the_schedule_has(api, db, monkeypatch):
+    r = await api.post("/api/anime/add", json={"tmdbId": 283692, "bangumiId": 999999, "seasonNumber": 1})
     assert r.status_code == 200, r.text
-    assert db.execute("SELECT bangumi_subject_id FROM anime_season").fetchone()[0] is None
+    anime_id = r.json()["animeId"]
+    assert r.json() == {"animeId": anime_id, "seasonNumber": 1}
+    # a tile no Schedule site ever saved: no link rather than a broken one
+    assert db.execute("SELECT season_number, episode_count, bangumi_subject_id FROM anime_tvdb_season").fetchall() == [(1, 12, None)]
+    assert db.execute("SELECT count(*) FROM anime_season").fetchone()[0] == 0
     db.execute("INSERT INTO bangumi_subject (id, name_zh, name_ja) VALUES (999999, '太空船', '宇宙船')")
-    r = await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual", "bangumiId": 999999})
-    assert db.execute("SELECT bangumi_subject_id FROM anime_season").fetchone()[0] == 999999
+    r = await api.post("/api/anime/add", json={"tmdbId": 283692, "bangumiId": 999999})
+    assert r.json() == {"animeId": anime_id, "seasonNumber": 1}
+    assert db.execute("SELECT bangumi_subject_id FROM anime_tvdb_season").fetchone()[0] == 999999
+    # the same tile added as another show moves there
+    taikong_details, taikong_series = tmdb.details, tvdb.series
+
+    async def details(tmdb_id):
+        show = await taikong_details(tmdb_id)
+        if tmdb_id == 324502:
+            show.name_zh, show.name_original, show.name_en, show.tvdb_id = "裝備仔", "テムパル～アイテムの力～", "Overgeared", 478752
+        return show
+
+    async def series(tvdb_id):
+        s = await taikong_series(tvdb_id)
+        s.name_en = "Overgeared" if tvdb_id == 478752 else s.name_en
+        return s
+
+    monkeypatch.setattr(tmdb, "details", details)
+    monkeypatch.setattr(tvdb, "series", series)
+    r = await api.post("/api/anime/add", json={"tmdbId": 324502, "bangumiId": 999999, "seasonNumber": 1})
+    assert db.execute("SELECT anime_id FROM anime_tvdb_season WHERE bangumi_subject_id = 999999").fetchone()[0] == r.json()["animeId"]
+
+
+async def test_anime_page_lists_untracked_seasons_and_my_anime_counts_them(api, monkeypatch):
+    async def series(tvdb_id):
+        return tvdb.TvdbSeries(tvdb_id=tvdb_id, name=ORIGINAL, name_en="Reborn as a Space Mercenary: I Woke Up Piloting the Strongest Starship!",
+                               name_zhtw=TAIKONG, year=2026, status="continuing",
+                               episodes=weekly(date(2024, 1, 4), 12, season=1) + weekly(season2, 13, season=2))
+
+    season2 = date.today() - timedelta(days=21)
+    monkeypatch.setattr(tvdb, "series", series)
+    r = await api.post("/api/anime/add", json={"tmdbId": 283692})
+    assert r.status_code == 200, r.text
+    anime_id = r.json()["animeId"]
+    assert r.json()["seasonNumber"] == 2  # nothing tracked: the last season
+    card = (await api.get("/api/anime")).json()["items"][0]
+    assert (card["trackedCount"], card["seasonCount"], card["mode"], card["latestSeason"]) == (0, 2, None, None)
+    assert card["airing"] == "airing"  # nothing tracked: TheTVDB's last season, 3 weeks into its 13 weeks
+    page = (await api.get(f"/api/anime/{anime_id}")).json()
+    assert page["airing"] == "airing"
+    assert page["tvdbName"] == "Reborn as a Space Mercenary - I Woke Up Piloting the Strongest Starship!"
+    assert page["seasons"] == [
+        {"id": None, "animeId": anime_id, "number": 1, "tracked": False, "episodeCount": 12, "premiere": "2024-01-04"},
+        {"id": None, "animeId": anime_id, "number": 2, "tracked": False, "episodeCount": 13, "premiere": season2.isoformat()}]
+    assert (await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual"})).status_code == 200
+    seasons = (await api.get(f"/api/anime/{anime_id}")).json()["seasons"]
+    assert [(s["number"], s["tracked"], s["episodeCount"]) for s in seasons] == [(1, True, 12), (2, False, 13)]
+    assert seasons[0]["id"] and seasons[0]["summary"]["total"] == 12
+    card = (await api.get("/api/anime")).json()["items"][0]
+    assert (card["trackedCount"], card["seasonCount"], card["mode"], card["latestSeason"]) == (1, 2, "manual", 1)
+    assert (await api.post("/api/anime/add", json={"tmdbId": 283692})).json()["seasonNumber"] == 1  # the top tracked season
 
 
 @pytest.fixture
