@@ -32,6 +32,7 @@ from app.models import (
     AnimeSeasonRelease,
     CollectionFile,
     Subgroup,
+    SubtitleChoice,
     Torrent,
 )
 from app.services import (
@@ -211,6 +212,14 @@ class TrackIn(BaseModel):
     backfill: bool = True
     bangumiId: int | None = None
     link: LinkIn | None = None
+    subtitle: str = "track:zh-Hant"   # a subtitle_choice code: keep, track:zh-Hant or track:zh-Hans
+
+
+async def _subtitle_choice(session: AsyncSession, code: str) -> str:
+    """A subtitle_choice code, or 422 like any other field that does not read."""
+    if await session.get(SubtitleChoice, code) is None:
+        raise ApiError("invalid_request", 422, errors=[f"unknown subtitle choice: {code}"])
+    return code
 
 
 async def _subgroup_for(session: AsyncSession, name: str | None, team_id: int | None) -> Subgroup | None:
@@ -253,6 +262,7 @@ async def _fetch_now(session: AsyncSession, link: AnimeSeasonLink) -> None:
 
 @router.post("/anime")
 async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session)):
+    subtitle = await _subtitle_choice(session, body.subtitle)
     try:
         show = await tmdb.details(body.tmdbId)
         tvdb_id = body.tvdbId or show.tvdb_id
@@ -271,6 +281,7 @@ async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session
     episodes = series.season(body.seasonNumber) if series else []
     season = await catalog.ensure_season(session, anime, body.seasonNumber, episodes, mode=body.mode, offset=body.offset,
                                          bangumi_id=body.bangumiId)
+    season.subtitle_choice_code = subtitle
     await catalog.refresh_anime(session, anime, show, series)
     link = await _add_link(session, season, body.link) if body.link else None
     if link:
@@ -358,12 +369,15 @@ async def _season(session: AsyncSession, season_id: int) -> AnimeSeason:
 class SeasonPatch(BaseModel):
     mode: str | None = None
     offset: int | None = None
+    subtitle: str | None = None
 
 
 @router.patch("/seasons/{season_id}")
 async def update_season(season_id: int, body: SeasonPatch, session: AsyncSession = Depends(get_session)):
     season = await _season(session, season_id)
     queued = []
+    if body.subtitle is not None:
+        season.subtitle_choice_code = await _subtitle_choice(session, body.subtitle)
     if body.offset is not None and body.offset != season.episode_offset:
         season.episode_offset = body.offset
         await matcher.rematch_season(session, season)
@@ -596,6 +610,20 @@ async def set_episode_release(episode_id: int, request: Request, session: AsyncS
     out = await _replace_release(session, ep, release)
     await session.commit()
     return out
+
+
+class EpisodePatch(BaseModel):
+    subtitle: str | None = None   # a subtitle_choice code; null: follow the season; left out: unchanged
+
+
+@router.patch("/episodes/{episode_id}")
+async def update_episode(episode_id: int, body: EpisodePatch, session: AsyncSession = Depends(get_session)):
+    """One episode's own subtitle pick. The check reads it, so an episode already checked keeps its plan until it downloads again."""
+    ep = await _episode(session, episode_id)
+    if "subtitle" in body.model_fields_set:
+        ep.subtitle_choice_code = await _subtitle_choice(session, body.subtitle) if body.subtitle else None
+    await session.commit()
+    return await _episode_out(session, ep)
 
 
 class SkipIn(BaseModel):
