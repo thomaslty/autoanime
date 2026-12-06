@@ -432,7 +432,7 @@ async def tick_feeds(timestamp: int) -> int:
     async with SessionLocal() as session:
         s = await settings_row.load(session)
         due = now() - timedelta(minutes=s.feed_interval_minutes)
-        waiting = select(AnimeEpisode.anime_season_id).where(AnimeEpisode.anime_episode_state_code.in_(("not_aired", "wanted")))
+        waiting = select(AnimeEpisode.anime_season_id).where(AnimeEpisode.anime_episode_state_code.in_(matcher.FILLABLE))
         links = (await session.scalars(select(AnimeSeasonLink).where(
             AnimeSeasonLink.anime_season_id.in_(waiting),
             (AnimeSeasonLink.last_fetched_time.is_(None)) | (AnimeSeasonLink.last_fetched_time < due)))).all()

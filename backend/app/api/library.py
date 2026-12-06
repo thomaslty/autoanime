@@ -620,7 +620,7 @@ async def skip_episode(episode_id: int, body: SkipIn, session: AsyncSession = De
 
 @router.delete("/episodes/{episode_id}/file")
 async def delete_episode_file(episode_id: int, session: AsyncSession = Depends(get_session)):
-    """Frees space; the episode is never downloaded again by itself."""
+    """Frees space; at the next feed check an auto season downloads the episode again and a manual one offers it."""
     ep = await _episode(session, episode_id)
     try:
         library.delete_file(ep.file_path)

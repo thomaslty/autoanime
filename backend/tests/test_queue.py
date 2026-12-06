@@ -227,6 +227,17 @@ async def test_an_aired_episode_with_a_release_downloads_in_auto_mode(stack):
     assert [j.task_kwargs["episode_id"] for j in jobs] == [ep2_id]
 
 
+async def test_a_season_whose_only_waiting_episode_was_removed_is_still_fetched(stack):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    async with SessionLocal() as session:
+        for ep in (await session.scalars(select(AnimeEpisode))).all():
+            ep.anime_episode_state_code = "removed" if ep.episode_number == 1 else "skipped"
+        await session.commit()
+    assert await queue.tick_feeds(timestamp=0) == 1
+    jobs = list(await queue.proc_app.job_manager.list_jobs_async(task="fetch_feed"))
+    assert [j.task_kwargs["link_id"] for j in jobs] == [link_id]
+
+
 async def test_download_again_on_a_removed_episode_whose_torrent_still_seeds_checks_the_copy_again(stack):
     link_id, _ = await show(stack.url("/rss.xml"))
     async with SessionLocal() as session:

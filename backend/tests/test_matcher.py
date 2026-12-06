@@ -1,8 +1,9 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
 
-from app.models import AnimeEpisode, AnimeSeasonLink, AnimeSeasonRelease, Subgroup
+from app.models import AnimeEpisode, AnimeSeasonLink, AnimeSeasonRelease, Collection, CollectionFile, Subgroup
 from app.services import dmhy, matcher, subgroups, titles
 from tests.factories import ANI_SUFFIX, TAIKONG, taikong
 
@@ -60,15 +61,59 @@ async def test_reordering_links_never_changes_an_episode_that_has_a_release(sess
     assert before == after
 
 
-async def test_removed_episode_stays_removed_after_a_new_fetch(session):
+async def test_a_removed_episode_without_a_release_gets_one_and_downloads_again_in_auto(session):
     season, ani, _ = await two_links(session)
     eps = await episodes(session, season)
     eps[3].anime_episode_state_code = "removed"
     await session.flush()
+    queued = await matcher.choose_releases(session, season)
+    rel = await session.get(AnimeSeasonRelease, eps[3].anime_season_release_id)
+    assert eps[3].id in queued and eps[3].anime_episode_state_code == "queued" and rel.anime_season_link_id == ani.id
+
+
+async def test_a_removed_episode_that_kept_its_release_downloads_it_again_in_auto(session):
+    season, _, _ = await two_links(session)
+    await matcher.choose_releases(session, season)
+    eps = await episodes(session, season)
+    kept = eps[3].anime_season_release_id
+    eps[3].anime_episode_state_code = "removed"
+    await session.flush()
+    assert await matcher.choose_releases(session, season) == [eps[3].id]
+    assert eps[3].anime_episode_state_code == "queued" and eps[3].anime_season_release_id == kept
+
+
+async def test_a_removed_episode_is_offered_again_in_manual(session):
+    anime, season = await taikong(session, mode="manual")
+    ani = await add_link(session, season, 1, "ani 太空船", f"{TAIKONG} - :ep: {ANI_SUFFIX}", "ANi")
     await matcher.store_items(session, ani, items("ani_taikongchuan"))
     await matcher.choose_releases(session, season)
     eps = await episodes(session, season)
-    assert eps[3].anime_episode_state_code == "removed" and eps[3].anime_season_release_id is None
+    eps[3].anime_episode_state_code = "removed"                                  # kept its release
+    eps[4].anime_episode_state_code, eps[4].anime_season_release_id = "removed", None  # like a Sonarr file you deleted
+    await session.flush()
+    assert await matcher.choose_releases(session, season) == []
+    assert eps[3].anime_episode_state_code == eps[4].anime_episode_state_code == "available"
+    assert eps[4].anime_season_release_id is not None
+
+
+async def test_a_removed_episode_a_collection_brought_leaves_it_when_it_gets_a_release(session):
+    season, _, _ = await two_links(session)
+    eps = await episodes(session, season)
+    pack = AnimeSeasonRelease(anime_season_id=season.id, release_source_code="collection", title=f"[ANi] {TAIKONG} 01-12",
+                              info_hash="ab" * 20, magnet_uri="magnet:?xt=urn:btih:" + "ab" * 20, published_time=datetime.now(UTC))
+    session.add(pack)
+    await session.flush()
+    c = Collection(anime_season_release_id=pack.id, collection_state_code="done", season_decision_maker_code="code", season_confidence=1)
+    session.add(c)
+    await session.flush()
+    f = CollectionFile(collection_id=c.id, file_index=2, path="03.mkv", size_bytes=1, collection_file_role_code="episode",
+                       episode_number=3, collection_file_state_code="in_library", anime_episode_id=eps[3].id)
+    session.add(f)
+    eps[3].anime_episode_state_code = "removed"
+    await session.flush()
+    assert eps[3].id in await matcher.choose_releases(session, season)
+    await session.refresh(f)
+    assert f.anime_episode_id is None  # the check then reads the new download, not the pack's file
 
 
 async def test_manual_mode_marks_available_and_switching_to_auto_queues(session):

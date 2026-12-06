@@ -274,7 +274,7 @@ async def import_legacy() -> None:
                     if e.has_file:
                         ep.anime_episode_state_code = "in_library"
                     elif chosen is not None and chosen.download_status_id == DOWNLOADED:
-                        ep.anime_episode_state_code = "removed"  # downloaded once, the file is gone: never again by itself
+                        ep.anime_episode_state_code = "removed"  # downloaded once, the file is gone
                     elif chosen is not None:
                         ep.anime_episode_state_code = "available"
                     elif not (e.monitored and ls.monitored):  # Sonarr counts an episode only when its season is monitored too

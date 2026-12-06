@@ -2,18 +2,19 @@
 
 Rules (brief, ## Decided):
 - links are in order; the first link with a release for an episode wins;
-- an episode that has a release, or that you removed or skipped, is never changed by a fetch;
+- an episode that has a release keeps it, and one you skipped is never changed by a fetch;
+- a removed episode waits again like a new one: auto downloads it, manual offers it;
 - a new or reordered link only fills episodes nobody has a release for.
 """
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Subgroup
+from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, CollectionFile, Subgroup
 from app.services import subgroups, titles
 from app.services.dmhy import FeedItem
 
-FILLABLE = ("not_aired", "wanted")
+FILLABLE = ("not_aired", "wanted", "removed")
 
 
 async def _episode_ids(session: AsyncSession, season_id: int) -> dict[int, int]:
@@ -76,13 +77,21 @@ async def rematch_season(session: AsyncSession, season: AnimeSeason) -> None:
 
 async def choose_releases(session: AsyncSession, season: AnimeSeason) -> list[int]:
     """Give each episode without a release the first link's release. Returns the episodes now queued (auto mode)."""
+    auto = season.download_mode_code == "auto"
+    queued, refilled = [], []
+    # a removed episode that kept its release: auto downloads it again, manual offers it
+    for ep in (await session.scalars(select(AnimeEpisode).where(
+            AnimeEpisode.anime_season_id == season.id, AnimeEpisode.anime_season_release_id.is_not(None),
+            AnimeEpisode.anime_episode_state_code == "removed"))).all():
+        ep.anime_episode_state_code = "queued" if auto else "available"
+        if auto:
+            queued.append(ep.id)
     links = {l.id: l.position for l in (await session.scalars(select(AnimeSeasonLink).where(AnimeSeasonLink.anime_season_id == season.id))).all()}
     taken = set((await session.scalars(select(AnimeEpisode.anime_season_release_id).where(
         AnimeEpisode.anime_season_id == season.id, AnimeEpisode.anime_season_release_id.is_not(None)))).all())
     open_episodes = (await session.scalars(select(AnimeEpisode).where(
         AnimeEpisode.anime_season_id == season.id, AnimeEpisode.anime_season_release_id.is_(None),
         AnimeEpisode.anime_episode_state_code.in_(FILLABLE)))).all()
-    queued = []
     for ep in open_episodes:
         candidates = (await session.scalars(select(AnimeSeasonRelease).where(
             AnimeSeasonRelease.anime_episode_id == ep.id, AnimeSeasonRelease.anime_season_link_id.is_not(None)))).all()
@@ -93,10 +102,14 @@ async def choose_releases(session: AsyncSession, season: AnimeSeason) -> list[in
         chosen = candidates[0]
         taken.add(chosen.id)
         ep.anime_season_release_id = chosen.id
-        if ep.anime_episode_state_code == "wanted":
-            ep.anime_episode_state_code = "queued" if season.download_mode_code == "auto" else "available"
-            if season.download_mode_code == "auto":
+        if ep.anime_episode_state_code == "removed":
+            refilled.append(ep.id)
+        if ep.anime_episode_state_code in ("wanted", "removed"):
+            ep.anime_episode_state_code = "queued" if auto else "available"
+            if auto:
                 queued.append(ep.id)
+    if refilled:  # an episode a collection brought leaves it, so the check reads the new download, not the pack's file
+        await session.execute(update(CollectionFile).where(CollectionFile.anime_episode_id.in_(refilled)).values(anime_episode_id=None))
     await session.flush()
     return queued
 
