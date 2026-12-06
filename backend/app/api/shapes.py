@@ -247,7 +247,7 @@ def link_json(d: SeasonData, link: AnimeSeasonLink) -> dict:
     g = d.groups.get(link.subgroup_id) if link.subgroup_id else None
     items = [r for r in d.releases if r.anime_season_link_id == link.id]
     return {"id": link.id, "position": link.position, "url": link.url, "keyword": link.keyword, "group": group_name(g),
-            "teamId": g.dmhy_team_id if g else None, "filter": link.episode_filter,
+            "subgroupId": link.subgroup_id, "teamId": g.dmhy_team_id if g else None, "filter": link.episode_filter,
             "status": "error" if link.error_reason_code else "ok", "lastFetchedAt": iso(link.last_fetched_time),
             "itemCount": len(items), "matchedCount": sum(1 for r in items if r.anime_episode_id), "error": link_error(link)}
 

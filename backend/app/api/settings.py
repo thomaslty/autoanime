@@ -214,10 +214,7 @@ async def add_subgroup(body: SubgroupIn, session: AsyncSession = Depends(get_ses
     _check_pattern(body.pattern)
     if not (body.name or body.teamId):
         raise ApiError("invalid_pattern")
-    position = (await session.scalar(select(func.max(Subgroup.position)))) or 0
-    session.add(Subgroup(position=position + 1, name=body.name, name_pattern=body.pattern or (subgroups.pattern_for(body.name) if body.name else None),
-                         dmhy_team_id=body.teamId, subgroup_source_code="manual",
-                         language_label=(body.languages or [None])[0]))
+    await subgroups.add(session, name=body.name, pattern=body.pattern, team_id=body.teamId, language=(body.languages or [None])[0])
     await session.commit()
     log.info("subgroup added: %s, team %s, pattern %s", body.name, body.teamId, body.pattern)
     return await subgroups_json(session)

@@ -1,8 +1,9 @@
 """The HTTP API on the local database: the screens' JSON, errors as {code, detail}, and live events."""
 import asyncio
+import hashlib
 import json
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -16,8 +17,9 @@ from app.main import create_app
 from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonRelease, StorageOutage, Torrent
 from app.services import catalog, dmhy, finder, storage, tmdb, tvdb
 from tests.factories import TAIKONG, weekly
-from tests.feed_server import FeedServer
+from tests.feed_server import FeedServer, rss
 from tests.jellyfin_server import ANIME, KEY as JF_KEY, JellyfinServer
+from tests.test_subgroups import NIA_FILTER, link_14_titles
 
 FEEDS = Path(__file__).parent / "data" / "feeds"
 ORIGINAL = "目覚めたら最強装備と宇宙船持ちだったので、一戸建て目指して傭兵として自由に生きたい"
@@ -539,3 +541,53 @@ async def test_a_job_waiting_for_a_lost_share_says_so_after_a_restart(api, db):
     job = next(j for j in (await api.get("/api/jobs")).json() if j["id"] == job_id)
     assert (job["status"], job["attempts"], job["maxAttempts"]) == ("failed", 3, 5)  # a wait gives its try back, so 5 still holds
     assert job["error"] == {"code": "storage_unreachable", "detail": {"path": str(get_settings().library_dir)}}
+
+
+
+# --- a link's group, from the pop-up: link 14 of anime 243 on the server, its real titles --------------------------
+
+async def nia_link(api, feeds) -> tuple[dict, dict]:
+    """A second link from 三明治摆烂组, not on the list, so it is saved with no group (自訂)."""
+    tracked = await track(api, feeds)
+    start = datetime(2026, 11, 24, 13, tzinfo=timezone.utc)
+    feeds.feeds["/nia.xml"] = rss([(t, f"magnet:?xt=urn:btih:{hashlib.sha1(t.encode()).hexdigest()}", start + timedelta(days=7 * (ep - 7), minutes=i))
+                                   for ep in (7, 8, 9) for i, t in enumerate(link_14_titles(ep))])
+    r = await api.post(f"/api/seasons/{tracked['seasonId']}/links", json={
+        "url": feeds.url("/nia.xml"), "keyword": "利斯頓", "group": "三明治摆烂组", "teamId": None, "filter": NIA_FILTER})
+    assert r.status_code == 200, r.text
+    return tracked, r.json()["links"][1]
+
+
+async def test_a_link_from_a_group_not_on_the_list_gets_it_from_the_pop_up(api, feeds):
+    _, link = await nia_link(api, feeds)
+    assert (link["group"], link["subgroupId"]) == ("自訂", None)
+    found = (await api.get(f"/api/links/{link['id']}/subgroup")).json()
+    guess = found["guess"]
+    assert (guess["name"], guess["decidedBy"], guess["confidence"], found["onList"], found["listSize"]) == ("三明治摆烂组", "code", 1.0, None, 9)
+    r = await api.post(f"/api/links/{link['id']}/subgroup",
+                       json={"name": guess["name"], "pattern": guess["pattern"], "teamId": None, "languages": [guess["language"]]})
+    assert r.status_code == 200, r.text
+    groups = (await api.get("/api/subgroups")).json()
+    tied = r.json()["links"][1]
+    assert (tied["group"], tied["subgroupId"]) == ("三明治摆烂组", groups[-1]["id"])
+    assert (len(groups), groups[-1]["name"], groups[-1]["source"], groups[-1]["languages"]) == (10, "三明治摆烂组", "manual", ["繁日內嵌"])
+    assert groups[-1]["sample"] == link_14_titles(9)[1]
+
+
+async def test_using_a_group_already_on_the_list_adds_no_second_row(api, feeds):
+    _, link = await nia_link(api, feeds)
+    added = (await api.post("/api/subgroups", json={"name": "三明治摆烂组", "pattern": None, "teamId": None, "languages": ["繁日內嵌"]})).json()[-1]
+    found = (await api.get(f"/api/links/{link['id']}/subgroup")).json()
+    assert found["onList"] == {"id": added["id"], "position": 10, "name": "三明治摆烂组", "source": "manual"}
+    r = await api.post(f"/api/links/{link['id']}/subgroup", json={"subgroupId": found["onList"]["id"]})
+    assert r.status_code == 200 and r.json()["links"][1]["group"] == "三明治摆烂组"
+    assert len((await api.get("/api/subgroups")).json()) == 10
+
+
+async def test_a_bad_name_rule_is_refused(api, feeds):
+    tracked, link = await nia_link(api, feeds)
+    r = await api.post(f"/api/links/{link['id']}/subgroup", json={"name": "三明治摆烂组", "pattern": "[(", "teamId": None, "languages": []})
+    assert (r.status_code, r.json()["code"]) == (400, "invalid_pattern")
+    assert (await api.get("/api/links/999999/subgroup")).status_code == 404
+    season = (await api.get(f"/api/anime/{tracked['animeId']}")).json()["seasons"][0]
+    assert season["links"][1]["group"] == "自訂" and len((await api.get("/api/subgroups")).json()) == 9
