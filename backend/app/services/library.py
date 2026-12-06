@@ -13,13 +13,18 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.services import titles
+from app.services.storage import StorageUnreachable
 
 VIDEO = {".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm", ".mov", ".wmv", ".flv"}
 FOLDER_SUFFIX = re.compile(r" \(\d{4}\)(?: \[(?:tvdb|tmdb)-\d+\])?$")
 
 
-class LibraryUnreachable(Exception):
+class LibraryUnreachable(StorageUnreachable):
+    """/media is away: nothing is copied, deleted or marked removed."""
     code = "library_unreachable"
+
+    def __init__(self, message: str = "not reachable"):
+        super().__init__("media", message)
 
 
 def sonarr_clean(text: str) -> str:
