@@ -414,5 +414,5 @@ async def test_a_job_waiting_for_a_lost_share_says_so_after_a_restart(api, db):
         session.add(StorageOutage(storage_code="media", error_message="Host is down (errno 112)"))
         await session.commit()
     job = next(j for j in (await api.get("/api/jobs")).json() if j["id"] == job_id)
-    assert (job["status"], job["attempts"], job["maxAttempts"]) == ("failed", 3, None)
+    assert (job["status"], job["attempts"], job["maxAttempts"]) == ("failed", 3, 5)  # a wait gives its try back, so 5 still holds
     assert job["error"] == {"code": "storage_unreachable", "detail": {"path": str(get_settings().library_dir)}}
