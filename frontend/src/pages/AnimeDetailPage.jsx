@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, CalendarDays, Check, CircleDashed, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
-  Package, PackagePlus, Pencil, Plus, RefreshCw, RotateCcw, Rss, Save, Trash2, Zap,
+  Package, PackagePlus, Pencil, Plus, RefreshCw, RotateCcw, Rss, Save, Sparkles, Trash2, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -20,7 +20,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
-  addCollection, addSeasonLink, checkSeasonNow, deleteEpisodeFile, downloadEpisode, getAnime, keepEpisodeFile, now, redownloadEpisode, removeSeasonLink,
+  addCollection, addSeasonLink, checkSeasonNow, deleteEpisodeFile, downloadEpisode, getAnime, getLinkSubgroup, keepEpisodeFile, now, redownloadEpisode, removeSeasonLink,
   reorderSeasonLinks, retryEpisodeMedia, skipEpisode, syncSeasonSchedule, updateAnime, updateEpisode, updateSeason, updateSeasonLink,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
@@ -32,6 +32,7 @@ import { MediaLine } from "@/components/anime/MediaLine"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
 import { TrackDialog } from "@/components/anime/TrackDialog"
 import { BackfillDialog } from "@/components/anime/BackfillDialog"
+import { RecognizeSubgroupDialog } from "@/components/anime/RecognizeSubgroupDialog"
 import { formatAgo, formatBytes, formatDate, formatMonthDay, formatRate, pad2 } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -199,6 +200,8 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
   const [releasesFor, setReleasesFor] = useState(null)
   const [overrideFor, setOverrideFor] = useState(null)
   const [deleteFor, setDeleteFor] = useState(null)
+  const [reading, setReading] = useState(null) // the link whose titles are being read
+  const [recognizing, setRecognizing] = useState(null) // { link, found }: the pop-up
   const navigate = useNavigate()
   const appNow = now()
 
@@ -214,6 +217,18 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
       toast({ variant: "error", title: t(`errors.${e.code || "unknown"}`, e.detail || {}) })
     } finally {
       setBusy(null)
+    }
+  }
+
+  // read a link's titles, then open the pop-up on what was found
+  const recognize = async (link) => {
+    setReading(link.id)
+    try {
+      setRecognizing({ link, found: await getLinkSubgroup(link.id) })
+    } catch (e) {
+      toast({ variant: "error", title: t(`errors.${e.code || "unknown"}`, e.detail || {}) })
+    } finally {
+      setReading(null)
     }
   }
 
@@ -291,6 +306,12 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold">{l.group}</span>
+                        {l.subgroupId == null ? (
+                          <Button variant="outline" size="xs" disabled={reading === l.id} onClick={() => recognize(l)} data-testid={`recognize-${l.position}`}>
+                            {reading === l.id ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                            {t(reading === l.id ? "links.recognize.reading" : "links.recognize.button")}
+                          </Button>
+                        ) : null}
                         {l.teamId ? <Badge variant="outline" className="h-5 text-[10px]">team {l.teamId}</Badge> : null}
                         <span className="text-xs text-muted-foreground">{t("links.keyword")}「{l.keyword}」</span>
                       </div>
@@ -478,6 +499,9 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
           onSeason(next)
           setAdding(false)
           toast({ variant: "success", title: t("links.added") })
+          // a group not on your list: the pop-up opens by itself on the new link
+          const added = next.links.reduce((a, l) => (l.position > a.position ? l : a), next.links[0])
+          if (added && added.subgroupId == null) recognize(added)
         }}
       />
       <EditLinkDialog link={editLink} onOpenChange={(o) => !o && setEditLink(null)} onSaved={(next) => { onSeason(next); setEditLink(null) }} />
@@ -489,6 +513,17 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
         confirmLabel={t("common.remove")}
         destructive
         onConfirm={async () => onSeason(await removeSeasonLink(removing.id))}
+      />
+      <RecognizeSubgroupDialog
+        link={recognizing?.link}
+        found={recognizing?.found}
+        onOpenChange={(o) => !o && setRecognizing(null)}
+        onSaved={(next) => {
+          const link = next.links.find((l) => l.id === recognizing.link.id)
+          onSeason(next)
+          setRecognizing(null)
+          toast({ variant: "success", title: t("links.recognize.saved", { n: link.position, name: link.group }) })
+        }}
       />
       <ReleasesDialog episode={releasesFor} seasonNumber={season.number} open={!!releasesFor} onOpenChange={(o) => !o && setReleasesFor(null)}
         onChanged={(ep) => { onEpisode(ep); toast({ variant: "success", title: t("releases.switched", { n: ep.number }) }) }} />

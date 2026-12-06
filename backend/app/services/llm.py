@@ -128,6 +128,41 @@ def _confidence(v) -> float:
 
 
 @dataclass
+class GroupGuess:
+    name: str
+    confidence: float
+    reason: str
+
+
+SUBGROUP_PROMPT = """You read anime release titles from dmhy for an anime downloader. They all come from one RSS link, and code
+found no release group in brackets at their start.
+Titles:
+{titles}
+Which release group (字幕組 or encoder) made these? Write its name exactly as the titles write it.
+Reply with JSON only:
+{{"name": "the group's name, or empty when the titles do not say", "confidence": 0.0 to 1.0, "reason": "one sentence in Traditional Chinese (Taiwan)"}}"""
+
+
+async def subgroup_name(titles: list[str]) -> GroupGuess | None:
+    """The group of titles code could not read, one call on up to 5 titles. None when the AI is not set up, does not answer,
+    or names a group none of the titles holds: the name then waits for you."""
+    titles = titles[:5]
+    if not titles:
+        return None
+    data = await _ask(SUBGROUP_PROMPT.format(titles="\n".join(f"- {t}" for t in titles)), what="subgroup name")
+    if not data:
+        return None
+    name = str(data.get("name") or "").strip()
+    if not name:
+        log.info("subgroup name: the AI found no group name in the titles, so you decide")
+        return None
+    if not any(name.lower() in t.lower() for t in titles):
+        log.warning("subgroup name: the AI named %r, which no title holds, so you decide", name[:100])
+        return None
+    return GroupGuess(name, _confidence(data.get("confidence")), str(data.get("reason") or ""))
+
+
+@dataclass
 class PackSeason:
     season: int | None     # None: not one whole season of this show
     confidence: float

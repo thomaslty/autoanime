@@ -13,16 +13,16 @@ import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   checkPath, deleteSubgroup, dropLegacyTables, getJellyfinLibraries, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups,
-  retryMigration, saveSubgroup, testJellyfin, testLlm, testMediaTools, testScheduleSource, testSubgroupPattern, testTmdbKey, updateSettings,
+  retryMigration, testJellyfin, testLlm, testMediaTools, testScheduleSource, testTmdbKey, updateSettings,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { messages } from "@/i18n/messages"
 import { ErrorState, Mono, PageHeader, TvdbAttribution, ZhconvertCredit, useToast } from "@/components/common"
 import { ConfirmDialog } from "@/components/anime/EpisodeDialogs"
+import { SubgroupDialog } from "@/components/SubgroupDialog"
 import { formatAgo, formatBytes, formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -254,99 +254,6 @@ function SourceBadge({ g }) {
   if (g.source === "preset")
     return <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{t("subgroups.source.preset")}</span>
   return <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{t("subgroups.source.manual")}</span>
-}
-
-function SubgroupDialog({ group, onOpenChange, onSaved }) {
-  const { t } = useT()
-  const [name, setName] = useState("")
-  const [pattern, setPattern] = useState("")
-  const [teamId, setTeamId] = useState("")
-  const [tested, setTested] = useState(null)
-  const [error, setError] = useState(null)
-  const [busy, setBusy] = useState(null)
-  useEffect(() => {
-    if (group) {
-      setName(group.name || "")
-      setPattern(group.pattern || "")
-      setTeamId(group.teamId ? String(group.teamId) : "")
-      setTested(null)
-      setError(null)
-    }
-  }, [group])
-  const test = async () => {
-    setBusy("test")
-    setError(null)
-    try {
-      setTested(await testSubgroupPattern(pattern))
-    } catch (e) {
-      setError(e)
-      setTested(null)
-    } finally {
-      setBusy(null)
-    }
-  }
-  return (
-    <Dialog open={!!group} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{group?.id ? t("subgroups.editTitle", { name: group.name }) : t("subgroups.addTitle")}</DialogTitle>
-          <DialogDescription>{t("subgroups.dialogDesc")}</DialogDescription>
-        </DialogHeader>
-        <div className="min-w-0 space-y-3">
-          <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
-            <div className="space-y-1.5">
-              <Label htmlFor="sg-name">{t("subgroups.name")}</Label>
-              <Input id="sg-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="桜都字幕組" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sg-team">dmhy team_id</Label>
-              <Input id="sg-team" value={teamId} onChange={(e) => setTeamId(e.target.value.replace(/\D/g, ""))} placeholder="619" />
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="sg-pattern">{t("subgroups.pattern")}</Label>
-            <div className="flex gap-2">
-              <Input id="sg-pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} className="font-mono text-xs" placeholder="^\[桜都字幕[组組]\]" aria-invalid={!!error || undefined} />
-              <Button variant="outline" onClick={test} disabled={!pattern || busy === "test"}>
-                {busy === "test" ? <Loader2 className="animate-spin" /> : <FlaskConical />}
-                {t("subgroups.test")}
-              </Button>
-            </div>
-            {error ? <p className="text-xs text-red-600">{t(`errors.${error.code}`)}</p> : <p className="text-xs text-muted-foreground">{t("subgroups.patternHint")}</p>}
-          </div>
-          {tested ? (
-            <ul className="max-h-48 divide-y overflow-y-auto rounded-md border text-xs">
-              {tested.map((r) => (
-                <li key={r.title} className="flex items-center gap-2 px-3 py-1.5">
-                  {r.matched ? <Check className="size-3.5 shrink-0 text-emerald-600" /> : <XCircle className="size-3.5 shrink-0 text-muted-foreground/50" />}
-                  <span className={cn("min-w-0 truncate font-mono", !r.matched && "text-muted-foreground")}>{r.title}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
-          <Button
-            disabled={!name.trim() || busy === "save"}
-            onClick={async () => {
-              setBusy("save")
-              try {
-                onSaved(await saveSubgroup({ id: group.id, name: name.trim(), pattern, teamId: teamId ? Number(teamId) : null }))
-              } catch (e) {
-                setError(e)
-              } finally {
-                setBusy(null)
-              }
-            }}
-          >
-            <Save />
-            {t("common.save")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
 }
 
 /* ---------------- Release preferences ---------------- */

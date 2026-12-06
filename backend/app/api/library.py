@@ -1,6 +1,7 @@
 """My Anime, the detail page, seasons, links and episodes; tracking; TMDB search; the release finder."""
 import asyncio
 import logging
+import re
 from datetime import date
 from typing import Literal
 
@@ -516,6 +517,55 @@ async def remove_season_link(link_id: int, session: AsyncSession = Depends(get_s
     await session.commit()
     log.info("season %s: link %s removed", season_id, link_id)
     return await _season_out(session, season_id)
+
+
+class LinkSubgroupIn(BaseModel):
+    subgroupId: int | None = None
+    name: str | None = None
+    pattern: str | None = None
+    teamId: int | None = None
+    languages: list[str] | None = None
+
+
+async def _link(session: AsyncSession, link_id: int) -> AnimeSeasonLink:
+    link = await session.get(AnimeSeasonLink, link_id)
+    if link is None:
+        raise ApiError("not_found", 404)
+    return link
+
+
+@router.get("/links/{link_id}/subgroup")
+async def recognize_link_subgroup(link_id: int, session: AsyncSession = Depends(get_session)):
+    """The group of a link: read by code, by the AI when code finds no name, or left for you."""
+    return await subgroups.recognize(session, await _link(session, link_id))
+
+
+@router.post("/links/{link_id}/subgroup")
+async def set_link_subgroup(link_id: int, body: LinkSubgroupIn, session: AsyncSession = Depends(get_session)):
+    """Tie the link to a group on your list, or add the group at the bottom of the list first."""
+    link = await _link(session, link_id)
+    if body.subgroupId:
+        group = await session.get(Subgroup, body.subgroupId)
+        if group is None:
+            raise ApiError("not_found", 404)
+    else:
+        group = await _subgroup_for(session, body.name, body.teamId)
+        if group is None:
+            try:
+                re.compile(body.pattern or "")
+            except re.error:
+                raise ApiError("invalid_pattern")
+            if not (body.name or body.teamId):
+                raise ApiError("invalid_pattern")
+            read, _ = await subgroups.link_titles(session, link)
+            pattern = body.pattern or (subgroups.rule_for(body.name, read) if body.name else None)
+            group = await subgroups.add(session, name=body.name, pattern=pattern, team_id=body.teamId,
+                                        language=(body.languages or [None])[0])
+            group.sample_title = next((t for t in read if subgroups.find([group], t)), None)
+    await subgroups.attach(session, link, group)
+    await session.commit()
+    log.info("link %s: group %s (%s)", link.id, group.name, group.subgroup_source_code)
+    return await _season_out(session, link.anime_season_id)
 
 
 class ReorderIn(BaseModel):
