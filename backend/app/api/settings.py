@@ -13,7 +13,8 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import hub
 from app.models import AnimeEpisode, AnimeSeasonRelease, Subgroup
-from app.services import jellyfin, library, llm, media_tools, settings_row, subgroups, titles, tmdb
+from app.api.library import ScheduleSyncIn
+from app.services import bangumi, jellyfin, library, llm, media_tools, schedule, settings_row, subgroups, titles, tmdb
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -120,6 +121,18 @@ async def test_tmdb_key():
     except tmdb.TmdbError:
         raise ApiError("tmdb_unreachable", 502)
     return {"ok": True, "latencyMs": int((time.monotonic() - started) * 1000)}
+
+
+@router.post("/settings/test-schedule-source")
+async def test_schedule_source(body: ScheduleSyncIn):
+    """One read of a Schedule site, nothing saved: how many shows (bgm.tv, bangumi-data), seasons (acgsecrets) or titles
+    this quarter (syoboi) it lists."""
+    if body.site is None:
+        raise ApiError("not_found", 404)
+    try:
+        return await schedule.probe(body.site)
+    except bangumi.BangumiError as e:
+        raise ApiError(e.code, 502)
 
 
 class PathIn(BaseModel):

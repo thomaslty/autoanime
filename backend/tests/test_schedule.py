@@ -301,3 +301,26 @@ async def test_anime_sync_syncs_the_season_its_first_episode_aired_in(api, sites
     db.execute("UPDATE anime_episode SET air_date = NULL")
     assert (await api.post(f"/api/seasons/{season_id}/schedule-sync", json={"site": None})).status_code == 404
     assert (await api.post("/api/seasons/999999/schedule-sync", json={"site": None})).status_code == 404
+
+
+async def test_probe_counts_what_a_site_lists_and_saves_nothing(api, sites, db):
+    sites.mysql.clear()
+    counts = {}
+    for site in ("bgm_tv", "bangumi_data", "acgsecrets", "syoboi"):
+        r = await api.post("/api/settings/test-schedule-source", json={"site": site})
+        assert r.status_code == 200, r.text
+        assert r.json()["site"] == site and r.json()["latencyMs"] >= 0
+        counts[site] = r.json()["count"]
+    assert counts == {"bgm_tv": 3, "bangumi_data": 6, "acgsecrets": 44, "syoboi": 3}
+    for table in ("bangumi_season", "bangumi_subject", "bangumi_data_season", "bangumi_data_item", "acgsecrets_season",
+                  "acgsecrets_anime", "syoboi_quarter", "syoboi_title"):
+        assert count(db, table) == 0, table
+
+
+async def test_probe_of_a_site_that_answers_html_is_its_unreachable_code(api, sites):
+    sites.down |= BACKUPS
+    for site, code in (("bgm_tv", "bangumi_unreachable"), ("bangumi_data", "bangumi_data_unreachable"),
+                       ("acgsecrets", "acgsecrets_unreachable"), ("syoboi", "syoboi_unreachable")):
+        r = await api.post("/api/settings/test-schedule-source", json={"site": site})
+        assert r.status_code == 502 and r.json()["code"] == code, site
+    assert (await api.post("/api/settings/test-schedule-source", json={"site": "mikan"})).status_code == 422
