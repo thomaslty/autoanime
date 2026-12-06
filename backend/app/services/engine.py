@@ -4,7 +4,9 @@ The engine knows torrents by the `torrent.id` of their row and reports back thro
 touches the database itself. Writes go with pwrite (`disk_write_mode = 0`): libtorrent's default memory
 maps files, which is slow and memory hungry on the CIFS share behind /downloads.
 """
+import hashlib
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -15,6 +17,14 @@ import libtorrent as lt
 log = logging.getLogger(__name__)
 
 ALWAYS_PWRITE = 0
+
+
+def _drop_cache(fd: int) -> None:
+    """Forget the file's cached pages, so the next read goes to the share and not to memory."""
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except OSError:
+        pass
 
 
 @dataclass
@@ -63,7 +73,7 @@ class Engine:
         self.on_status: Callable[[list[TorrentStatus]], None] = lambda statuses: None
         self.on_finished: Callable[[int], None] = lambda torrent_id: None
         self.on_resume_data: Callable[[int, bytes], None] = lambda torrent_id, data: None
-        self.on_error: Callable[[int, str], None] = lambda torrent_id, message: None
+        self.on_error: Callable[[int, str, int], None] = lambda torrent_id, message, error_number: None
         self.on_file_finished: Callable[[int, int], None] = lambda torrent_id, file_index: None
 
     # --- lifecycle ---------------------------------------------------------------
@@ -293,6 +303,73 @@ class Engine:
         h = self._handle(torrent_id)
         return bool(h) and all(h.have_piece(p) for p in pieces)
 
+    def bad_pieces(self, torrent_id: int, file_index: int) -> list[int] | None:
+        """The pieces of one finished file whose bytes on disk differ from the torrent's SHA-1, read with the file's
+        cached pages dropped, so the read goes to the share. libtorrent checks a piece in memory before it writes it, so
+        only this finds a byte the share stored wrong. A piece that also covers a file you did not pick is skipped:
+        libtorrent keeps those bytes in its hidden .parts file and checked the piece as it came. None when the torrent
+        is not here or has no v1 piece hashes (v2 only). Reads the whole file: run it in a thread."""
+        h = self._handle(torrent_id)
+        ti = h.torrent_file() if h else None
+        if ti is None or not ti.info_hashes().has_v1():
+            return None
+        fs, save, picked = ti.files(), h.status().save_path, h.get_file_priorities()
+        size = fs.file_size(file_index)
+        if not size:
+            return []
+        first, last = ti.map_file(file_index, 0, 1).piece, ti.map_file(file_index, size - 1, 1).piece
+        fds: dict[int, int] = {}
+        bad = []
+        try:
+            for p in range(first, last + 1):
+                digest = hashlib.sha1()
+                for s in ti.map_block(p, 0, ti.piece_size(p)):
+                    i = s.file_index
+                    if fs.file_flags(i) & lt.file_storage.flag_pad_file:
+                        digest.update(bytes(s.size))
+                        continue
+                    if i != file_index and picked[i] == 0:
+                        break
+                    if i not in fds:
+                        fds[i] = os.open(os.path.join(save, fs.file_path(i)), os.O_RDONLY)
+                        _drop_cache(fds[i])
+                    digest.update(os.pread(fds[i], s.size, s.offset))
+                else:
+                    if digest.digest() != bytes(ti.hash_for_piece(p)):
+                        bad.append(p)
+        finally:
+            for fd in fds.values():
+                os.close(fd)
+        return bad
+
+    def recheck(self, torrent_id: int) -> None:
+        """Read every file of the torrent again from disk, cached pages dropped first; the pieces that fail download again."""
+        h = self._handle(torrent_id)
+        ti = h.torrent_file() if h else None
+        if ti is None:
+            return
+        save, fs = h.status().save_path, ti.files()
+        for i in range(fs.num_files()):
+            try:
+                fd = os.open(os.path.join(save, fs.file_path(i)), os.O_RDONLY)
+            except OSError:
+                continue
+            try:
+                _drop_cache(fd)
+            finally:
+                os.close(fd)
+        h.force_recheck()
+
+    def resume_after_error(self, torrent_id: int) -> None:
+        """A torrent a disk error stopped, like a lost /downloads, goes on where it was. A failed write puts it in
+        upload mode, where it asks for no piece; libtorrent itself only leaves that after 10 minutes."""
+        h = self._handle(torrent_id)
+        if h:
+            h.clear_error()
+            h.unset_flags(lt.torrent_flags.upload_mode)
+            h.set_flags(lt.torrent_flags.auto_managed)
+            h.resume()
+
     def save_path(self, torrent_id: int) -> str | None:
         h = self._handle(torrent_id)
         return h.status().save_path if h else None
@@ -390,7 +467,7 @@ class Engine:
         elif isinstance(a, (lt.torrent_error_alert, lt.file_error_alert)):
             tid = self._id_of(a.handle)
             if tid is not None:
-                self.on_error(tid, a.message())
+                self.on_error(tid, a.message(), a.error.value())
 
     def _to_status(self, tid: int, st) -> TorrentStatus:
         S = lt.torrent_status

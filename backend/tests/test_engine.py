@@ -189,3 +189,132 @@ def test_a_magnet_being_read_fetches_only_the_start_and_the_middle_of_each_episo
         assert (tmp_path / "dl" / "Pack/Subs.zip").read_bytes() == (root / "Subs.zip").read_bytes()
     finally:
         e.stop()
+
+
+
+# A finished download is read back from /downloads and each piece's SHA-1 compared with the torrent's: libtorrent
+# checks a piece in memory before it writes it, so a byte the share stores wrong is only found by reading it again.
+
+def _download(e, torrent_id, torrent, seeder, save_path, **kw):
+    finished = threading.Event()
+    e.on_finished = lambda tid: finished.set()
+    e.add(AddRequest(torrent_id=torrent_id, save_path=str(save_path), torrent_file=torrent, **kw))
+    e._handles[torrent_id].connect_peer(("127.0.0.1", seeder.port))
+    assert finished.wait(40), "download did not finish"
+
+
+def test_a_finished_download_has_no_bad_pieces(seeded, tmp_path):
+    torrent, info_hash, seeder = seeded
+    e = start_engine()
+    try:
+        _download(e, 11, torrent, seeder, tmp_path / "downloads")
+        assert e.bad_pieces(11, 0) == []
+    finally:
+        e.stop()
+
+
+def test_one_flipped_byte_shows_as_its_piece(seeded, tmp_path):
+    torrent, info_hash, seeder = seeded
+    e = start_engine()
+    try:
+        _download(e, 12, torrent, seeder, tmp_path / "downloads")
+        path = tmp_path / "downloads" / e.files(12)[0][0]
+        data = bytearray(path.read_bytes())
+        data[1_000_000] ^= 0xFF
+        path.write_bytes(bytes(data))
+        assert e.bad_pieces(12, 0) == [1_000_000 // (256 * 1024)]
+    finally:
+        e.stop()
+
+
+def test_a_recheck_downloads_the_damaged_piece_again(seeded, tmp_path):
+    torrent, info_hash, seeder = seeded
+    e = start_engine()
+    try:
+        _download(e, 13, torrent, seeder, tmp_path / "downloads")
+        name = e.files(13)[0][0]
+        path = tmp_path / "downloads" / name
+        data = bytearray(path.read_bytes())
+        data[1_000_000] ^= 0xFF
+        path.write_bytes(bytes(data))
+        finished_again = threading.Event()
+        e.on_finished = lambda tid: finished_again.set()
+        e.recheck(13)
+        for _ in range(20):  # peers drop while the files are checked; call the seeder again until the piece came
+            e._handles[13].connect_peer(("127.0.0.1", seeder.port))
+            if finished_again.wait(2):
+                break
+        assert finished_again.is_set(), "the damaged piece was not downloaded again"
+        assert path.read_bytes() == (tmp_path / "seed" / name).read_bytes()
+        assert e.bad_pieces(13, 0) == []
+    finally:
+        e.stop()
+
+
+def test_a_piece_shared_with_a_file_you_did_not_pick_is_not_read_as_damaged(tmp_path):
+    # 1,000,000-byte files in 64 KiB pieces: piece 15 holds the end of 01.mkv and the start of 02.mkv, which libtorrent
+    # keeps in its hidden .parts file because 02.mkv is not picked.
+    import os
+    from tests.torrent_helpers import make_folder_torrent
+    root = tmp_path / "seed" / "Pack"
+    root.mkdir(parents=True)
+    for name in ("01.mkv", "02.mkv"):
+        (root / name).write_bytes(os.urandom(1_000_000))
+    torrent, _ = make_folder_torrent(root)
+    seeder = Seeder(torrent, tmp_path / "seed")
+    e = start_engine()
+    done = threading.Event()
+    e.on_file_finished = lambda tid, index: done.set()
+    try:
+        e.add(AddRequest(torrent_id=14, save_path=str(tmp_path / "dl"), torrent_file=torrent, file_priorities=[4, 0]))
+        e._handles[14].connect_peer(("127.0.0.1", seeder.port))
+        assert done.wait(40)
+        assert e.bad_pieces(14, 0) == []
+    finally:
+        e.stop()
+        seeder.close()
+
+
+def test_a_file_error_reaches_on_error_with_its_number(seeded, tmp_path):
+    torrent, info_hash, seeder = seeded
+    save = tmp_path / "downloads"
+    save.mkdir()
+    save.chmod(0o555)  # nothing can be written there, like a share that refuses writes
+    e = start_engine()
+    got = {}
+    e.on_error = lambda tid, message, number: got.setdefault(tid, (message, number))
+    try:
+        e.add(AddRequest(torrent_id=15, save_path=str(save), torrent_file=torrent))
+        e._handles[15].connect_peer(("127.0.0.1", seeder.port))
+        assert wait_for(lambda: 15 in got)
+        assert got[15][1] == 13  # EACCES
+    finally:
+        e.stop()
+        save.chmod(0o755)
+
+
+def test_a_torrent_stopped_by_a_file_error_finishes_once_resumed(seeded, tmp_path):
+    torrent, info_hash, seeder = seeded
+    save = tmp_path / "downloads"
+    save.mkdir()
+    save.chmod(0o555)
+    e = start_engine()
+    failed, finished = threading.Event(), threading.Event()
+    e.on_error = lambda tid, message, number: failed.set()
+    e.on_finished = lambda tid: finished.set()
+    try:
+        e.add(AddRequest(torrent_id=16, save_path=str(save), torrent_file=torrent))
+        e._handles[16].connect_peer(("127.0.0.1", seeder.port))
+        assert failed.wait(40)
+        save.chmod(0o755)  # the share is back
+        e.resume_after_error(16)
+        for _ in range(20):
+            e._handles[16].connect_peer(("127.0.0.1", seeder.port))
+            if finished.wait(2):
+                break
+        assert finished.is_set(), "the torrent did not go on after the error"
+        name = e.files(16)[0][0]
+        assert (save / name).read_bytes() == (tmp_path / "seed" / name).read_bytes()
+    finally:
+        e.stop()
+        save.chmod(0o755)

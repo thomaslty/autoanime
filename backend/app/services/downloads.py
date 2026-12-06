@@ -200,11 +200,11 @@ async def _save_resume(torrent_id: int, data: bytes) -> None:
             await session.commit()
 
 
-def on_error(torrent_id: int, message: str) -> None:
-    _run(_error(torrent_id, message))
+def on_error(torrent_id: int, message: str, error_number: int = 0) -> None:
+    _run(_error(torrent_id, message, error_number))
 
 
-async def _error(torrent_id: int, message: str) -> None:
+async def _error(torrent_id: int, message: str, error_number: int = 0) -> None:
     async with SessionLocal() as session:
         t = await session.get(Torrent, torrent_id)
         if t is None:
