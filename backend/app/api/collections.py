@@ -19,7 +19,6 @@ from app.models import (
     AnimeEpisodeMedia,
     AnimeSeason,
     AnimeSeasonRelease,
-    AnimeTvdbSeason,
     Collection,
     CollectionFile,
     Torrent,
@@ -325,14 +324,13 @@ async def publish(collection_id: int) -> None:
 # --- routes ------------------------------------------------------------------------
 
 @router.get("/collections")
-async def list_collections(tmdbId: int | None = None, bangumiId: int | None = None, session: AsyncSession = Depends(get_session)):
+async def list_collections(tmdbId: int | None = None, seasonNumber: int | None = None, session: AsyncSession = Depends(get_session)):
     stmt = select(Collection.id).join(AnimeSeasonRelease, Collection.anime_season_release_id == AnimeSeasonRelease.id) \
         .join(AnimeSeason, AnimeSeason.id == AnimeSeasonRelease.anime_season_id).join(Anime, Anime.id == AnimeSeason.anime_id)
     if tmdbId is not None:
         stmt = stmt.where(Anime.tmdb_id == tmdbId)
-    elif bangumiId is not None:
-        anime_ids = select(AnimeTvdbSeason.anime_id).where(AnimeTvdbSeason.bangumi_subject_id == bangumiId)
-        stmt = stmt.where(Anime.id.in_(anime_ids))
+    if seasonNumber is not None:
+        stmt = stmt.where(AnimeSeason.season_number == seasonNumber)
     ids = (await session.scalars(stmt.order_by(Collection.created_time.desc()))).all()
     return [summary_json(await load(session, i)) for i in ids]
 
@@ -349,14 +347,15 @@ async def add_collection(request: Request, session: AsyncSession = Depends(get_s
         upload = form.get("torrentFile")
         if not isinstance(upload, UploadFile) and not hasattr(upload, "read"):
             raise ApiError("invalid_torrent")
-        body = {"torrentFile": await upload.read(), "tmdbId": form.get("tmdbId"), "bangumiId": form.get("bangumiId")}
+        body = {"torrentFile": await upload.read(), "tmdbId": form.get("tmdbId"), "seasonNumber": form.get("seasonNumber"),
+                "overrideAllFiles": form.get("overrideAllFiles") in ("true", "1")}
     else:
         body = await request.json()
     as_int = lambda v: int(v) if v not in (None, "", "null") else None  # noqa: E731
     try:
         c = await collections.add(session, url=body.get("url"), release_id=as_int(body.get("releaseId")),
                                   torrent_file=body.get("torrentFile"), tmdb_id=as_int(body.get("tmdbId")),
-                                  bangumi_id=as_int(body.get("bangumiId")))
+                                  season_number=as_int(body.get("seasonNumber")), replace_existing=body.get("overrideAllFiles") is True)
     except collections.CollectionError as e:
         raise _error(e)
     await session.commit()

@@ -43,6 +43,8 @@ export function AnimeDetailPage() {
   const [renaming, setRenaming] = useState(false)
   const [trackingSeason, setTrackingSeason] = useState(null)
   const [backfilling, setBackfilling] = useState(false)
+  // the show and season the window opened on: live torrent events remake `anime` every second, which would restart it
+  const [backfill, setBackfill] = useState(null)
 
   const seasonNo = Number(params.get("season")) || anime?.seasons[anime.seasons.length - 1]?.number
   const season = anime?.seasons.find((s) => s.number === seasonNo)
@@ -112,20 +114,14 @@ export function AnimeDetailPage() {
               <span className="break-all font-mono">{anime.folder}</span>
               {anime.seasons.some((s) => s.tracked) ? null : <span className="shrink-0">· {t("anime.folderLater")}</span>}
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setBackfilling(true)} data-testid="anime-backfill">
-                <PackagePlus />
-                {t("backfill.button")}
-              </Button>
-              {anime.seasons.some((s) => s.tracked) ? null : (
-                <span className="text-xs text-muted-foreground" data-testid="no-season-tracked">{t("anime.noSeasonTracked")}</span>
-              )}
-            </div>
+            {anime.seasons.some((s) => s.tracked) ? null : (
+              <p className="mt-4 text-xs text-muted-foreground" data-testid="no-season-tracked">{t("anime.noSeasonTracked")}</p>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="px-6 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-4">
         <Tabs value={String(seasonNo)} onValueChange={(v) => setParams({ season: v }, { replace: true })}>
           <TabsList>
             {anime.seasons.map((s) =>
@@ -145,6 +141,12 @@ export function AnimeDetailPage() {
             )}
           </TabsList>
         </Tabs>
+        {season?.tracked ? (
+          <Button size="sm" variant="outline" onClick={() => { setBackfill({ show: anime, season }); setBackfilling(true) }} data-testid="backfill-season">
+            <PackagePlus />
+            {t("backfill.season", { n: season.number })}
+          </Button>
+        ) : null}
       </div>
 
       {season && !season.tracked ? (
@@ -172,11 +174,6 @@ export function AnimeDetailPage() {
           reload({ quiet: true })
         }}
       />
-      <BackfillDialog
-        show={backfilling ? { tmdbId: anime.tmdbId, nameZh: anime.nameZh, nameOriginal: anime.nameOriginal, hue: anime.hue, posterUrl: anime.posterUrl } : null}
-        open={backfilling}
-        onOpenChange={setBackfilling}
-      />
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -186,6 +183,7 @@ export function AnimeDetailPage() {
           toast({ variant: "success", title: t("anime.renamed") })
         }}
       />
+      <BackfillDialog show={backfill?.show} season={backfill?.season} open={backfilling} onOpenChange={setBackfilling} />
     </div>
   )
 }

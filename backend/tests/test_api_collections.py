@@ -67,7 +67,7 @@ async def test_read_plan_and_start_a_pack_then_it_lands_in_the_library(api, stac
     await show(3)
     root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01-03]", "測試動畫", 3, seconds=4,
                      tracks=[("简体中文", "chi", SIMPLIFIED), ("繁體中文", "chi", TRADITIONAL)], zip_subs={".tc": TRADITIONAL})
-    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01-03][简繁内封]"), "tmdbId": TMDB})
+    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01-03][简繁内封]"), "tmdbId": TMDB, "seasonNumber": 1})
     assert c["state"] == "ready" and c["anime"]["tmdbId"] == TMDB and c["seasonEpisodes"] == 3
     # reads run one at a time: a pack with no peers waits up to 20 min in its job, and must not take every worker slot
     async with SessionLocal() as session:
@@ -109,7 +109,7 @@ async def test_start_is_refused_until_every_file_has_a_subtitle_and_an_episode_o
     monkeypatch.setattr(get_settings(), "llm_base_url", "")   # the AI is off: subtitles on the picture wait for you
     await show(2)
     root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01-02]", "測試動畫", 2, seconds=3, codec="h264", ten_bit=False)
-    c = await read(api, {"url": seed(stack, root, "【喵萌奶茶屋】[測試動畫][01-02][1080p][繁日雙語]"), "tmdbId": TMDB})
+    c = await read(api, {"url": seed(stack, root, "【喵萌奶茶屋】[測試動畫][01-02][1080p][繁日雙語]"), "tmdbId": TMDB, "seasonNumber": 1})
     cid, (f1, f2) = c["id"], c["files"]
     assert c["unresolved"] == 2 and c["suggestion"]["needsYou"] == 2 and not c["aiReadsFolders"]
     assert (f1["suggested"]["decidedBy"], f1["suggested"]["reason"], f1["action"]) == ("you", "title_only", "pick")
@@ -136,7 +136,7 @@ async def test_removing_a_started_collection_keeps_a_replaced_episode_in_the_lib
         await session.commit()
     root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=3, codec="h264", ten_bit=False,
                      tracks=[("繁體中文", "chi", TRADITIONAL)])
-    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01][繁體內封]"), "tmdbId": TMDB})
+    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01][繁體內封]"), "tmdbId": TMDB, "seasonNumber": 1})
     await api.patch(f"/api/collections/{c['id']}", json={"replaceExisting": True})
     assert (await api.post(f"/api/collections/{c['id']}/start")).status_code == 200
     # removed before the new file is imported: the old file is still in /media
@@ -151,7 +151,7 @@ async def test_another_release_on_a_collection_episode_takes_it_out_of_the_colle
     await show(1)
     root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=3, codec="h264", ten_bit=False,
                      tracks=[("繁體中文", "chi", TRADITIONAL)])
-    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01][繁體內封]"), "tmdbId": TMDB})
+    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01][繁體內封]"), "tmdbId": TMDB, "seasonNumber": 1})
     assert (await api.post(f"/api/collections/{c['id']}/start")).status_code == 200
     async with SessionLocal() as session:
         ep = await session.scalar(select(AnimeEpisode))
@@ -164,23 +164,40 @@ async def test_another_release_on_a_collection_episode_takes_it_out_of_the_colle
     assert [f["state"] for f in c["files"]] == ["skipped"] and c["state"] == "done"   # nothing left to wait for
 
 
+async def test_override_all_files_replaces_episodes_you_have(api, stack, tmp_path):
+    await show(2)
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        ep.anime_episode_state_code, ep.file_path = "in_library", "/media/Test Anime/Season 01/Test Anime - S01E01.mkv"
+        await session.commit()
+    kept = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01-02]", "測試動畫", 2, seconds=3, codec="h264", ten_bit=False,
+                     tracks=[("繁體中文", "chi", TRADITIONAL)])
+    c = await read(api, {"url": seed(stack, kept, "[Test] 測試動畫 [01-02][繁體內封]"), "tmdbId": TMDB, "seasonNumber": 1})
+    assert not c["replaceExisting"] and c["files"][0]["action"] == "skip_have"   # unticked: ep 1 is in the library, so skipped
+    replaced = make_pack(tmp_path / "seed" / "[BD] 測試動畫 [01-02]", "測試動畫", 2, seconds=3, codec="h264", ten_bit=False,
+                         tracks=[("繁體中文", "chi", TRADITIONAL)])
+    form = {"url": seed(stack, replaced, "[BD] 測試動畫 [01-02][繁體內封]"), "tmdbId": TMDB, "seasonNumber": 1, "overrideAllFiles": True}
+    c = await read(api, form)
+    assert c["replaceExisting"] and c["files"][0]["action"] != "skip_have"     # ticked: ep 1 is replaced
+
+
 async def test_the_other_errors_of_add(api, stack, tmp_path):
     await show(1)
-    assert (await api.post("/api/collections", json={"url": "https://example.com/x"})).json()["code"] == "invalid_collection_link"
-    r = await api.post("/api/collections", files={"torrentFile": ("x.torrent", b"not a torrent")}, data={"tmdbId": str(TMDB)})
+    assert (await api.post("/api/collections", json={"url": "https://example.com/x", "tmdbId": TMDB, "seasonNumber": 1})).json()["code"] == "invalid_collection_link"
+    r = await api.post("/api/collections", files={"torrentFile": ("x.torrent", b"not a torrent")}, data={"tmdbId": str(TMDB), "seasonNumber": "1"})
     assert r.json()["code"] == "invalid_torrent"
     root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=3, codec="h264", ten_bit=False)
     magnet = seed(stack, root, "[Other] Something Else Entirely [01]")
     stack["ai"].reply = {"same": False, "confidence": 0.9, "reason": "另一部作品"}
-    r = await api.post("/api/collections", json={"url": magnet, "tmdbId": TMDB})
+    r = await api.post("/api/collections", json={"url": magnet, "tmdbId": TMDB, "seasonNumber": 1})
     assert (r.status_code, r.json()["code"], r.json()["detail"]) == (400, "collection_other_show", {"name": "測試動畫"})
     stack["ai"].reply = {"same": True, "confidence": 0.9, "reason": "同一部"}
     from app.services import llm
     llm._cache.clear()   # the first verdict is remembered per show and title
-    first = (await api.post("/api/collections", json={"url": magnet, "tmdbId": TMDB})).json()
-    again = await api.post("/api/collections", json={"url": magnet, "tmdbId": TMDB})
+    first = (await api.post("/api/collections", json={"url": magnet, "tmdbId": TMDB, "seasonNumber": 1})).json()
+    again = await api.post("/api/collections", json={"url": magnet, "tmdbId": TMDB, "seasonNumber": 1})
     assert (again.status_code, again.json()["code"], again.json()["detail"]) == (409, "collection_exists", {"id": first["id"]})
-    listed = (await api.get("/api/collections", params={"tmdbId": TMDB})).json()
+    listed = (await api.get("/api/collections", params={"tmdbId": TMDB, "seasonNumber": 1})).json()
     assert [x["id"] for x in listed] == [first["id"]]
     assert (await api.delete(f"/api/collections/{first['id']}")).json() == {"ok": True}
     assert (await api.get(f"/api/collections/{first['id']}")).status_code == 404
@@ -194,7 +211,7 @@ async def test_a_late_track_fails_the_check_and_use_the_better_one_lands_it(api,
     root = tmp_path / "seed" / "[Test] 測試動畫 [01-02]"
     # the 繁 track inside the mkv is 1.5 s late; the zip's .tc.ass is on time
     make_pack(root, "測試動畫", 2, seconds=7, tracks=[("繁體中文", "chi", TRADITIONAL)], late=1.5, zip_subs={".tc": TRADITIONAL})
-    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01-02][繁體内封]"), "tmdbId": TMDB})
+    c = await read(api, {"url": seed(stack, root, "[Test] 測試動畫 [01-02][繁體内封]"), "tmdbId": TMDB, "seasonNumber": 1})
     assert c["files"][0]["pick"]["id"] == next(o["id"] for o in c["files"][0]["options"] if o["from"] == "track")
     await api.post(f"/api/collections/{c['id']}/start")
     c = await until(api, c["id"], lambda x: all(f["state"] == "check_failed" for f in x["files"]))
