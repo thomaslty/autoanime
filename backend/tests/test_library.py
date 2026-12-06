@@ -1,3 +1,6 @@
+import errno
+import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -104,3 +107,62 @@ def test_an_english_name_in_japanese_is_skipped_for_a_romaji_other_name():
 def test_a_show_with_no_english_or_romaji_name_gets_romaji_made_from_its_japanese_title():
     assert library.folder_title(None, ["魔王城冬眠日记"], "魔王城の冬眠日記") == "Maoujou no Toumin Nikki"
     assert library.folder_title(None, [], "勇者パーティーの会計士") == "Yuusha Party no Kaikeishi"
+
+
+def test_a_copy_that_differs_from_the_download_never_gets_the_episodes_name(media, tmp_path, monkeypatch):
+    source = tmp_path / "ep.mkv"
+    source.write_bytes(os.urandom(3 * 1024 * 1024))
+    dest = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E01 - One HDTV-1080p.mkv"
+    real = library._read_back
+
+    def flipped(path):  # the NAS hands back one byte different
+        data = bytearray(path.read_bytes())
+        data[1_000_000] ^= 0xFF
+        path.write_bytes(bytes(data))
+        return real(path)
+
+    monkeypatch.setattr(library, "_read_back", flipped)
+    with pytest.raises(library.CopyMismatch):
+        library.copy_in(source, dest)
+    assert not dest.exists()
+    assert list(dest.parent.iterdir()) == []
+
+
+def test_a_failed_copy_leaves_no_partial_file(media, tmp_path, monkeypatch):
+    source = tmp_path / "ep.mkv"
+    source.write_bytes(os.urandom(1024 * 1024))
+    dest = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E02 - Two HDTV-1080p.mkv"
+
+    def lost(fd):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(library.os, "fsync", lost)
+    with pytest.raises(OSError) as e:
+        library.copy_in(source, dest)
+    assert e.value.errno == errno.EIO
+    assert list(dest.parent.iterdir()) == []
+
+
+def test_a_good_copy_has_the_downloads_bytes(media, tmp_path):
+    source = tmp_path / "ep.mkv"
+    source.write_bytes(os.urandom(2 * 1024 * 1024 + 7))
+    dest = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E03 - Three HDTV-1080p.mkv"
+    assert library.copy_in(source, dest) == source.stat().st_size
+    assert hashlib.sha256(dest.read_bytes()).digest() == hashlib.sha256(source.read_bytes()).digest()
+    assert [p.name for p in dest.parent.iterdir()] == [dest.name]
+
+
+def test_a_share_error_on_one_file_is_not_read_as_the_file_is_gone(media, monkeypatch):
+    path = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E04.mkv"
+    assert library.file_present(str(path)) is False  # really not there
+
+    real_stat = os.stat
+
+    def lost(p, *a, **k):
+        if str(p) == str(path):
+            raise OSError(errno.EHOSTDOWN, "Host is down")
+        return real_stat(p, *a, **k)
+
+    monkeypatch.setattr(library.os, "stat", lost)
+    with pytest.raises(OSError):
+        library.file_present(str(path))
