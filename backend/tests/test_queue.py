@@ -1,6 +1,7 @@
 import asyncio
 import time
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -10,8 +11,8 @@ from app import queue
 from app.config import get_settings
 from app.db import SessionLocal
 from app.main import create_app
-from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Torrent
-from app.services import catalog, downloads, library, migration, tmdb, tvdb
+from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, StorageOutage, Torrent
+from app.services import catalog, downloads, library, migration, storage, tmdb, tvdb
 from app.services.engine import engine
 from app.services.tvdb import TvdbEpisode
 from tests.feed_server import FeedServer, rss
@@ -440,3 +441,77 @@ async def test_a_download_never_replaces_a_file_the_library_already_has_under_it
     assert eps[6].anime_episode_state_code == "in_library" and eps[6].file_path == str(names[6])
     assert all(names[n].read_bytes() == before[n] for n in range(1, 6))
     assert sorted(p.name for p in names[6].parent.iterdir()) == sorted(names[n].name for n in range(1, 13))
+
+
+
+async def _wait(check, seconds=40):
+    for _ in range(int(seconds * 4)):
+        if await check():
+            return True
+        await asyncio.sleep(0.25)
+    return False
+
+
+async def _episode_1():
+    async with SessionLocal() as session:
+        return await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+
+
+async def _torrent():
+    async with SessionLocal() as session:
+        return await session.scalar(select(Torrent))
+
+
+async def test_a_lost_downloads_share_keeps_the_episode_downloading_and_resumes_it(stack, tmp_path):
+    share = tmp_path / "downloads"
+    share.mkdir()
+    share.chmod(0)  # /downloads is away: nothing lists or writes there
+    try:
+        link_id, _ = await show(stack.url("/rss.xml"))
+        await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+        await run_worker()
+        assert await _wait(lambda: _waits_for_downloads())
+        async with SessionLocal() as session:
+            outage = await session.scalar(select(StorageOutage).where(StorageOutage.storage_code == "downloads"))
+        assert (await _episode_1()).anime_episode_state_code == "downloading"
+        assert outage is not None and outage.restored is False
+    finally:
+        share.chmod(0o755)  # it is back
+    assert await storage.check_all() == ["downloads"]
+    engine.session.apply_settings({"min_reconnect_time": 1})  # libtorrent calls a peer it just dropped again after 60 s
+    async with SessionLocal() as session:
+        assert await downloads.resume_waiting(session) == 1
+    t = await _torrent()
+    assert (t.torrent_state_code, t.error_reason_code) == ("downloading", None)
+
+    async def checking():
+        return (await _episode_1()).anime_episode_state_code == "checking"
+    assert await _wait(checking), "the download did not go on once /downloads was back"
+
+
+async def _waits_for_downloads():
+    t = await _torrent()
+    return t is not None and (t.torrent_state_code, t.error_reason_code) == ("error", "downloads_unreachable")
+
+
+async def test_a_download_that_finished_just_before_a_restart_is_handed_on(stack):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+    await run_worker()
+
+    async def finished():
+        t = await _torrent()
+        return t is not None and t.torrent_state_code == "seeding" and t.fastresume is not None
+    assert await _wait(finished)
+    await asyncio.to_thread(downloads.stop)
+    async with SessionLocal() as session:  # the app stopped before it wrote the finish down
+        t = await session.scalar(select(Torrent))
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 1))
+        t.torrent_state_code, t.progress = "downloading", Decimal("0.9")
+        ep.anime_episode_state_code = "downloading"
+        await session.commit()
+    await downloads.start(interface="127.0.0.1", dht=False, listen_port=0)
+
+    async def handed_on():
+        return (await _episode_1()).anime_episode_state_code == "checking" and (await _torrent()).torrent_state_code == "seeding"
+    assert await _wait(handed_on, 20), "a finished download added back after a restart stayed Downloading"

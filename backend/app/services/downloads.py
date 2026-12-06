@@ -2,6 +2,7 @@
 import asyncio
 import concurrent.futures
 import logging
+import os
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -12,7 +13,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
 from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonRelease, Collection, Torrent
-from app.services import settings_row
+from app.services import settings_row, storage
 from app.services.engine import AddRequest, TorrentStatus, engine
 from app.api.shapes import publish_episode
 
@@ -141,7 +142,7 @@ async def _save_statuses(statuses: list[TorrentStatus]) -> None:
                 continue
             t.progress = Decimal(str(round(s.progress, 4)))
             t.uploaded_bytes = s.uploaded_bytes
-            if s.state in ("metadata", "queued", "downloading", "paused") and t.torrent_state_code not in ("seeding", "finished"):
+            if s.state in ("metadata", "queued", "downloading", "paused") and t.torrent_state_code not in ("seeding", "finished", "error"):
                 t.torrent_state_code = s.state
         await session.commit()
 
@@ -165,7 +166,7 @@ async def _finished(torrent_id: int) -> None:
             if c.collection_state_code in ("reading", "analysing", "ready"):
                 await session.commit()
                 return
-        t.torrent_state_code = "seeding"
+        t.torrent_state_code, t.error_reason_code, t.error_message = "seeding", None, None
         t.progress = Decimal("1")
         t.seed_start_time = t.seed_start_time or now()
         ep = await episode_of_torrent(session, t)
@@ -205,9 +206,21 @@ def on_error(torrent_id: int, message: str, error_number: int = 0) -> None:
 
 
 async def _error(torrent_id: int, message: str, error_number: int = 0) -> None:
+    """A lost /downloads (a share error number, or the share itself not answering) only makes the torrent wait: the
+    episode stays Downloading and resume_waiting starts it again once the share answers. Other errors fail the episode."""
+    lost = f"{os.strerror(error_number)} (errno {error_number})" if error_number in storage.SHARE_ERRNOS \
+        else await storage.probe("downloads")
     async with SessionLocal() as session:
         t = await session.get(Torrent, torrent_id)
         if t is None:
+            return
+        if lost:
+            if (t.torrent_state_code, t.error_reason_code) != ("error", "downloads_unreachable"):  # libtorrent repeats the alert
+                t.torrent_state_code, t.error_reason_code, t.error_message = "error", "downloads_unreachable", message
+                await session.commit()
+                log.warning("torrent %s waits for %s: %s", torrent_id, storage.path_of("downloads"), message)
+                await publish_torrent(session, t)
+            await storage.report("downloads", lost)
             return
         disk = any(w in message.lower() for w in ("write", "space", "permission", "denied", "read-only", "no such file"))
         t.torrent_state_code, t.error_reason_code, t.error_message = "error", "disk_write_failed" if disk else "torrent_error", message
@@ -218,6 +231,21 @@ async def _error(torrent_id: int, message: str, error_number: int = 0) -> None:
         await publish_torrent(session, t)
         if ep is not None:
             await publish_episode(session, ep.id)
+
+
+async def resume_waiting(session: AsyncSession) -> int:
+    """/downloads answers again: every torrent waiting for it goes on where it was."""
+    waiting = (await session.scalars(select(Torrent).where(Torrent.torrent_state_code == "error",
+                                                          Torrent.error_reason_code == "downloads_unreachable"))).all()
+    for t in waiting:
+        engine.resume_after_error(t.id)
+        t.torrent_state_code, t.error_reason_code, t.error_message = "downloading", None, None
+    await session.commit()
+    for t in waiting:
+        await publish_torrent(session, t)
+    if waiting:
+        log.info("%d torrents go on now that %s answers", len(waiting), storage.path_of("downloads"))
+    return len(waiting)
 
 
 # --- start and stop ---------------------------------------------------------------
