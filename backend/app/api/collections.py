@@ -19,6 +19,7 @@ from app.models import (
     AnimeEpisodeMedia,
     AnimeSeason,
     AnimeSeasonRelease,
+    AnimeTvdbSeason,
     Collection,
     CollectionFile,
     Torrent,
@@ -330,7 +331,7 @@ async def list_collections(tmdbId: int | None = None, bangumiId: int | None = No
     if tmdbId is not None:
         stmt = stmt.where(Anime.tmdb_id == tmdbId)
     elif bangumiId is not None:
-        anime_ids = select(AnimeSeason.anime_id).where(AnimeSeason.bangumi_subject_id == bangumiId)
+        anime_ids = select(AnimeTvdbSeason.anime_id).where(AnimeTvdbSeason.bangumi_subject_id == bangumiId)
         stmt = stmt.where(Anime.id.in_(anime_ids))
     ids = (await session.scalars(stmt.order_by(Collection.created_time.desc()))).all()
     return [summary_json(await load(session, i)) for i in ids]

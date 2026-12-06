@@ -9,7 +9,8 @@ import pytest
 from app import queue
 from app.config import get_settings
 from app.main import create_app
-from app.services import bangumi, tmdb
+from app.services import bangumi, tmdb, tvdb
+from tests.factories import weekly
 
 NOW_KEY = bangumi.season_key(date.today())
 KEY = "2026-10"  # the season the saved site pages are from
@@ -238,9 +239,13 @@ async def test_case_12_a_show_only_acgsecrets_has_can_be_tracked(api, sites, db,
     assert (await wall(api))[554779]["status"]["tracked"] is False
     match = await api.post("/api/schedule/entries/554779/match")
     assert match.status_code == 200 and match.json()["entry"]["nameZh"] == "學生會也有洞！"
-    r = await api.post("/api/anime", json={"tmdbId": 990001, "seasonNumber": 1, "mode": "manual", "bangumiId": 554779})
+    r = await api.post("/api/anime/add", json={"tmdbId": 990001, "bangumiId": 554779})
     assert r.status_code == 200, r.text
-    assert db.execute("SELECT bangumi_subject_id FROM anime_season").fetchone()[0] == 554779
+    # no TheTVDB id yet: one season stands in, so the tile is added and the season can be tracked
+    assert db.execute("SELECT season_number, episode_count, bangumi_subject_id FROM anime_tvdb_season").fetchall() == [(1, 0, 554779)]
+    assert (await wall(api))[554779]["status"]["added"] is True
+    r = await api.post("/api/anime", json={"tmdbId": 990001, "seasonNumber": 1, "mode": "manual"})
+    assert r.status_code == 200, r.text
     assert (await wall(api))[554779]["status"]["tracked"] is True
 
 
@@ -324,3 +329,74 @@ async def test_probe_of_a_site_that_answers_html_is_its_unreachable_code(api, si
         r = await api.post("/api/settings/test-schedule-source", json={"site": site})
         assert r.status_code == 502 and r.json()["code"] == code, site
     assert (await api.post("/api/settings/test-schedule-source", json={"site": "mikan"})).status_code == 422
+
+
+TEMPAL = bangumi.WallEntry(bangumi_id=657656, name_zh="裝備我最強", name_ja="テムパル～アイテムの力～", weekday=5, premiere="2026-10-02",
+                           cover_path=None, score=5.5)
+SHOWS = {
+    283692: tmdb.TmdbShow(tmdb_id=283692, name_zh="一覺醒來就有了最強裝備跟太空船 決定以自家獨棟建築為目標當傭兵自由過活",
+                          name_original="目覚めたら最強装備と宇宙船持ちだったので、一戸建て目指して傭兵として自由に生きたい",
+                          name_en="Reborn as a Space Mercenary", first_air_year=2026, first_air_date="2026-10-04", overview="",
+                          poster_url=None, animation=True, tvdb_id=459942),
+    324502: tmdb.TmdbShow(tmdb_id=324502, name_zh="裝備仔", name_original="テムパル～アイテムの力～", name_en="Overgeared",
+                          first_air_year=2026, first_air_date="2026-10-02", overview="", poster_url=None, animation=True, tvdb_id=478752),
+}
+SEARCHES = {"裝備我最強": [283692], "テムパル～アイテムの力～": [324502], "テムパル": [324502]}  # what TMDB answered on 2026-12-06
+FIRST_EPISODE = {459942: date(2026, 10, 4), 478752: date(2026, 10, 2)}
+
+
+@pytest.fixture
+def tempal(monkeypatch, fake):
+    """裝備我最強 on the Schedule: TMDB finds the wrong show by its Chinese name and Overgeared by its Japanese name."""
+    fake.entries = [TEMPAL]
+
+    async def search(q):
+        return [SHOWS[i] for i in SEARCHES.get(q, [])]
+
+    async def details(tmdb_id):
+        return SHOWS[tmdb_id]
+
+    async def series(tvdb_id):
+        return tvdb.TvdbSeries(tvdb_id=tvdb_id, name="", name_en=None, name_zhtw=None, year=2026, status="continuing",
+                               episodes=weekly(FIRST_EPISODE[tvdb_id], 12))
+
+    monkeypatch.setattr(tmdb, "search", search)
+    monkeypatch.setattr(tmdb, "details", details)
+    monkeypatch.setattr(tvdb, "series", series)
+
+
+async def tile(api) -> dict:
+    r = await api.get(f"/api/schedule/{NOW_KEY}")
+    assert r.status_code == 200, r.text
+    return next(e for e in r.json()["entries"] if e["bangumiId"] == 657656)
+
+
+async def test_match_finds_the_show_by_the_japanese_name_too_and_your_own_search_ranks_against_the_tile(api, tempal):
+    await tile(api)
+    r = await api.post("/api/schedule/entries/657656/match")
+    assert r.status_code == 200, r.text
+    assert [(c["tmdbId"], c["confidence"], c["why"], c["suggestedSeason"], c["inLibrary"]) for c in r.json()["candidates"]] == [
+        (324502, "high", {"sameName": True, "premiereDays": 0}, 1, None),
+        (283692, "medium", {"sameName": False, "premiereDays": 2}, 1, None)]
+    r = await api.post("/api/schedule/entries/657656/match", json={"q": "テムパル"})
+    assert [(c["tmdbId"], c["confidence"]) for c in r.json()["candidates"]] == [(324502, "high")]
+
+
+async def test_wall_says_added_for_a_tile_added_as_a_show_with_no_tracked_season(api, tempal):
+    assert (await tile(api))["status"] == {"tracked": False}
+    r = await api.post("/api/anime/add", json={"tmdbId": 324502, "bangumiId": 657656, "seasonNumber": 1})
+    assert r.status_code == 200, r.text
+    anime_id = r.json()["animeId"]
+    assert (await tile(api))["status"] == {"tracked": False, "added": True, "animeId": anime_id, "seasonNumber": 1}
+    assert (await api.post("/api/anime", json={"tmdbId": 324502, "seasonNumber": 1, "mode": "manual"})).status_code == 200
+    status = (await tile(api))["status"]
+    assert (status["tracked"], status["animeId"], status["seasonNumber"]) == (True, anime_id, 1)
+
+
+async def test_the_anime_page_line_comes_from_the_tile_the_season_was_added_as(api, tempal):
+    await tile(api)
+    r = await api.post("/api/anime/add", json={"tmdbId": 283692, "bangumiId": 657656, "seasonNumber": 1})
+    anime_id = r.json()["animeId"]
+    assert (await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual"})).status_code == 200
+    line = (await api.get(f"/api/anime/{anime_id}")).json()["seasons"][0]["schedule"]
+    assert (line["nameZh"], line["premiere"]) == ("裝備我最強", "2026-10-02")

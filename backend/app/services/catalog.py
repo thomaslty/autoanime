@@ -7,8 +7,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, AnimeSeasonRelease
-from app.services import library, schedule
+from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, AnimeSeasonRelease, AnimeTvdbSeason
+from app.services import library
 from app.services.tmdb import TmdbShow
 from app.services.tvdb import TvdbEpisode, TvdbSeries
 
@@ -39,20 +39,15 @@ async def ensure_anime(session: AsyncSession, *, tmdb_id: int, tvdb_id: int | No
 
 
 async def ensure_season(session: AsyncSession, anime: Anime, number: int, episodes: list[TvdbEpisode], *,
-                        mode: str = "auto", offset: int = 0, bangumi_id: int | None = None) -> AnimeSeason:
+                        mode: str = "auto", offset: int = 0) -> AnimeSeason:
     season = await session.scalar(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id, AnimeSeason.season_number == number))
-    if bangumi_id and await schedule.show(session, bangumi_id) is None:
-        bangumi_id = None  # a show no Schedule site ever saved: no link rather than a broken one
     if season is None:
-        season = AnimeSeason(anime_id=anime.id, season_number=number, download_mode_code=mode, episode_offset=offset,
-                             bangumi_subject_id=bangumi_id)
+        season = AnimeSeason(anime_id=anime.id, season_number=number, download_mode_code=mode, episode_offset=offset)
         session.add(season)
         await session.flush()
     else:
         season.download_mode_code = mode
         season.episode_offset = offset
-        if bangumi_id:
-            season.bangumi_subject_id = bangumi_id
     await refresh_episodes(session, season, episodes)
     return season
 
@@ -73,9 +68,9 @@ async def refresh_episodes(session: AsyncSession, season: AnimeSeason, episodes:
 
 
 async def refresh_anime(session: AsyncSession, anime: Anime, show: TmdbShow, series: TvdbSeries | None) -> None:
-    """Bring a show up to date from TMDB and TheTVDB: names, overview, poster, status, other names, and every tracked
-    season's episodes and earlier-episode count. A value a site leaves blank never erases ours; a Chinese name you set
-    stays."""
+    """Bring a show up to date from TMDB and TheTVDB: names, overview, poster, status, other names, the seasons TheTVDB
+    lists, and every tracked season's episodes and earlier-episode count. A value a site leaves blank never erases ours; a
+    Chinese name you set stays."""
     anime.name_original = show.name_original or anime.name_original
     anime.overview = show.overview or anime.overview
     anime.poster_url = show.poster_url or anime.poster_url
@@ -90,6 +85,16 @@ async def refresh_anime(session: AsyncSession, anime: Anime, show: TmdbShow, ser
     await session.execute(delete(AnimeAlias).where(AnimeAlias.anime_id == anime.id, AnimeAlias.name.not_in(names)))
     have = set((await session.scalars(select(AnimeAlias.name).where(AnimeAlias.anime_id == anime.id))).all())
     session.add_all(AnimeAlias(anime_id=anime.id, name=n) for n in names if n not in have)
+    if series and series.season_numbers:
+        # TheTVDB's season list, tracked or not; a season it no longer lists goes. A series with no episodes yet keeps ours.
+        numbers = series.season_numbers
+        await session.execute(delete(AnimeTvdbSeason).where(AnimeTvdbSeason.anime_id == anime.id, AnimeTvdbSeason.season_number.not_in(numbers)))
+        saved = {t.season_number: t for t in (await session.scalars(select(AnimeTvdbSeason).where(AnimeTvdbSeason.anime_id == anime.id))).all()}
+        for n in numbers:
+            row = saved.get(n) or AnimeTvdbSeason(anime_id=anime.id, season_number=n)
+            row.episode_count = len(series.season(n))
+            row.first_air_date = min((e.air_date for e in series.season(n) if e.air_date), default=None)
+            session.add(row)
     if series:
         for season in (await session.scalars(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id))).all():
             await refresh_episodes(session, season, series.season(season.season_number))

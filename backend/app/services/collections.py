@@ -28,6 +28,7 @@ from app.models import (
     AnimeEpisodeEvent,
     AnimeSeason,
     AnimeSeasonRelease,
+    AnimeTvdbSeason,
     Collection,
     CollectionFile,
     CollectionFileSubtitle,
@@ -183,9 +184,9 @@ async def _series(tvdb_id: int | None) -> tvdb.TvdbSeries | None:
 async def _show(session: AsyncSession, tmdb_id: int | None, bangumi_id: int | None) -> tuple[Anime, tvdb.TvdbSeries | None]:
     """The show to backfill: tracked already, or added now (like Track, in manual mode)."""
     if tmdb_id is None and bangumi_id is not None:
-        season = await session.scalar(select(AnimeSeason).where(AnimeSeason.bangumi_subject_id == bangumi_id))
-        if season is not None:
-            tmdb_id = (await session.get(Anime, season.anime_id)).tmdb_id
+        added = await session.scalar(select(AnimeTvdbSeason).where(AnimeTvdbSeason.bangumi_subject_id == bangumi_id))
+        if added is not None:
+            tmdb_id = (await session.get(Anime, added.anime_id)).tmdb_id
         else:
             subject = await schedule.show(session, bangumi_id)
             for query in ([subject.name_ja, subject.name_zh] if subject else []):
@@ -242,12 +243,10 @@ def season_fit(title: str, top_episode: int | None, counts: dict[int, int]) -> t
     return fits[-1], 0.9 if len(fits) == 1 else 0.6, None
 
 
-async def _season(session: AsyncSession, anime: Anime, number: int, series: tvdb.TvdbSeries | None,
-                   bangumi_id: int | None = None) -> AnimeSeason:
+async def _season(session: AsyncSession, anime: Anime, number: int, series: tvdb.TvdbSeries | None) -> AnimeSeason:
     season = await session.scalar(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id, AnimeSeason.season_number == number))
     if season is None:
-        season = await catalog.ensure_season(session, anime, number, series.season(number) if series else [], mode="manual",
-                                             bangumi_id=bangumi_id)
+        season = await catalog.ensure_season(session, anime, number, series.season(number) if series else [], mode="manual")
     return season
 
 
@@ -281,7 +280,7 @@ async def add(session: AsyncSession, *, url: str | None = None, release_id: int 
         top = max((episode_number_of(p) or 0 for p, _ in (src.files or []) if role_of(p, 0) == "episode"), default=0) or None
         number, confidence, note = season_fit(src.title, top, counts)
         maker = "code"
-        season = await _season(session, anime, number, series, bangumi_id)
+        season = await _season(session, anime, number, series)
         release = await session.scalar(select(AnimeSeasonRelease).where(
             AnimeSeasonRelease.anime_season_id == season.id, AnimeSeasonRelease.info_hash == src.info_hash))
         if release is None:
