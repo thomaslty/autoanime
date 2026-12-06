@@ -70,6 +70,10 @@ export const dropLegacyTables = () => del("/api/system/legacy-tables")
 
 export const listScheduleSeasons = () => get("/api/schedule/seasons")
 export const getScheduleWall = (key) => get(`/api/schedule/${key}`)
+/** site: null (down the list, stopping at the first that answers) or "bgm_tv" | "bangumi_data" | "acgsecrets" | "syoboi" */
+export const syncSchedule = (key, site = null) => post(`/api/schedule/${key}/sync`, { site })
+export const syncSeasonSchedule = (seasonId, site = null) => post(`/api/seasons/${seasonId}/schedule-sync`, { site })
+export const testScheduleSource = (site) => post("/api/settings/test-schedule-source", { site })
 export const matchScheduleEntry = (bangumiId) => post(`/api/schedule/entries/${bangumiId}/match`)
 
 /* TMDB search, finder, track ---------------------------------------- */
