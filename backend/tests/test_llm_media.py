@@ -34,6 +34,18 @@ async def test_the_folders_answer_gives_the_season_and_each_files_episode(ai):
     assert "BLEACH/27.mkv · 1024 MB" in ai.calls[0]["messages"][0]["content"]
 
 
+async def test_the_ai_reads_subtitles_from_titles_code_cannot_read(ai):
+    odd = ["[NEO·QSW]黑色五叶草 2nd Season 第179页 ブラッククローバー Black Clover 2nd Season 179[WEBRIP AVC 1080P]",
+           "[Moozzi2] Test Anime - 01 (BD 1920x1080 x.264 Flac)"]
+    ai.reply = {"titles": [{"index": 0, "source": "burned_in", "languages": ["zh-Hans"], "reason": "NEO·QSW 的版本是簡體字幕燒在畫面上"},
+                           {"index": 1, "source": "none", "languages": [], "reason": "標題沒有提到中文字幕"},
+                           {"index": 7, "source": "track", "languages": ["zh-Hant"], "reason": "不在清單"}]}
+    reads = await llm.subtitles_in_titles(odd)
+    assert len(ai.calls) == 1 and all(t in ai.calls[0]["messages"][0]["content"] for t in odd)
+    assert (reads[odd[0]].source, reads[odd[0]].languages, reads[odd[0]].reason) == ("burned_in", ["zh-Hans"], "NEO·QSW 的版本是簡體字幕燒在畫面上")
+    assert reads[odd[1]].source is None and len(reads) == 2
+
+
 async def test_no_answer_or_no_json_leaves_it_to_the_code(ai):
     ai.answer = 500
     assert await llm.frames_show_subtitles([b"x"]) is None

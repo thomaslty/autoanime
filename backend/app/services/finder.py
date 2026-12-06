@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, Subgroup
-from app.services import dmhy, llm, subgroups, titles
+from app.services import dmhy, llm, media, subgroups, titles
 from app.services.names import has_cjk, normalize
 
 SEASON_WORDS = re.compile(r"\s*(第\s*[一二三四五六七八九十\d]+\s*[季期]|Season\s*\d+|\d+(?:st|nd|rd|th)\s+Season|S\d{1,2})\s*$", re.I)
@@ -245,6 +245,18 @@ async def find_releases(q: SeasonQuery, groups: list[Subgroup], llm_enabled: boo
             rejected.append({"id": "r-" + c["id"], "group": c["group"], "titleSample": c["titleSample"],
                              "reason": {"code": "llm_different_show", "detail": {"reason": verdict.reason}}, "date": c["lastDate"]})
     candidates = [c for c in candidates if c["decidedBy"] != "llm_rejected"]
+    # What the subtitles are: code reads the title; only the titles it cannot read go to the AI, in one call.
+    for c in candidates:
+        read = media.title_subtitles(c["titleSample"])
+        c.update(subtitleSource=read.source, subtitleLanguages=read.languages, subtitleReadBy="code" if read.source else None,
+                 subtitleNote=None)
+    unread = [c for c in candidates if c["subtitleSource"] is None]
+    reads = await llm.subtitles_in_titles([c["titleSample"] for c in unread]) if unread and llm_enabled else None
+    for c in unread:
+        r = (reads or {}).get(c["titleSample"])
+        if r and r.source:
+            llm_used = True
+            c.update(subtitleSource=r.source, subtitleLanguages=r.languages, subtitleReadBy="llm", subtitleNote=r.reason or None)
     candidates.sort(key=lambda c: (c["group"]["priority"] or 999, 0 if c["_trad"] else 1, -c["confidence"], -len(c["episodes"])))
     for c in candidates:
         c.pop("_trad")

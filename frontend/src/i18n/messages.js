@@ -73,7 +73,7 @@ const zhTW = {
     whichSeason: "追蹤哪一季", seasonOption: "第 {n} 季 · {eps} 集 · {date}",
     seasonWhy: "依首播日期判斷", seasonWarn: "依首播日期，應該是第 {n} 季",
     nextWithoutLink: "先不加連結", backfill: "立即下載已播出的 {n} 集",
-    summary: "確認", sumAnime: "作品", sumLinks: "RSS 連結", sumNoLink: "暫無（開播後再找）", sumFolder: "存放位置",
+    summary: "確認", sumAnime: "作品", sumLinks: "RSS 連結", sumNoLink: "暫無（開播後再找）", sumFolder: "存放位置", sumSubs: "字幕", sumSubsValue: "{kind}（每一集）",
     submit: "開始追蹤", done: "已追蹤「{name}」", doneQueued: "已排入 {n} 集下載", doneWaiting: "有新集數就會自動下載",
     doneNoLink: "還沒有連結，記得之後新增", doneManual: "手動：要哪一集就在那一集按「下載」", open: "前往動畫管理",
   },
@@ -93,6 +93,8 @@ const zhTW = {
       dates: "日期在本季內", episodes: "集數連續",
     },
     repostNote: "第 {ep} 集只有轉載版本 [搬運]，比對時一樣算數。",
+    subs: { track: "字幕在檔案內：{langs}，不在畫面上。", file: "字幕是另外的檔案：{langs}。", burned_in: "字幕已在畫面上：{langs}。", and: "{a}和{b}", lang: { "zh-Hans": "簡體", "zh-Hant": "繁體" } },
+    subtitle: "每一集的字幕", subtitleHint: "這是本季的字幕設定，每一集都照它。之後可以在動畫頁的「字幕」欄單獨改某一集。",
     setBackup: "設為第 2 條連結（備援）", unsetBackup: "取消備援",
     rejected: "已排除 {n} 筆（點開看原因）",
     reject: {
@@ -136,10 +138,16 @@ const zhTW = {
   season: {
     settings: "這一季", progress: "已有 {owned} 集 · 已播 {aired} 集 · 共 {total} 集", next: "下一集：第 {n} 集 {date}",
     offsetSaved: "已更新集數位移", offsetHelp: "位移 {offset}：RSS 第 {rss} 集 = 本季第 1 集",
+    subtitles: "字幕", subtitlesHint: "每一集都照這個，除了你在「字幕」欄改過的集數。", subtitlesSaved: "本季字幕：{kind}",
   },
   episodes: {
+    subs: {
+      kind: { keep: "照原樣放進（不燒字幕）", "track:zh-Hant": "燒入繁體字幕軌", "track:zh-Hans": "燒入簡體字幕軌 → 繁化姬" },
+      season: "照本季 · ", reset: "改回本季設定", saved: "第 {n} 集：{kind}", later: "第 {n} 集已儲存：下次下載這一集時套用",
+      back: "第 {n} 集改回照本季設定", fromTitle: "從標題讀到「{hint}」", fromFile: "檔案裡找到的字幕軌",
+    },
     title: "集數", desc: "每一集只會有一個資源；換版本或貼上連結都是取代，不會重複下載。",
-    col: { episode: "集數", aired: "播出", state: "狀態", release: "資源", actions: "動作" },
+    col: { episode: "集數", aired: "播出", state: "狀態", release: "資源", subtitles: "字幕", actions: "動作" },
     download: "下載", downloadThis: "下載這一集", redownload: "重新下載", override: "貼上連結", overrideMenu: "貼上磁力連結 / 種子…",
     switchRelease: "換版本…", skip: "略過這一集", unskip: "取消略過", deleteFile: "刪除檔案…", more: "更多動作",
     alternatives: "另有 {n} 個版本", noRelease: "還沒有資源", started: "第 {n} 集開始下載",
@@ -291,6 +299,7 @@ const zhTW = {
   },
   media: {
     ok: "{video} · 繁中字幕已在畫面上",
+    inside: "{video} · 字幕在檔案內，照原樣放進",
     convertedFrom: "已轉檔：{from} → H.264",
     how: { track: "內封繁中字幕已燒入", file: "外掛繁中字幕已燒入", burned_in: "字幕原本就在畫面上", zhconvert: "簡體字幕經繁化姬轉成繁體後燒入" },
     kept: "照原樣放進：沒有中文字幕",
@@ -547,7 +556,7 @@ const en = {
     whichSeason: "Season to track", seasonOption: "Season {n} · {eps} eps · {date}",
     seasonWhy: "Picked from the premiere date", seasonWarn: "By premiere date this should be season {n}",
     nextWithoutLink: "Skip for now", backfill: "Download the {n} aired episodes now",
-    summary: "Summary", sumAnime: "Show", sumLinks: "RSS links", sumNoLink: "None yet (search after it airs)", sumFolder: "Folder",
+    summary: "Summary", sumAnime: "Show", sumLinks: "RSS links", sumNoLink: "None yet (search after it airs)", sumFolder: "Folder", sumSubs: "Subtitles", sumSubsValue: "{kind}, every episode",
     submit: "Start tracking", done: "Tracking “{name}”", doneQueued: "{n} episodes queued", doneWaiting: "New episodes download on their own",
     doneNoLink: "No link yet — add one later", doneManual: "Manual: press Download on the episodes you want", open: "Open",
   },
@@ -564,6 +573,8 @@ const en = {
     epRange: "Ep {from}–{to}",
     check: { name_ok: "Name matches", name_ok_simplified: "Name matches (Simplified)", name_ok_original: "Name matches (Japanese title)", name_romaji_only: "Romaji only", season: "Season matches", dates: "Dates in season", episodes: "Episodes in order" },
     repostNote: "Ep {ep} only exists as a repost [搬運]; it still counts.",
+    subs: { track: "Subtitles inside the file: {langs}. Not on the picture.", file: "Subtitles in a separate file: {langs}.", burned_in: "Subtitles on the picture: {langs}.", and: "{a} and {b}", lang: { "zh-Hans": "Simplified", "zh-Hant": "Traditional" } },
+    subtitle: "Subtitles for every episode", subtitleHint: "This is the season's subtitle setting, and every episode follows it. Change any one episode later in the Subtitles column on the show page.",
     setBackup: "Use as link #2 (backup)", unsetBackup: "Not a backup",
     rejected: "{n} rejected (show why)",
     reject: {
@@ -605,10 +616,16 @@ const en = {
   season: {
     settings: "This season", progress: "{owned} owned · {aired} aired · {total} total", next: "Next: ep {n} on {date}",
     offsetSaved: "Offset updated", offsetHelp: "Offset {offset}: RSS ep {rss} = episode 1 of this season",
+    subtitles: "Subtitles", subtitlesHint: "Every episode follows this, except the ones you change in the Subtitles column.", subtitlesSaved: "Season subtitles: {kind}",
   },
   episodes: {
+    subs: {
+      kind: { keep: "Keep as downloaded (no burn-in)", "track:zh-Hant": "Burn in the Traditional track", "track:zh-Hans": "Burn in the Simplified track → 繁化姬" },
+      season: "Season · ", reset: "Back to the season setting", saved: "Ep {n}: {kind}", later: "Ep {n} saved: it applies the next time this episode downloads",
+      back: "Ep {n} follows the season again", fromTitle: "Read from the title: {hint}", fromFile: "Tracks found in the file",
+    },
     title: "Episodes", desc: "Each episode has exactly one release; switching or pasting a link replaces it.",
-    col: { episode: "Episode", aired: "Aired", state: "State", release: "Release", actions: "Actions" },
+    col: { episode: "Episode", aired: "Aired", state: "State", release: "Release", subtitles: "Subtitles", actions: "Actions" },
     download: "Download", downloadThis: "Download this episode", redownload: "Download again", override: "Paste link", overrideMenu: "Paste magnet / torrent…",
     switchRelease: "Switch release…", skip: "Skip episode", unskip: "Unskip", deleteFile: "Delete file…", more: "More",
     alternatives: "{n} other versions", noRelease: "No release yet", started: "Ep {n} started",
@@ -735,6 +752,7 @@ const en = {
   },
   media: {
     ok: "{video} · Traditional subtitles on screen",
+    inside: "{video} · Subtitles inside the file, as downloaded",
     convertedFrom: "Converted: {from} → H.264",
     how: { track: "built-in Traditional track burned in", file: "Traditional subtitle file burned in", burned_in: "subtitles were already on screen", zhconvert: "Simplified track turned Traditional by 繁化姬, then burned in" },
     kept: "Kept as is: no Chinese subtitles",

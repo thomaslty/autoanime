@@ -22,7 +22,7 @@ from app.models import (
     Subgroup,
     Torrent,
 )
-from app.services import convert, images, storage, titles
+from app.services import convert, images, media as media_service, storage, titles
 from app.services.engine import engine
 
 
@@ -112,7 +112,7 @@ async def load_seasons(session: AsyncSession, season_ids: list[int], groups=None
             .where(CollectionFile.anime_episode_id.in_(ep_ids)))).all()}
         for ev in (await session.scalars(select(AnimeEpisodeEvent).where(AnimeEpisodeEvent.anime_episode_id.in_(ep_ids)).order_by(AnimeEpisodeEvent.created_time))).all():
             events[ev.anime_episode_id].append(ev)
-        media = {m.anime_episode_id: m for m in (await session.scalars(select(AnimeEpisodeMedia).options(selectinload(AnimeEpisodeMedia.checks))
+        media = {m.anime_episode_id: m for m in (await session.scalars(select(AnimeEpisodeMedia).options(selectinload(AnimeEpisodeMedia.checks), selectinload(AnimeEpisodeMedia.subtitles))
                                                                         .where(AnimeEpisodeMedia.anime_episode_id.in_(ep_ids)))).all()}
         waiting = [i for i, m in media.items() if m.error_reason_code]
         if waiting:
@@ -164,6 +164,20 @@ def media_json(m: AnimeEpisodeMedia | None, state: str, next_retry=None) -> dict
     }
 
 
+CHINESE = ("zh-Hans", "zh-Hant")
+
+
+def subtitles_found(m: AnimeEpisodeMedia | None, rel: AnimeSeasonRelease | None) -> dict | None:
+    """The tracks the check read in the file; before that, the tracks the release title says are inside it."""
+    if m is not None and m.subtitles:
+        return {"from": "file", "hint": None,
+                "languages": sorted({s.subtitle_language_code for s in m.subtitles if s.subtitle_language_code in CHINESE})}
+    read = media_service.title_subtitles(rel.title) if rel else None
+    if read and read.source == "track":
+        return {"from": "title", "hint": read.hint, "languages": read.languages}
+    return None
+
+
 def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict:
     by_id = {r.id: r for r in d.releases}
     collected = d.collected.get(ep.id) if ep.anime_season_release_id is None else None
@@ -188,6 +202,7 @@ def episode_json(d: SeasonData, ep: AnimeEpisode, library_offline: bool) -> dict
         "release": {**release_json(rel, ep.episode_number, d.groups), "collectionId": collected[0] if collected else None} if rel else None,
         "alternativesCount": alternatives, "progress": progress,
         "downRate": st.down_rate if st and st.state == "downloading" else 0,
+        "subtitle": ep.subtitle_choice_code, "subtitlesFound": subtitles_found(d.media.get(ep.id), rel),
     }
 
 
@@ -247,8 +262,11 @@ def season_json(d: SeasonData, library_offline: bool, suggested_offset: int | No
             packs.append({"id": r.id, "title": r.title, "group": group_name(g, p.group), "range": list(p.episode_range),
                           "sizeBytes": r.size_bytes, "pubDate": iso(r.published_time)})
     premiere = min((e.air_date for e in d.episodes if e.air_date), default=None)
+    reads = [media_service.title_subtitles(r.title) for r in d.releases]
+    languages = sorted({lang for read in reads if read.source == "track" for lang in read.languages})
     return {"id": s.id, "animeId": s.anime_id, "number": s.season_number, "episodeCount": len(d.episodes),
             "premiere": iso(premiere), "mode": s.download_mode_code, "offset": s.episode_offset,
+            "subtitle": s.subtitle_choice_code, "subtitleLanguages": languages,
             "offsetSuggested": s.episode_offset if suggested_offset is None else suggested_offset,
             "lastCheckedAt": iso(s.last_checked_time), "links": [link_json(d, l) for l in d.links], "packs": packs,
             "summary": summary_json(d), "episodes": [episode_json(d, e, library_offline) for e in d.episodes]}

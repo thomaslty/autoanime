@@ -185,6 +185,57 @@ async def test_moving_a_subgroup_up_changes_the_finder_recommendation(api, monke
     assert second["candidates"][0]["group"]["name"] == "LoliHouse"
 
 
+async def test_find_releases_says_jianfan_neifeng_is_inside_the_file(api, monkeypatch):
+    items = dmhy.parse_feed((FEEDS / "heise_wuyecao.xml").read_text())   # dmhy's 黑色五葉草 feed, 2026-12-06
+
+    async def search(words):
+        return {i.info_hash: finder.Hit(item=i, parsed=finder.titles.parse(i.title), keywords={words[0]}) for i in items}, {w: len(items) for w in words}
+
+    monkeypatch.setattr(finder, "search", search)
+    body = {"nameZh": "黑色五葉草", "nameOriginal": "ブラッククローバー", "seasonNumber": 2, "episodeCount": 13, "premiere": "2026-10-03",
+            "keywords": ["黑色五葉草"]}
+    found = (await api.post("/api/seasons/find-releases", json=body)).json()
+    card = next(c for c in found["candidates"] if c["group"]["name"] == "沸班亚马制作组")
+    assert (card["subtitleSource"], card["subtitleLanguages"], card["subtitleReadBy"], card["subtitleNote"]) == \
+        ("track", ["zh-Hans", "zh-Hant"], "code", None)
+
+
+BC_FILTER = "黑色五叶草 第二季 - :ep: [BILIBILI WebRip 8K_4320p H265 Veryslow AAC]:*:"
+
+
+async def test_track_keep_then_pick_one_episode(api):
+    server = FeedServer()
+    server.feeds["/bc.xml"] = (FEEDS / "heise_wuyecao.xml").read_text()
+    try:
+        r = await api.post("/api/anime", json={
+            "tmdbId": 73223, "seasonNumber": 1, "mode": "manual", "subtitle": "keep",
+            "link": {"url": server.url("/bc.xml"), "keyword": "黑色五葉草", "group": "沸班亚马制作组", "teamId": None, "filter": BC_FILTER}})
+    finally:
+        server.close()
+    assert r.status_code == 200, r.text
+    season = (await api.get(f"/api/anime/{r.json()['animeId']}")).json()["seasons"][0]
+    assert (season["subtitle"], season["subtitleLanguages"]) == ("keep", ["zh-Hans", "zh-Hant"])
+    eps = {e["number"]: e for e in season["episodes"]}
+    assert eps[8]["subtitle"] is None
+    assert eps[8]["subtitlesFound"] == {"from": "title", "hint": "简繁内封字幕", "languages": ["zh-Hans", "zh-Hant"]}
+    assert eps[1]["release"] is None and eps[1]["subtitlesFound"] is None
+    url = f"/api/episodes/{eps[8]['id']}"
+    assert (await api.patch(url, json={"subtitle": "track:zh-Hant"})).json()["subtitle"] == "track:zh-Hant"
+    assert (await api.patch(url, json={})).json()["subtitle"] == "track:zh-Hant"     # a missing field changes nothing
+    assert (await api.patch(url, json={"subtitle": None})).json()["subtitle"] is None  # back to the season
+    bad = await api.patch(url, json={"subtitle": "track:ja"})
+    assert bad.status_code == 422 and bad.json()["code"] == "invalid_request"
+    patched = (await api.patch(f"/api/seasons/{season['id']}", json={"subtitle": "track:zh-Hans"})).json()
+    assert patched["subtitle"] == "track:zh-Hans"
+    assert (await api.patch(f"/api/seasons/{season['id']}", json={"subtitle": "nope"})).status_code == 422
+
+
+async def test_a_show_tracked_with_no_pick_burns_in_the_traditional_track(api, feeds):
+    tracked = await track(api, feeds)
+    season = (await api.get(f"/api/anime/{tracked['animeId']}")).json()["seasons"][0]
+    assert (season["subtitle"], season["subtitleLanguages"]) == ("track:zh-Hant", [])   # ANi's titles say CHT, on the picture
+
+
 async def test_settings_patch_is_kept(api):
     r = await api.patch("/api/settings", json={"language": "zh-TW", "seeding": {"ratio": 2.5, "days": 3}, "rss": {"intervalMinutes": 30}})
     assert r.status_code == 200

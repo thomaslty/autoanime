@@ -199,6 +199,34 @@ def test_title_hint(title, hint):
     assert media.title_hint(title) == hint
 
 
+BLACK_CLOVER = "[沸班亚马制作组] 黑色五叶草 第二季 - 09 [CR WebRip 1080p H265 Veryslow AAC][简繁内封字幕]"
+
+
+def test_jianfan_neifeng_is_two_tracks_inside_the_file():
+    read = media.title_subtitles(BLACK_CLOVER)
+    assert (read.source, read.languages, read.hint) == ("track", ["zh-Hans", "zh-Hant"], "简繁内封字幕")
+
+
+@pytest.mark.parametrize("title,source,languages", [
+    ("【喵萌奶茶屋】[Girumasu][01][1080p][繁日内封]", "track", ["zh-Hant"]),
+    ("[Nekomoe kissaten][Girumasu][01][1080p][简日内封]", "track", ["zh-Hans"]),
+    ("[LoliHouse] BLEACH [27-50 合集][WebRip 1080p HEVC-10bit AAC][简繁外挂字幕][Fin]", "file", ["zh-Hans", "zh-Hant"]),
+    ("[ANi] Black Clover /  黑色五葉草 Season 2 - 180 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]", "burned_in", ["zh-Hant"]),
+    ("[NEO·QSW]黑色五叶草 2nd Season 第179页 ブラッククローバー Black Clover 2nd Season 179[WEBRIP AVC 1080P]", None, []),
+])
+def test_title_subtitles(title, source, languages):
+    read = media.title_subtitles(title)
+    assert (read.source, read.languages) == (source, languages)
+
+
+def test_keep_puts_a_track_file_in_untouched():
+    assert media.plan_for("hevc", 10, "track", "zh-Hant", keep=True) == "none"
+    assert media.plan_for("hevc", 10, "track", "zh-Hans", keep=True) == "none"
+    # Keep is about tracks inside the file: a separate file is still burned in, the picture planned as before
+    assert media.plan_for("hevc", 10, "file", "zh-Hant", keep=True) == "burn_in"
+    assert media.plan_for("hevc", 10, "burned_in", "zh-Hant", keep=True) == "transcode"
+
+
 def test_frames_are_jpegs(mkv):
     shots = media.frames(mkv, [1.5, 4.0, 6.5])
     assert len(shots) == 3 and all(s[:2] == b"\xff\xd8" for s in shots)

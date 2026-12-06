@@ -17,7 +17,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
-    AnimeEpisode, AnimeEpisodeEvent, AnimeEpisodeMedia, AnimeEpisodeMediaCheck, AnimeSeasonRelease, Collection, CollectionFile, Torrent,
+    AnimeEpisode, AnimeEpisodeEvent, AnimeEpisodeMedia, AnimeEpisodeMediaCheck, AnimeEpisodeMediaSubtitle, AnimeSeason, AnimeSeasonRelease,
+    Collection, CollectionFile, Torrent,
 )
 from app.services import checks, convert, library, llm, media, storage
 from app.services.engine import engine
@@ -88,10 +89,21 @@ def _tracks(path: Path, probe: media.Probe) -> list[tuple[media.SubtitleTrack, s
     return out
 
 
-async def choose_subtitles(session: AsyncSession, source: Path, probe: media.Probe, release_title: str) -> Choice:
-    """A Traditional track > a Simplified track > what the release title promises > the AI on 3 frames > you."""
-    tracks = await asyncio.to_thread(_tracks, source, probe)
-    for lang in ("zh-Hant", "zh-Hans"):
+TRADITIONAL_FIRST = ("zh-Hant", "zh-Hans")
+
+
+async def subtitle_pick(session: AsyncSession, ep: AnimeEpisode) -> str:
+    """The episode's own subtitle pick, else its season's: keep, track:zh-Hant or track:zh-Hans."""
+    if ep.subtitle_choice_code:
+        return ep.subtitle_choice_code
+    return await session.scalar(select(AnimeSeason.subtitle_choice_code).where(AnimeSeason.id == ep.anime_season_id))
+
+
+async def choose_subtitles(session: AsyncSession, source: Path, probe: media.Probe, release_title: str,
+                           tracks: list[tuple[media.SubtitleTrack, str, int]], order=TRADITIONAL_FIRST) -> Choice:
+    """A track in `order` (Traditional first unless the pick says Simplified) > what the release title promises > the AI on
+    3 frames > you."""
+    for lang in order:
         found = sorted((t for t in tracks if t[1] == lang), key=lambda t: -t[2])
         if found:
             tr = found[0][0]
@@ -113,8 +125,8 @@ async def choose_subtitles(session: AsyncSession, source: Path, probe: media.Pro
     return Choice(decided_by="llm", confidence=verdict.confidence, note=verdict.reason or None)
 
 
-def write_media(m: AnimeEpisodeMedia, source: Path, probe: media.Probe, choice: Choice) -> str:
-    plan = media.plan_for(probe.video_codec, probe.bit_depth, choice.source, choice.language)
+def write_media(m: AnimeEpisodeMedia, source: Path, probe: media.Probe, choice: Choice, keep: bool = False) -> str:
+    plan = media.plan_for(probe.video_codec, probe.bit_depth, choice.source, choice.language, keep=keep)
     m.source_path, m.video_codec, m.video_bit_depth, m.audio_codec = str(source), probe.video_codec, probe.bit_depth, probe.audio_codec
     m.subtitle_source_code, m.subtitle_language_code = choice.source, choice.language
     m.subtitle_track_number, m.subtitle_file_path, m.subtitle_title = choice.track, choice.file_path, choice.title
@@ -125,12 +137,23 @@ def write_media(m: AnimeEpisodeMedia, source: Path, probe: media.Probe, choice: 
     return plan
 
 
+async def write_tracks(session: AsyncSession, m: AnimeEpisodeMedia, tracks: list[tuple[media.SubtitleTrack, str, int]]) -> None:
+    """Every text subtitle track the check read, in place of the last check's."""
+    await session.flush()
+    await session.execute(delete(AnimeEpisodeMediaSubtitle).where(AnimeEpisodeMediaSubtitle.anime_episode_media_id == m.id))
+    for tr, lang, _ in tracks:
+        session.add(AnimeEpisodeMediaSubtitle(anime_episode_media_id=m.id, subtitle_track_number=tr.index,
+                                              subtitle_language_code=lang, subtitle_title=tr.title or None))
+
+
 async def check(session: AsyncSession, ep: AnimeEpisode, source: Path, release_title: str,
                 choose=None) -> str | None:
     """Probe the file, pick its subtitles and write `anime_episode_media`. Returns the next state, or None when the
-    episode moved on (another release, skipped) while this ran."""
+    episode moved on (another release, skipped) while this ran. A collection passes its own `choose`; any other episode
+    follows its subtitle pick, else its season's."""
     release_id = ep.anime_season_release_id
     m = await media_of(session, ep.id) or AnimeEpisodeMedia(anime_episode_id=ep.id)
+    tracks, keep = [], False
     try:
         probe = await asyncio.to_thread(media.probe, source)
     except media.MediaError as e:
@@ -140,7 +163,14 @@ async def check(session: AsyncSession, ep: AnimeEpisode, source: Path, release_t
         probe, choice = None, None
         error = e
     else:
-        choice = await (choose(probe) if choose else choose_subtitles(session, source, probe, release_title))
+        if choose:
+            choice = await choose(probe)
+        else:
+            pick = await subtitle_pick(session, ep)
+            keep = pick == "keep"
+            tracks = await asyncio.to_thread(_tracks, source, probe)
+            order = ("zh-Hans", "zh-Hant") if pick == "track:zh-Hans" else TRADITIONAL_FIRST
+            choice = await choose_subtitles(session, source, probe, release_title, tracks, order)
         error = None
     await session.refresh(ep)
     if ep.anime_season_release_id != release_id or ep.anime_episode_state_code != "checking":
@@ -150,10 +180,12 @@ async def check(session: AsyncSession, ep: AnimeEpisode, source: Path, release_t
         m.error_reason_code, m.error_message = error.code, error.message
         plan = None
     else:
-        plan = write_media(m, source, probe, choice)
-        log.info("ep %s: %s %s-bit, subtitles %s %s → %s", ep.id, probe.video_codec, probe.bit_depth, choice.source,
-                 choice.language, plan)
+        plan = write_media(m, source, probe, choice, keep=keep)
+        log.info("ep %s: %s %s-bit, subtitles %s %s%s → %s", ep.id, probe.video_codec, probe.bit_depth, choice.source,
+                 choice.language, " (keep)" if keep else "", plan)
     session.add(m)
+    if not choose and not error:
+        await write_tracks(session, m, tracks)
     ep.anime_episode_state_code = ("failed" if plan is None else "importing" if plan == "none"
                                    else "needs_review" if plan == "hold" else "waiting_convert")
     await session.commit()

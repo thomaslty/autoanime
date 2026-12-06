@@ -242,3 +242,43 @@ async def read_folders(*, title: str, files: list[tuple[int, str, int]], show: s
     return FolderVerdict(season=int(season) if isinstance(season, (int, float)) and season >= 0 else None,
                          season_confidence=_confidence(data.get("seasonConfidence")), season_note=str(data.get("seasonNote") or ""),
                          episodes=episodes, folders_confidence=_confidence(data.get("confidence")), folders_note=str(data.get("note") or ""))
+
+
+@dataclass
+class TitleRead:
+    """What the AI read about one release title's subtitles."""
+    source: str | None          # track | file | burned_in; None: none, or the title does not say
+    languages: list[str]        # zh-Hant, zh-Hans
+    reason: str
+
+
+TITLES_PROMPT = """You read anime release titles for an anime downloader. Code could not tell from these titles where their
+Chinese subtitles are. For each title, say:
+- "track": a subtitle track inside the video file (内封, soft subtitles)
+- "file": a separate subtitle file (外挂)
+- "burned_in": on the picture (内嵌, hard subtitles)
+- "none": no Chinese subtitles, or the title does not say
+Titles (index · title):
+{titles}
+Reply with JSON only:
+{{"titles": [{{"index": number, "source": "track" or "file" or "burned_in" or "none", "languages": ["zh-Hant" and/or "zh-Hans"],
+"reason": "one sentence in Traditional Chinese (Taiwan)"}}]}}"""
+SOURCES = ("track", "file", "burned_in")
+LANGUAGES = ("zh-Hant", "zh-Hans")
+
+
+async def subtitles_in_titles(titles: list[str]) -> dict[str, TitleRead] | None:
+    """Find releases' AI step, one call for every title code could not read; None when the AI is not set up or does not answer."""
+    if not titles:
+        return {}
+    data = await _ask(TITLES_PROMPT.format(titles="\n".join(f"{i} · {t}" for i, t in enumerate(titles))), what="subtitles in titles")
+    if not data or not isinstance(data.get("titles"), list):
+        return None
+    reads: dict[str, TitleRead] = {}
+    for row in data["titles"]:
+        if not isinstance(row, dict) or not isinstance(row.get("index"), int) or not 0 <= row["index"] < len(titles):
+            continue
+        source = row.get("source") if row.get("source") in SOURCES else None
+        languages = [l for l in (row.get("languages") or []) if l in LANGUAGES] if source else []
+        reads[titles[row["index"]]] = TitleRead(source, sorted(languages), str(row.get("reason") or ""))
+    return reads

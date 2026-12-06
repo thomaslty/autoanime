@@ -158,6 +158,12 @@ INSERT INTO subtitle_language (code, label_en, label_zh_tw) VALUES
   ('other', 'Other', '其他')
 ON CONFLICT (code) DO NOTHING;
 
+INSERT INTO subtitle_choice (code, label_en, label_zh_tw) VALUES
+  ('keep', 'Keep as downloaded (no burn-in)', '照原樣放進（不燒字幕）'),
+  ('track:zh-Hant', 'Burn in the Traditional track', '燒入繁體字幕軌'),
+  ('track:zh-Hans', 'Burn in the Simplified track → 繁化姬', '燒入簡體字幕軌 → 繁化姬')
+ON CONFLICT (code) DO NOTHING;
+
 INSERT INTO decision_maker (code, label_en, label_zh_tw) VALUES
   ('code', 'Code', '程式判斷'),
   ('llm', 'AI', 'AI'),

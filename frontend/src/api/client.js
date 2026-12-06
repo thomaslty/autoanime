@@ -110,6 +110,8 @@ export function setEpisodeRelease(id, body) {
   return put(`/api/episodes/${id}/release`, body)
 }
 export const skipEpisode = (id, skip = true) => post(`/api/episodes/${id}/skip`, { skip })
+/** body: { subtitle } — a subtitle_choice code, or null to follow the season */
+export const updateEpisode = (id, body) => patch(`/api/episodes/${id}`, body)
 export const deleteEpisodeFile = (id) => del(`/api/episodes/${id}/file`)
 export const redownloadEpisode = (id) => post(`/api/episodes/${id}/redownload`)
 export const keepEpisodeFile = (id) => post(`/api/episodes/${id}/media/keep`)

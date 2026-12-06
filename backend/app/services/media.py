@@ -234,10 +234,36 @@ def title_hint(title: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+@dataclass
+class TitleSubtitles:
+    """What a release title says about its subtitles: where they are, in which languages, and the words that say so."""
+    source: str | None = None                            # track | file | burned_in; None: the title names none
+    languages: list[str] = field(default_factory=list)   # zh-Hans, zh-Hant
+    hint: str | None = None                              # the bracket that says so, like 简繁内封字幕
+
+
+BOTH_LANGUAGES = re.compile(r"简繁|簡繁|繁简|繁簡|CHS[\s&_+/]*CHT|CHT[\s&_+/]*CHS|GB[\s&_+/]*BIG5|BIG5[\s&_+/]*GB", re.I)
+SUBTITLE_BRACKET = re.compile(r"[\[【(（]([^\[\]【】()（）]*?(?:内封|內封|外挂|外掛|内嵌|內嵌)[^\[\]【】()（）]*)[\]】)）]")
+
+
+def title_subtitles(title: str) -> TitleSubtitles:
+    """简繁内封字幕 → inside the file, Simplified and Traditional; a title with no subtitle words → nothing."""
+    source, language = title_hint(title)
+    if source is None:
+        return TitleSubtitles()
+    languages = ["zh-Hans", "zh-Hant"] if BOTH_LANGUAGES.search(title) else [language]
+    bracket = SUBTITLE_BRACKET.search(title)
+    return TitleSubtitles(source, languages, bracket.group(1) if bracket else None)
+
+
 # --- what the convert has to do ------------------------------------------------------------------------------------
 
-def plan_for(video_codec: str, bit_depth: int, subtitle_source: str | None, subtitle_language: str | None) -> str:
-    """none: straight in · transcode: H.264 only · burn_in · convert_burn_in: 繁化姬 first · hold: waits for you."""
+def plan_for(video_codec: str, bit_depth: int, subtitle_source: str | None, subtitle_language: str | None,
+             keep: bool = False) -> str:
+    """none: straight in · transcode: H.264 only · burn_in · convert_burn_in: 繁化姬 first · hold: waits for you.
+    keep: the season or episode said Keep as downloaded, so a file whose subtitles are a track inside it goes in as it is."""
+    if keep and subtitle_source == "track":
+        return "none"
     if subtitle_source is None or (subtitle_source == "burned_in" and subtitle_language != "zh-Hant"):
         return "hold"
     if subtitle_source == "burned_in":

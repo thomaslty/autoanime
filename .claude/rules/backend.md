@@ -38,7 +38,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - A job that marks its episode Failed on its last try checks `context.job.attempts + 1 >= <strategy>.max_attempts`, and its retry strategy stops there (`ShareRetry`): Procrastinate's `RetryStrategy(max_attempts=5)` alone runs a job 6 times, and a wait for a lost share gives its try back (`_waits_for`), like `_give_up_if_last` and `convert_episode` in `backend/app/queue.py` — seen 2, code, 2026-12-06
 
 ## Database
-- `alembic revision --autogenerate` against the local database also writes drops of the 13 old `legacy_*` tables, which only that database has: delete them from the revision and keep only this change, like `backend/alembic/versions/0006_anime_season_bangumi_id_without_foreign_.py` — seen 2, code, 2026-12-06
+- `alembic revision --autogenerate` against the local database also writes drops of the 13 old `legacy_*` tables, which only that database has: delete them from the revision and keep only this change, like `backend/alembic/versions/0006_anime_season_bangumi_id_without_foreign_.py` and `0009_subtitle_choice_per_season_and_episode.py` — seen 3, code, 2026-12-06
 
 ## Errors
 - An error code stored on a row (episode, torrent, link) gets an `error_reason` row in `backend/app/seed.sql` with English and 繁體 labels, and every code the API sends gets `errors.<code>` in both languages in `frontend/src/i18n/messages.js`, like `library_unreachable`, `media_unreadable` and `schedule_unreachable` — seen 5, code, 2026-12-06

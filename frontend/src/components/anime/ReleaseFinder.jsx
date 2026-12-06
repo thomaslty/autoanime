@@ -3,6 +3,7 @@ import {
   Bot, Check, ChevronDown, CircleHelp, Cpu, Info, Link2, ListOrdered, Loader2, Plus, RefreshCw, Search, Sparkles, X,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -47,7 +48,7 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
       setKeywords(r.keywords.map((k) => k.text))
       const primary = r.candidates.find((c) => c.id === r.recommendedId) || null
       setPreview(null)
-      onChange({ primary, backup: null, filter: primary?.filter ?? "", offset: r.offsetSuggested })
+      onChange({ primary, backup: null, filter: primary?.filter ?? "", offset: r.offsetSuggested, subtitle: value?.subtitle })
     } catch (e) {
       setError(e)
     } finally {
@@ -242,6 +243,20 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
             </div>
             <div className="rounded bg-background px-2 py-1"><FilterText value={value.filter} /></div>
           </div>
+          {selected.subtitleSource === "track" ? (
+            <div className="space-y-1.5 rounded-md border bg-background px-3 py-2.5" data-testid="subtitle-pick">
+              <p className="text-sm font-medium">{t("finder.subtitle")}</p>
+              <Select value={value.subtitle || "track:zh-Hant"} onValueChange={(v) => onChange({ ...value, subtitle: v })}>
+                <SelectTrigger size="sm" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {subtitleKinds(selected.subtitleLanguages, value.subtitle || "track:zh-Hant").map((k) => (
+                    <SelectItem key={k} value={k} className="text-xs">{t(`episodes.subs.kind.${k}`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">{t("finder.subtitleHint")}</p>
+            </div>
+          ) : null}
           {rows.length ? (
             <div className="overflow-hidden rounded-md border bg-background">
               <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-muted-foreground">
@@ -271,6 +286,19 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
       ) : null}
     </div>
   )
+}
+
+/** The subtitle choices: burn in each Chinese track the titles or the file name (every track when nothing names one), or keep
+ * the file as downloaded; the current pick is always listed. */
+export function subtitleKinds(languages = [], current) {
+  const known = languages.length ? languages : ["zh-Hant", "zh-Hans"]
+  return ["track:zh-Hant", "track:zh-Hans", "keep"].filter((k) => k === "keep" || k === current || known.includes(k.slice(6)))
+}
+
+/** "Simplified and Traditional", "Traditional" */
+function subtitleLanguages(codes, t) {
+  const names = (codes || []).map((c) => t(`finder.subs.lang.${c}`))
+  return names.length === 2 ? t("finder.subs.and", { a: names[0], b: names[1] }) : names.join("")
 }
 
 function CheckChip({ state, label }) {
@@ -343,6 +371,26 @@ function CandidateCard({ c, selected, isBackup, recommended, allowBackup, onTogg
           <CheckChip state={c.checks.dates} label={t("finder.check.dates")} />
           <CheckChip state={c.checks.episodes} label={t("finder.check.episodes")} />
         </div>
+        {c.subtitleSource ? (
+          <p className="flex items-start gap-1.5 text-xs" data-testid="candidate-subtitles">
+            <span
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium",
+                c.subtitleReadBy === "llm" ? "bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200" : "bg-muted text-muted-foreground",
+              )}
+            >
+              {c.subtitleReadBy === "llm" ? <Sparkles className="size-3" /> : <Cpu className="size-3" />}
+              {t(c.subtitleReadBy === "llm" ? "finder.byLlm" : "finder.byCode")}
+            </span>
+            <span>{t(`finder.subs.${c.subtitleSource}`, { langs: subtitleLanguages(c.subtitleLanguages, t) })}</span>
+          </p>
+        ) : null}
+        {c.subtitleNote ? (
+          <p className="flex gap-1.5 rounded-md bg-violet-50 px-2 py-1.5 text-xs text-violet-900 dark:bg-violet-950 dark:text-violet-100">
+            <Bot className="mt-px size-3.5 shrink-0" />
+            {c.subtitleNote}
+          </p>
+        ) : null}
         {c.llmNote ? (
           <p className="flex gap-1.5 rounded-md bg-violet-50 px-2 py-1.5 text-xs text-violet-900 dark:bg-violet-950 dark:text-violet-100">
             <Bot className="mt-px size-3.5 shrink-0" />

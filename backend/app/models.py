@@ -117,6 +117,11 @@ class SubtitleLanguage(_Reference, Base):
     __tablename__ = "subtitle_language"
 
 
+class SubtitleChoice(_Reference, Base):
+    """What a season or an episode does with the Chinese tracks inside a file: keep it as downloaded, or burn one in."""
+    __tablename__ = "subtitle_choice"
+
+
 class DecisionMaker(_Reference, Base):
     __tablename__ = "decision_maker"
 
@@ -326,6 +331,8 @@ class AnimeSeason(Base):
     episode_offset: Mapped[int] = mapped_column(Integer, server_default="0")
     # Episodes in all earlier TheTVDB seasons, for the finder's absolute numbering.
     previous_episode_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    # Every episode follows this unless it has its own pick; track:zh-Hant is what the check did before there was a choice.
+    subtitle_choice_code: Mapped[str] = mapped_column(ForeignKey("subtitle_choice.code"), server_default="track:zh-Hant")
     last_checked_time: Mapped[datetime | None] = mapped_column(TZ)
     created_time: Mapped[datetime] = created()
     updated_time: Mapped[datetime] = updated()
@@ -371,6 +378,8 @@ class AnimeEpisode(Base):
     )
     file_path: Mapped[str | None] = mapped_column(Text)
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    # NULL: follows the season's subtitle_choice_code.
+    subtitle_choice_code: Mapped[str | None] = mapped_column(ForeignKey("subtitle_choice.code"))
     created_time: Mapped[datetime] = created()
     updated_time: Mapped[datetime] = updated()
 
@@ -631,6 +640,22 @@ class AnimeEpisodeMedia(Base):
 
     checks: Mapped[list["AnimeEpisodeMediaCheck"]] = relationship(
         back_populates="media", order_by="AnimeEpisodeMediaCheck.id", cascade="all, delete-orphan", passive_deletes=True)
+    subtitles: Mapped[list["AnimeEpisodeMediaSubtitle"]] = relationship(
+        back_populates="media", order_by="AnimeEpisodeMediaSubtitle.subtitle_track_number", cascade="all, delete-orphan",
+        passive_deletes=True)
+
+
+class AnimeEpisodeMediaSubtitle(Base):
+    """One text subtitle track the check read in the file, with its language by the lines. Only inserted; each check replaces them."""
+    __tablename__ = "anime_episode_media_subtitle"
+    id: Mapped[int] = pk()
+    anime_episode_media_id: Mapped[int] = mapped_column(ForeignKey("anime_episode_media.id", ondelete="CASCADE"))
+    subtitle_track_number: Mapped[int] = mapped_column(Integer)
+    subtitle_language_code: Mapped[str] = mapped_column(ForeignKey("subtitle_language.code"))
+    subtitle_title: Mapped[str | None] = mapped_column(Text)  # NULL on a track with no title
+    created_time: Mapped[datetime] = created()
+
+    media: Mapped[AnimeEpisodeMedia] = relationship(back_populates="subtitles")
 
 
 class AnimeEpisodeMediaCheck(Base):

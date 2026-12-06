@@ -77,7 +77,7 @@ export function TrackDialog({ anime, seasonNumber, open, onOpenChange, onTracked
       const r = await trackAnime({
         tmdbId: candidate.tmdbId, tvdbId: candidate.tvdbId, tvdbName: candidate.tvdbName, nameZh: candidate.nameZh, nameOriginal: candidate.nameOriginal, year: candidate.firstAirYear,
         hue: candidate.hue, overview: candidate.overview, seasonNumber, episodeCount: season.episodeCount, premiere: season.airDate,
-        link, offset: Number(finder.offset) || 0, mode, backfill,
+        link, offset: Number(finder.offset) || 0, mode, backfill, subtitle: (finder.primary?.subtitleSource === "track" && finder.subtitle) || "track:zh-Hant",
       })
       if (finder.backup) await addSeasonLink(r.seasonId, { ...finder.backup.link })
       toast({
@@ -156,6 +156,12 @@ export function TrackDialog({ anime, seasonNumber, open, onOpenChange, onTracked
                     {finder.primary ? `#1 ${finder.primary.group.name}` : t("track.sumNoLink")}
                     {finder.backup ? `\u3000#2 ${finder.backup.group.name}` : ""}
                   </dd>
+                  {finder.primary?.subtitleSource === "track" ? (
+                    <>
+                      <dt className="text-muted-foreground">{t("track.sumSubs")}</dt>
+                      <dd data-testid="summary-subs">{t("track.sumSubsValue", { kind: t(`episodes.subs.kind.${finder.subtitle || "track:zh-Hant"}`) })}</dd>
+                    </>
+                  ) : null}
                   <dt className="text-muted-foreground">{t("finder.offset")}</dt>
                   <dd className="tabular-nums">{Number(finder.offset) || 0}</dd>
                   <dt className="text-muted-foreground">{t("track.sumFolder")}</dt>

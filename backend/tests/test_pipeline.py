@@ -10,12 +10,12 @@ from app import queue
 from app.api.shapes import load_seasons, episode_json
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import AnimeEpisode, AnimeEpisodeEvent, AnimeSeasonRelease
+from app.models import AnimeEpisode, AnimeEpisodeEvent, AnimeEpisodeMedia, AnimeEpisodeMediaSubtitle, AnimeSeason, AnimeSeasonRelease
 from app.services import catalog, downloads, media, pipeline, settings_row
 from app.services.tvdb import TvdbEpisode
 from tests import llm_server
 from tests.llm_server import LlmServer
-from tests.media_helpers import SIMPLIFIED, make_video
+from tests.media_helpers import SIMPLIFIED, TRADITIONAL, make_video
 from tests.torrent_helpers import Seeder, make_torrent
 from tests.zhconvert_server import ZhconvertServer
 
@@ -84,6 +84,70 @@ async def shown(episode_id: int) -> dict:
         ep = await session.get(AnimeEpisode, episode_id)
         data = (await load_seasons(session, [ep.anime_season_id]))[ep.anime_season_id]
         return episode_json(data, ep, False)
+
+
+JIANFAN = "[沸班亚马制作组] 測試動畫 - 01 [CR WebRip 1080p H265 Veryslow AAC][简繁内封字幕]"
+
+
+async def pick(episode_id: int, season: str | None = None, episode: str | None = None) -> None:
+    """The season's subtitle pick (None: leave it) and the episode's own (None: follow the season), before the check runs."""
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, episode_id)
+        if season:
+            (await session.get(AnimeSeason, ep.anime_season_id)).subtitle_choice_code = season
+        ep.subtitle_choice_code = episode
+        await session.commit()
+
+
+async def tracks_read(episode_id: int) -> list[tuple[int, str]]:
+    async with SessionLocal() as session:
+        return [tuple(r) for r in (await session.execute(
+            select(AnimeEpisodeMediaSubtitle.subtitle_track_number, AnimeEpisodeMediaSubtitle.subtitle_language_code)
+            .join(AnimeEpisodeMedia, AnimeEpisodeMedia.id == AnimeEpisodeMediaSubtitle.anime_episode_media_id)
+            .where(AnimeEpisodeMedia.anime_episode_id == episode_id).order_by(AnimeEpisodeMediaSubtitle.subtitle_track_number))).all()]
+
+
+def two_tracks(stack, name: str):
+    return make_video(stack["tmp"] / name, seconds=4, tracks=[("繁體中文", "chi", TRADITIONAL), ("简体中文", "chi", SIMPLIFIED)])
+
+
+async def test_keep_puts_the_mkv_in_as_downloaded(stack):
+    video = two_tracks(stack, "keep.mkv")
+    episode_id = await download(stack, JIANFAN, video)
+    await pick(episode_id, season="keep")
+    ep = await settle(episode_id)
+    assert ep.anime_episode_state_code == "in_library" and ep.file_path.endswith(".mkv")
+    from pathlib import Path
+    assert Path(ep.file_path).read_bytes() == video.read_bytes()
+    assert len(media.probe(ep.file_path).subtitles) == 2
+    j = (await shown(ep.id))["media"]
+    assert (j["plan"], j["subtitles"]["from"], j["converted"]) == ("none", "track", False)
+    assert [lang for _, lang in await tracks_read(ep.id)] == ["zh-Hant", "zh-Hans"]
+    assert stack["zh"].calls == []
+
+
+async def test_simplified_pick_burns_the_simplified_track(stack):
+    video = two_tracks(stack, "simplified.mkv")
+    episode_id = await download(stack, JIANFAN, video)
+    await pick(episode_id, episode="track:zh-Hans")
+    ep = await settle(episode_id)
+    assert ep.anime_episode_state_code == "in_library" and ep.file_path.endswith(".mp4")
+    simplified_track = dict((lang, n) for n, lang in await tracks_read(ep.id))["zh-Hans"]
+    async with SessionLocal() as session:
+        m = await pipeline.media_of(session, ep.id)
+    assert (m.media_plan_code, m.subtitle_language_code, m.subtitle_track_number) == ("convert_burn_in", "zh-Hans", simplified_track)
+    assert len(stack["zh"].calls) == 1
+
+
+async def test_an_episode_pick_beats_the_season(stack):
+    video = two_tracks(stack, "episode.mkv")
+    episode_id = await download(stack, JIANFAN, video)
+    await pick(episode_id, season="keep", episode="track:zh-Hant")
+    ep = await settle(episode_id)
+    assert ep.anime_episode_state_code == "in_library" and ep.file_path.endswith(".mp4")
+    j = (await shown(ep.id))["media"]
+    assert (j["plan"], j["subtitles"]["language"], j["converted"]) == ("burn_in", "zh-Hant", True)
+    assert stack["zh"].calls == []
 
 
 async def test_a_hevc_file_with_a_simplified_track_lands_as_h264_mp4_after_three_checks(stack):
