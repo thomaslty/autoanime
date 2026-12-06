@@ -47,9 +47,10 @@ export function SchedulePage() {
     if (filter === "untracked") list = list.filter((e) => !e.status.tracked)
     if (filter === "attention") list = list.filter((e) => e.status.attention)
     if (query.trim()) list = list.filter((e) => e.nameZh.includes(query.trim()) || e.nameJa.includes(query.trim()))
-    const bySlot = (a, b) => a.slot.weekday - b.slot.weekday || a.slot.minutes - b.slot.minutes
+    // a show with no known day (a backup site gave no start date) goes after Sunday
+    const bySlot = (a, b) => (a.slot.weekday || 8) - (b.slot.weekday || 8) || a.slot.minutes - b.slot.minutes
     if (sort === "weekly") list.sort(bySlot)
-    if (sort === "premiere") list.sort((a, b) => b.premiere.localeCompare(a.premiere) || bySlot(a, b))
+    if (sort === "premiere") list.sort((a, b) => (b.premiere || "").localeCompare(a.premiere || "") || bySlot(a, b))
     if (sort === "tracked") list.sort((a, b) => Number(b.status.tracked) - Number(a.status.tracked) || bySlot(a, b))
     return list
   }, [wall.data, filter, query, sort, late])
@@ -173,10 +174,10 @@ export function SchedulePage() {
           <div className="space-y-6">
             {groups.map((g) => (
               <section key={g.key}>
-                {g.weekday ? (
+                {g.key !== "all" ? (
                   <div className="mb-2 flex items-center gap-2">
                     <h2 className={cn("text-sm font-semibold", g.weekday === today && seasonKey === CURRENT && "text-foreground")}>
-                      {t(`weekday.long.${g.weekday}`)}
+                      {g.weekday ? t(`weekday.long.${g.weekday}`) : t("wall.noDay")}
                     </h2>
                     {g.weekday === today && seasonKey === CURRENT ? (
                       <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">{t("wall.today")}</span>
@@ -243,10 +244,12 @@ function WallTile({ entry, onOpen, onBackfill, language, upcoming }) {
     >
       <PosterArt hue={entry.hue} src={entry.posterUrl} title={title(entry)} className="aspect-[3/4]">
         {/* premiere strip */}
-        <div className="absolute left-0 top-0 rounded-br-md bg-black/45 px-2 py-1 text-[11px] font-medium text-white backdrop-blur-[2px]">
-          {entry.longRunning ? t("wall.longRunning") : t("wall.premiere", { date: formatMonthDay(entry.premiere, language) })}
-        </div>
-        <WeekdayBadge weekday={entry.slot.weekday} time={entry.slot.time} className="absolute right-0 top-0" />
+        {entry.longRunning || entry.premiere ? (
+          <div className="absolute left-0 top-0 rounded-br-md bg-black/45 px-2 py-1 text-[11px] font-medium text-white backdrop-blur-[2px]">
+            {entry.longRunning ? t("wall.longRunning") : t("wall.premiere", { date: formatMonthDay(entry.premiere, language) })}
+          </div>
+        ) : null}
+        {entry.slot.weekday ? <WeekdayBadge weekday={entry.slot.weekday} time={entry.slot.time} className="absolute right-0 top-0" /> : null}
 
         {/* bottom: title + your state */}
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2.5 pb-2 pt-10">
