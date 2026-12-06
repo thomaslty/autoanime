@@ -262,3 +262,45 @@ async def test_fetch_now_with_the_feed_down_is_in_the_log(caplog):
     assert link.error_reason_code == "feed_http_error"
     rec = next(rec for rec in caplog.records if rec.name == "app.api.library")
     assert rec.levelno == logging.WARNING and "link 571: RSS fetch failed: feed_http_error 503" in rec.getMessage()
+
+
+
+# --- your actions ---------------------------------------------------------------------------------------------------
+
+async def test_deleting_a_file_is_in_the_log_with_its_path(tmp_path, monkeypatch, caplog):
+    from datetime import date
+    from app.config import get_settings
+    from app.db import SessionLocal
+    from app.services import catalog
+    from app.services.tvdb import TvdbEpisode
+    media = tmp_path / "media"
+    monkeypatch.setattr(get_settings(), "library_dir", media)
+    file = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E01 - One HDTV-1080p.mp4"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"x")
+    async with SessionLocal() as session:
+        anime = await catalog.ensure_anime(session, tmdb_id=999001, tvdb_id=999001, name_zh="測試動畫", name_original="テストアニメ",
+                                           name_en="Test Anime", year=2026)
+        await catalog.ensure_season(session, anime, 1, [TvdbEpisode(1, 1, "One", date(2026, 10, 4))])
+        await session.commit()
+        from sqlalchemy import select
+        from app.models import AnimeEpisode
+        ep = await session.scalar(select(AnimeEpisode))
+        ep.anime_episode_state_code, ep.file_path = "in_library", str(file)
+        await session.commit()
+    caplog.set_level(logging.DEBUG)
+    async with await app_client() as api:
+        r = await api.delete(f"/api/episodes/{ep.id}/file")
+    assert r.status_code == 200, r.text
+    rec = next(rec for rec in caplog.records if rec.name == "app.api.library")
+    assert rec.levelno == logging.INFO and f"ep {ep.id}: file deleted: {file}" in rec.getMessage()
+    assert not file.exists()
+
+
+async def test_a_saved_setting_is_in_the_log(caplog):
+    caplog.set_level(logging.DEBUG)
+    async with await app_client() as api:
+        r = await api.patch("/api/settings", json={"seeding": {"ratio": 2.5, "days": 3}})
+    assert r.status_code == 200, r.text
+    rec = next(rec for rec in caplog.records if rec.name == "app.api.settings")
+    assert rec.levelno == logging.INFO and "settings saved" in rec.getMessage() and "2.5" in rec.getMessage()

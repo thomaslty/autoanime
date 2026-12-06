@@ -1,4 +1,6 @@
 """The downloads page (the built-in engine's torrents) and the job queue page (Procrastinate)."""
+import logging
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +15,7 @@ from app.services import downloads, settings_row, storage
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 
 async def torrent_rows(session: AsyncSession, ids: list[int] | None = None) -> list[dict]:
@@ -78,6 +81,7 @@ async def pause_download(torrent_id: int, session: AsyncSession = Depends(get_se
     engine.pause(t.id)
     t.torrent_state_code = "paused"
     await session.commit()
+    log.info("torrent %s: paused", t.id)
     return (await torrent_rows(session, [t.id]))[0]
 
 
@@ -87,6 +91,7 @@ async def resume_download(torrent_id: int, session: AsyncSession = Depends(get_s
     engine.resume(t.id)
     t.torrent_state_code = "seeding" if t.progress >= 1 else "downloading"
     await session.commit()
+    log.info("torrent %s: resumed", t.id)
     return (await torrent_rows(session, [t.id]))[0]
 
 
@@ -97,6 +102,7 @@ async def retry_download(torrent_id: int, session: AsyncSession = Depends(get_se
     if ep is None:
         raise ApiError("not_found", 404)
     t = await downloads.start_download(session, ep)
+    log.info("torrent %s: retry for ep %s", t.id, ep.id)
     return (await torrent_rows(session, [t.id]))[0]
 
 
@@ -109,6 +115,7 @@ async def remove_download(torrent_id: int, deleteData: bool = False, session: As
         ep.anime_episode_state_code = "skipped"
     await downloads.stop_torrent(session, t, delete_files=deleteData)
     await session.commit()
+    log.info("torrent %s: removed, %s", t.id, "its /downloads copy deleted" if deleteData else "its /downloads copy kept")
     return {"ok": True}
 
 
@@ -227,10 +234,12 @@ async def retry_job(job_id: int, session: AsyncSession = Depends(get_session)):
     await session.commit()
     if not waiting.rowcount:
         await queue.proc_app.job_manager.retry_job_by_id_async(job_id, retry_at=queue.now())
+    log.info("job %s: retry now", job_id)
     return (await _jobs(session, "all", "all", [job_id]) or [{}])[0]
 
 
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id: int, session: AsyncSession = Depends(get_session)):
     await queue.proc_app.job_manager.cancel_job_by_id_async(job_id, abort=True)
+    log.info("job %s: cancelled", job_id)
     return (await _jobs(session, "all", "all", [job_id]) or [{}])[0]

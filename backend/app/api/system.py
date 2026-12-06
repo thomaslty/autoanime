@@ -1,5 +1,6 @@
 """Health, the first-start migration's progress, and live events."""
 import asyncio
+import logging
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -15,6 +16,7 @@ from app.services import storage
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 
 @router.get("/system/status")
@@ -41,6 +43,7 @@ async def get_system_status(session: AsyncSession = Depends(get_session)):
 async def retry_migration(session: AsyncSession = Depends(get_session)):
     from app.services import migration
     await migration.retry_now()
+    log.info("first start: retry now")
     return await migration_json(session)
 
 
@@ -51,6 +54,7 @@ async def drop_legacy_tables(session: AsyncSession = Depends(get_session)):
     if m["state"] != "done":
         raise ApiError("migration_not_done", 409)
     await migration.drop_legacy_tables()
+    log.info("first start: the old tables dropped")
     return await migration_json(session)
 
 

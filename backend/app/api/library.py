@@ -152,6 +152,7 @@ async def update_anime(anime_id: int, body: AnimePatch, session: AsyncSession = 
     if body.nameZh and body.nameZh.strip():
         a.name_zh, a.name_zh_set_by_user = body.nameZh.strip(), True
     await session.commit()
+    log.info("show %s: name set to %s", a.id, a.name_zh)
     return next(c for c in await _cards(session) if c["id"] == a.id)
 
 
@@ -289,6 +290,7 @@ async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session
         await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
     if link:
         hub.publish("season.updated", {"seasonId": season.id})
+    log.info("tracked show %s %s season %d, %s, %d episodes queued", anime.id, anime.name_zh, body.seasonNumber, body.mode, len(queued))
     return {"animeId": anime.id, "seasonId": season.id, "queued": len(queued)}
 
 
@@ -374,6 +376,7 @@ async def update_season(season_id: int, body: SeasonPatch, session: AsyncSession
         queued = await matcher.set_mode(session, season, body.mode)
     queued += await matcher.choose_releases(session, season)
     await session.commit()
+    log.info("season %s: offset %s, %s, %d episodes queued", season_id, season.episode_offset, season.download_mode_code, len(queued))
     for episode_id in queued:
         await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
     return await _season_out(session, season_id)
@@ -386,6 +389,7 @@ async def add_season_link(season_id: int, body: LinkIn, session: AsyncSession = 
     await _fetch_now(session, link)
     queued = await matcher.choose_releases(session, season)
     await session.commit()
+    log.info("season %s: link %s added, filter %s: %s", season_id, link.id, link.episode_filter, link.url)
     for episode_id in queued:
         await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
     return await _season_out(session, season_id)
@@ -419,6 +423,7 @@ async def update_season_link(link_id: int, body: LinkPatch, session: AsyncSessio
     await matcher.rematch_season(session, season)
     queued = await matcher.choose_releases(session, season)
     await session.commit()
+    log.info("link %s changed: %s", link.id, body.model_dump(exclude_none=True))
     for episode_id in queued:
         await queue.defer("download_episode", lock=f"download-{episode_id}", episode_id=episode_id)
     return await _season_out(session, season.id)
@@ -436,6 +441,7 @@ async def remove_season_link(link_id: int, session: AsyncSession = Depends(get_s
     for i, l in enumerate((await session.scalars(select(AnimeSeasonLink).where(AnimeSeasonLink.anime_season_id == season_id).order_by(AnimeSeasonLink.position))).all(), 1):
         l.position = i
     await session.commit()
+    log.info("season %s: link %s removed", season_id, link_id)
     return await _season_out(session, season_id)
 
 
@@ -450,6 +456,7 @@ async def reorder_season_links(season_id: int, body: ReorderIn, session: AsyncSe
     for i, lid in enumerate([x for x in body.linkIds if x in links], 1):
         links[lid].position = i
     await session.commit()
+    log.info("season %s: links in order %s", season_id, body.linkIds)
     return await _season_out(session, season_id)
 
 
@@ -493,6 +500,7 @@ async def download_episode(episode_id: int, session: AsyncSession = Depends(get_
     if ep.anime_season_release_id is None:
         raise ApiError("no_release", 409)
     await downloads.start_download(session, ep)
+    log.info("ep %s: download started", ep.id)
     return await _episode_out(session, ep)
 
 
@@ -601,6 +609,7 @@ async def set_episode_release(episode_id: int, request: Request, session: AsyncS
             raise ApiError("release_in_use", 409, episode=taken.episode_number)
     out = await _replace_release(session, ep, release)
     await session.commit()
+    log.info("ep %s: release replaced by %s %s", ep.id, release.id, release.title)
     return out
 
 
@@ -619,6 +628,7 @@ async def skip_episode(episode_id: int, body: SkipIn, session: AsyncSession = De
         ep.anime_episode_state_code = ("queued" if season.download_mode_code == "auto" else "available") if ep.anime_season_release_id \
             else ("wanted" if aired else "not_aired")
     await session.commit()
+    log.info("ep %s: %s", ep.id, "skipped" if body.skip else f"no longer skipped, now {ep.anime_episode_state_code}")
     if ep.anime_episode_state_code == "queued":
         await queue.defer("download_episode", lock=f"download-{ep.id}", episode_id=ep.id)
     return await _episode_out(session, ep)
@@ -632,6 +642,7 @@ async def delete_episode_file(episode_id: int, session: AsyncSession = Depends(g
         library.delete_file(ep.file_path)
     except library.LibraryUnreachable:
         raise ApiError("library_unreachable", 409)
+    log.info("ep %s: file deleted: %s", ep.id, ep.file_path)
     session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="file_deleted", description=ep.file_path or ""))
     ep.file_path, ep.file_size_bytes, ep.anime_episode_state_code = None, None, "removed"
     await session.commit()
@@ -647,6 +658,7 @@ async def keep_episode_file(episode_id: int, session: AsyncSession = Depends(get
         raise ApiError("invalid_request")
     t = await pipeline.torrent_of(session, ep)
     await queue.queue_media("import_episode", ep.id, t.id if t else None)
+    log.info("ep %s: kept as it is, importing", ep.id)
     return await _episode_out(session, ep)
 
 
@@ -660,6 +672,7 @@ async def retry_episode_media(episode_id: int, session: AsyncSession = Depends(g
         raise ApiError("invalid_request")
     in_collection = await collections.file_of_episode(session, ep.id) is not None
     await queue.queue_media(job, ep.id, priority=pipeline.COLLECTION_PRIORITY if in_collection else pipeline.WEEKLY_PRIORITY)
+    log.info("ep %s: retry, %s again", ep.id, job)
     return await _episode_out(session, ep)
 
 
@@ -667,6 +680,7 @@ async def retry_episode_media(episode_id: int, session: AsyncSession = Depends(g
 async def redownload_episode(episode_id: int, session: AsyncSession = Depends(get_session)):
     from app.services import downloads
     ep = await _episode(session, episode_id)
+    log.info("ep %s: download again", ep.id)
     if ep.anime_season_release_id is None:
         ep.anime_episode_state_code = "wanted"
         season = await _season(session, ep.anime_season_id)
