@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, PackagePlus, Plus, Search, Sparkles } from "lucide-react"
+import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -9,8 +9,7 @@ import { getScheduleWall, getSettings, listScheduleSeasons, now, syncSchedule } 
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { ErrorState, GridSkeleton, PageHeader, PosterArt, TvdbAttribution, WeekdayBadge } from "@/components/common"
-import { TrackDialog } from "@/components/anime/TrackDialog"
-import { BackfillDialog } from "@/components/anime/BackfillDialog"
+import { AddShowDialog } from "@/components/anime/AddShowDialog"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
 import { airSlot, formatMonthDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -26,8 +25,7 @@ export function SchedulePage() {
   const [filter, setFilter] = useState("all")
   const [query, setQuery] = useState("")
   const [lateNight, setLateNight] = useState(null)
-  const [tracking, setTracking] = useState(null)
-  const [backfilling, setBackfilling] = useState(null)
+  const [adding, setAdding] = useState(null)
 
   const seasons = useApi(listScheduleSeasons, [])
   const settings = useApi(getSettings, [])
@@ -78,9 +76,10 @@ export function SchedulePage() {
     return [...map.entries()].map(([weekday, items]) => ({ key: weekday, weekday, items }))
   }, [entries, sort])
 
+  // An added show opens its page on the season this tile is; one nobody added goes through Add show first.
   const openEntry = (e) => {
-    if (e.status.tracked) navigate(`/anime/${e.status.animeId}`)
-    else setTracking(e)
+    if (e.status.animeId) navigate(`/anime/${e.status.animeId}?season=${e.status.seasonNumber}`)
+    else setAdding(e)
   }
 
   return (
@@ -192,9 +191,7 @@ export function SchedulePage() {
                       key={e.bangumiId}
                       entry={e}
                       onOpen={() => openEntry(e)}
-                      onBackfill={() => setBackfilling({ bangumiId: e.bangumiId, nameZh: e.nameZh, nameOriginal: e.nameJa, hue: e.hue, posterUrl: e.posterUrl })}
                       language={language}
-                      upcoming={season?.upcoming}
                     />
                   ))}
                 </div>
@@ -205,26 +202,16 @@ export function SchedulePage() {
         <p className="mt-8 text-center text-[11px] text-muted-foreground">{t("wall.attribution")} <TvdbAttribution /></p>
       </div>
 
-      <TrackDialog
-        entry={tracking}
-        open={!!tracking}
-        onOpenChange={(o) => !o && setTracking(null)}
-        onTracked={() => {
-          setTracking(null)
-          wall.reload({ quiet: true })
-        }}
-      />
-      <BackfillDialog show={backfilling} open={!!backfilling} onOpenChange={(o) => !o && setBackfilling(null)} />
+      <AddShowDialog entry={adding} open={!!adding} onOpenChange={(o) => !o && setAdding(null)} />
     </div>
   )
 }
 
-function WallTile({ entry, onOpen, onBackfill, language, upcoming }) {
+function WallTile({ entry, onOpen, language }) {
   const { t, title } = useT()
   const s = entry.status
   const attention = s.attention
   return (
-    // A div, not a button: an untracked tile holds its own Backfill button.
     <div
       role="button"
       tabIndex={0}
@@ -285,31 +272,12 @@ function WallTile({ entry, onOpen, onBackfill, language, upcoming }) {
                 <div className="h-full rounded-full bg-emerald-400" style={{ width: `${(s.owned / (s.total || s.aired || 1)) * 100}%` }} />
               </div>
             </div>
+          ) : s.added ? (
+            <span className="mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800" data-testid={`tile-added-${entry.bangumiId}`}>
+              {t("wall.added")}
+            </span>
           ) : null}
         </div>
-
-        {!s.tracked ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-            <span className="inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-1.5 text-sm font-semibold text-neutral-900 shadow-lg">
-              <Plus className="size-4" />
-              {upcoming ? t("wall.preTrack") : t("wall.track")}
-            </span>
-            {!upcoming ? (
-              <button
-                type="button"
-                onClick={(ev) => {
-                  ev.stopPropagation()
-                  onBackfill()
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-black/55 px-3.5 py-1.5 text-sm font-semibold text-white shadow-lg ring-1 ring-white/70 backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:ring-2"
-                data-testid={`backfill-${entry.bangumiId}`}
-              >
-                <PackagePlus className="size-4" />
-                {t("backfill.button")}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
       </PosterArt>
     </div>
   )

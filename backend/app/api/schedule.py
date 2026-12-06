@@ -5,13 +5,14 @@ import re
 from datetime import date
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.library import ScheduleSyncIn, _candidate, library_ids, sync_schedule_json
 from app.api.shapes import ApiError, hue_of, load_seasons, summary_json
 from app.db import get_session
-from app.models import Anime, AnimeSeason
+from app.models import Anime, AnimeSeason, AnimeTvdbSeason
 from app.services import bangumi, schedule, tmdb
 from app.services.finder import base_name
 from app.services.names import normalize
@@ -46,43 +47,46 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
     if not SEASON_KEY.fullmatch(key):
         raise ApiError("not_found", 404)
     entries = await shows_for(session, key)
-    animes = (await session.scalars(select(Anime))).all()
-    seasons = (await session.scalars(select(AnimeSeason))).all()
-    by_bangumi = {s.bangumi_subject_id: s for s in seasons if s.bangumi_subject_id}
+    animes = {a.id: a for a in (await session.scalars(select(Anime))).all()}
+    tracked = {(s.anime_id, s.season_number): s for s in (await session.scalars(select(AnimeSeason))).all()}
+    links = {t.bangumi_subject_id: t for t in (await session.scalars(
+        select(AnimeTvdbSeason).where(AnimeTvdbSeason.bangumi_subject_id.is_not(None)))).all()}
     names = {}
-    for a in animes:
+    for a in animes.values():
         for n in (a.name_zh, a.name_original):
             if n:
                 names[normalize(base_name(n))] = a
-    out, matched = [], {}
+    out, matched, added = [], {}, {}
     for e in entries:
-        season = by_bangumi.get(e.bangumi_id)
-        anime = None
-        if season:
-            anime = next((a for a in animes if a.id == season.anime_id), None)
+        link = links.get(e.bangumi_id)
+        if link:
+            # the tile was added as this season: tracked when the season is, else only added
+            anime, number = animes[link.anime_id], link.season_number
         else:
             anime = names.get(normalize(base_name(e.name_zh))) or names.get(normalize(base_name(e.name_ja)))
-            if anime:
-                wanted = season_number_of(e.name_zh) if season_number_of(e.name_zh) > 1 else season_number_of(e.name_ja)
-                season = next((s for s in seasons if s.anime_id == anime.id and s.season_number == wanted), None)
-                if season is None:
-                    anime = None
-        if anime and season:
+            number = season_number_of(e.name_zh) if season_number_of(e.name_zh) > 1 else season_number_of(e.name_ja)
+        season = tracked.get((anime.id, number)) if anime else None
+        if season:
             matched[e.bangumi_id] = (anime, season)
+        elif link:
+            added[e.bangumi_id] = (anime.id, number)
         out.append(e)
     data = await load_seasons(session, [s.id for _, s in matched.values()])
     rows = []
     today = date.today()
     for e in out:
         status = {"tracked": False}
-        if e.bangumi_id in matched:
+        if e.bangumi_id in added:
+            anime_id, number = added[e.bangumi_id]
+            status = {"tracked": False, "added": True, "animeId": anime_id, "seasonNumber": number}
+        elif e.bangumi_id in matched:
             anime, season = matched[e.bangumi_id]
             d = data[season.id]
             s = summary_json(d)
             aired = [x for x in d.episodes if x.anime_episode_state_code != "not_aired"]
             last = aired[-1] if aired else None
             new = bool(last and last.anime_episode_state_code == "in_library" and last.air_date and (today - last.air_date).days < 7)
-            status = {"tracked": True, "animeId": anime.id, "owned": s["owned"], "aired": s["aired"], "total": s["total"],
+            status = {"tracked": True, "animeId": anime.id, "seasonNumber": season.season_number, "owned": s["owned"], "aired": s["aired"], "total": s["total"],
                       "downloading": s["downloading"], "attention": s["attention"], "newThisWeek": new}
         rows.append({"bangumiId": e.bangumi_id, "animeId": status.get("animeId"), "nameZh": e.name_zh, "nameJa": e.name_ja,
                      "weekday": e.weekday, "time": None, "premiere": e.premiere, "tags": [], "total": None,
@@ -102,21 +106,29 @@ async def sync_schedule(key: str, body: ScheduleSyncIn, session: AsyncSession = 
     return await sync_schedule_json(session, key, body.site)
 
 
+class MatchIn(BaseModel):
+    q: str | None = None
+
+
 @router.post("/entries/{bangumi_id}/match")
-async def match_schedule_entry(bangumi_id: int, session: AsyncSession = Depends(get_session)):
+async def match_schedule_entry(bangumi_id: int, body: MatchIn | None = None, session: AsyncSession = Depends(get_session)):
+    """The Add show dialog: TMDB shows found by the tile's Chinese name and by its Japanese name, ranked against the tile;
+    with q, your own TMDB search, judged against the tile the same way, in TMDB's order."""
     entry = await schedule.show(session, bangumi_id)
     if entry is None:
         raise ApiError("not_found", 404)
     wanted = max(season_number_of(entry.name_zh), season_number_of(entry.name_ja))
+    q = (body.q or "").strip() if body else ""
     try:
-        results = []
-        for q in (base_name(entry.name_zh), base_name(entry.name_ja)):
-            if q:
-                results = [r for r in await tmdb.search(q) if r.animation] or results
-            if results:
-                break
+        if q:
+            shows = (await tmdb.search(q))[:8]
+        else:
+            shows = []
+            for name in (base_name(entry.name_zh), base_name(entry.name_ja)):
+                found = [r for r in await tmdb.search(name) if r.animation][:3] if name else []
+                shows += [r for r in found if r.tmdb_id not in {s.tmdb_id for s in shows}]
         ids = await library_ids(session)
-        candidates = list(await asyncio.gather(*(_candidate(s, ids) for s in results[:3])))
+        candidates = list(await asyncio.gather(*(_candidate(s, ids) for s in shows)))
     except tmdb.TmdbError:
         raise ApiError("tmdb_unreachable", 502)
     premiere = date.fromisoformat(entry.premiere) if entry.premiere else None
@@ -127,10 +139,14 @@ async def match_schedule_entry(bangumi_id: int, session: AsyncSession = Depends(
             dated = [(abs((date.fromisoformat(s["airDate"]) - premiere).days), s["number"]) for s in c["seasons"] if s["airDate"]]
             by_date = min(dated)[1] if dated and min(dated)[0] <= 21 else None
         c["suggestedSeason"] = by_date or (wanted if wanted in numbers else (numbers[-1] if numbers else 1))
-        close = premiere and any(s["airDate"] and abs((date.fromisoformat(s["airDate"]) - premiere).days) <= 21 for s in c["seasons"])
+        suggested = next((s for s in c["seasons"] if s["number"] == c["suggestedSeason"]), None)
+        days = abs((date.fromisoformat(suggested["airDate"]) - premiere).days) if premiere and suggested and suggested["airDate"] else None
         same_name = normalize(base_name(c["nameZh"])) == normalize(base_name(entry.name_zh)) or normalize(c["nameOriginal"]) == normalize(base_name(entry.name_ja))
+        close = days is not None and days <= 21
+        c["why"] = {"sameName": same_name, "premiereDays": days}
         c["confidence"] = "high" if close and same_name else "medium" if close or same_name else "low"
-    candidates.sort(key=lambda c: {"high": 0, "medium": 1, "low": 2}[c["confidence"]])
+    if not q:
+        candidates.sort(key=lambda c: {"high": 0, "medium": 1, "low": 2}[c["confidence"]])
     return {"entry": {"bangumiId": entry.bangumi_id, "nameZh": entry.name_zh, "nameJa": entry.name_ja, "weekday": entry.weekday,
                       "premiere": entry.premiere, "hue": hue_of(entry.bangumi_id), "posterUrl": entry.poster_url, "tags": []},
             "candidates": candidates}

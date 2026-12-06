@@ -11,8 +11,8 @@ from typing import NamedTuple
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import (AcgsecretsAnime, AcgsecretsSeason, AcgsecretsSeasonAnime, BangumiDataItem, BangumiDataSeason,
-                        BangumiDataSeasonItem, BangumiSeason, BangumiSeasonSubject, BangumiSubject, SyoboiQuarter,
+from app.models import (AcgsecretsAnime, AcgsecretsSeason, AcgsecretsSeasonAnime, AnimeTvdbSeason, BangumiDataItem,
+                        BangumiDataSeason, BangumiDataSeasonItem, BangumiSeason, BangumiSeasonSubject, BangumiSubject, SyoboiQuarter,
                         SyoboiQuarterTitle, SyoboiTitle)
 from app.services import acgsecrets, bangumi, bangumi_data, images, syoboi
 from app.services.bangumi import BangumiError
@@ -248,9 +248,11 @@ async def _find_by_name(session: AsyncSession, anime, number: int, premiere: dat
 
 
 async def show_line(session: AsyncSession, anime, season, premiere: date | None) -> dict | None:
-    """The anime page's schedule line for a season: its Bangumi id, else a show found by name and season number; then the
-    mixed show's name, weekday and premiere, and the site its name came from."""
-    bangumi_id = season.bangumi_subject_id or (await _find_by_name(session, anime, season.season_number, premiere) if premiere else None)
+    """The anime page's schedule line for a season: the tile it was added as, else a show found by name and season number;
+    then the mixed show's name, weekday and premiere, and the site its name came from."""
+    linked = await session.scalar(select(AnimeTvdbSeason.bangumi_subject_id).where(
+        AnimeTvdbSeason.anime_id == season.anime_id, AnimeTvdbSeason.season_number == season.season_number))
+    bangumi_id = linked or (await _find_by_name(session, anime, season.season_number, premiere) if premiere else None)
     s = await show(session, bangumi_id) if bangumi_id else None
     return {"nameZh": s.name_zh, "weekday": s.weekday, "premiere": s.premiere, "site": s.site} if s else None
 

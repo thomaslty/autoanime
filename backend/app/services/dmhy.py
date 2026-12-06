@@ -31,13 +31,17 @@ class FeedItem:
     published: datetime
     size_bytes: int | None
     link: str
+    category: str | None = None   # dmhy's category, like 動畫 or 季度全集
 
 
-def search_url(keyword: str, team_id: int | None = None) -> str:
+def search_url(keyword: str, team_id: int | None = None, sort_id: int | None = None) -> str:
+    """sort_id: one dmhy category only, like 31 for 季度全集."""
     q = urllib.parse.quote_plus(keyword.strip())
     url = f"{RSS_BASE}?keyword={q}"
     if team_id:
         url += f"&sort_id=0&team_id={team_id}&order=date-desc"
+    elif sort_id:
+        url += f"&sort_id={sort_id}"
     return url
 
 
@@ -77,7 +81,8 @@ def parse_feed(xml_text: str) -> list[FeedItem]:
         pub = it.findtext("pubDate")
         items.append(FeedItem(title=title, info_hash=info_hash, magnet=magnet,
                               published=parsedate_to_datetime(pub) if pub else datetime.now().astimezone(),
-                              size_bytes=size, link=(it.findtext("link") or "").strip()))
+                              size_bytes=size, link=(it.findtext("link") or "").strip(),
+                              category=(it.findtext("category") or "").strip() or None))
     return items
 
 

@@ -151,7 +151,9 @@ function FilterPanel({ picked, facets, years, onPick }) {
 function AnimeCard({ anime: a, onOpen }) {
   const { t, title } = useT()
   const f = a.files
-  const fileLine = !f.state ? (
+  const fileLine = a.trackedCount === 0 ? (
+    <span className="inline-flex items-center gap-1 text-muted-foreground"><CircleDashed className="size-3" />{t("library.fileLine.untracked")}</span>
+  ) : !f.state ? (
     <span className="inline-flex items-center gap-1 text-muted-foreground"><CircleDashed className="size-3" />{t("library.fileLine.none")}</span>
   ) : f.state === "complete" ? (
     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="size-3" />{t("library.fileLine.complete", f)}</span>

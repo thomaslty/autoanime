@@ -4,12 +4,12 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import queue
 from app.config import get_settings
 from app.main import create_app
-from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonRelease
+from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonRelease, AnimeTvdbSeason
 from app.services import catalog, finder, library, tmdb, tvdb
 from tests.factories import ANI_SUFFIX, TAIKONG, taikong, weekly
 
@@ -253,3 +253,35 @@ async def test_a_failed_fetch_logs_the_status_but_never_the_key(session, sites, 
     monkeypatch.setattr(tmdb, "details", details)
     assert await queue.refresh_due_shows() == 0
     assert "SECRETKEY123" not in caplog.text and "404" in caplog.text
+
+
+async def tvdb_seasons(session, anime_id):
+    return (await session.execute(select(AnimeTvdbSeason.season_number, AnimeTvdbSeason.episode_count, AnimeTvdbSeason.first_air_date)
+                                  .where(AnimeTvdbSeason.anime_id == anime_id).order_by(AnimeTvdbSeason.season_number))).all()
+
+
+async def test_refresh_saves_every_tvdb_season_and_drops_one_tvdb_no_longer_lists(session, sites):
+    anime, _ = await taikong(session)
+    sites.episodes = weekly(date(2024, 1, 4), 12, season=1) + weekly(date(2026, 10, 4), 13, season=2) + [
+        tvdb.TvdbEpisode(season=3, number=1, title=None, air_date=None), tvdb.TvdbEpisode(season=0, number=1, title="OVA", air_date=None)]
+    await session.commit()
+    assert await queue.refresh_due_shows() == 1
+    assert await tvdb_seasons(session, anime.id) == [(1, 12, date(2024, 1, 4)), (2, 13, date(2026, 10, 4)), (3, 1, None)]
+    sites.episodes = sites.episodes[:25]
+    await session.execute(update(Anime).where(Anime.id == anime.id).values(last_fetched_time=None))
+    await session.commit()
+    assert await queue.refresh_due_shows() == 1
+    assert await tvdb_seasons(session, anime.id) == [(1, 12, date(2024, 1, 4)), (2, 13, date(2026, 10, 4))]
+
+
+async def test_an_ended_show_with_no_seasons_saved_is_fetched_once_for_its_season_list(session, sites):
+    anime, _, _ = await tracked(session)
+    await session.execute(update(Anime).where(Anime.id == anime.id).values(anime_status_code="ended"))
+    await session.commit()
+    sites.status = "ended"
+    assert await queue.refresh_due_shows() == 1
+    assert await tvdb_seasons(session, anime.id) == [(1, 12, date(2026, 10, 4))]
+    stale = datetime.now(timezone.utc) - timedelta(hours=13)
+    await session.execute(update(Anime).where(Anime.id == anime.id).values(last_fetched_time=stale))
+    await session.commit()
+    assert await queue.refresh_due_shows() == 0
