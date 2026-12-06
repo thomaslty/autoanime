@@ -153,7 +153,10 @@ async def subgroup_name(titles: list[str]) -> GroupGuess | None:
     if not data:
         return None
     name = str(data.get("name") or "").strip()
-    if not name or not any(name.lower() in t.lower() for t in titles):
+    if not name:
+        log.info("subgroup name: the AI found no group name in the titles, so you decide")
+        return None
+    if not any(name.lower() in t.lower() for t in titles):
         log.warning("subgroup name: the AI named %r, which no title holds, so you decide", name[:100])
         return None
     return GroupGuess(name, _confidence(data.get("confidence")), str(data.get("reason") or ""))
