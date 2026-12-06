@@ -94,6 +94,8 @@ export const addSeasonLink = (seasonId, link) => post(`/api/seasons/${seasonId}/
 export const updateSeasonLink = (linkId, body) => patch(`/api/links/${linkId}`, body)
 export const removeSeasonLink = (linkId) => del(`/api/links/${linkId}`)
 export const reorderSeasonLinks = (seasonId, linkIds) => post(`/api/seasons/${seasonId}/links/reorder`, { linkIds })
+export const getLinkSubgroup = (linkId) => get(`/api/links/${linkId}/subgroup`)
+export const setLinkSubgroup = (linkId, body) => post(`/api/links/${linkId}/subgroup`, body)
 export const checkSeasonNow = (seasonId) => post(`/api/seasons/${seasonId}/check`)
 
 /* Episodes ---------------------------------------------------------- */

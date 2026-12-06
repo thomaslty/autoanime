@@ -123,6 +123,16 @@ const zhTW = {
     noSeasonTracked: "還沒追蹤任何一季：選一季按「追蹤」，AutoAnime 才會開始找資源。", folderLater: "第一集入庫時才建立",
   },
   links: {
+    recognize: {
+      button: "辨識字幕組", reading: "讀取中…", title: "連結 #{n} 的字幕組",
+      readFrom: "從這個連結符合的 {n} 個標題讀出。", readAll: "還沒有標題符合過濾規則，所以讀了這個連結全部 {n} 個標題。",
+      noTitles: "這個連結還沒有標題。", aiRead: "程式在方括號裡找不到字幕組，所以請 AI 讀了一次。", noName: "找不到字幕組名稱",
+      youOff: "程式在這些標題裡找不到字幕組名稱，AI 也已關閉。請在下面輸入名稱。",
+      youSilent: "程式在這些標題裡找不到字幕組名稱，AI 也沒有回應。請在下面輸入名稱。",
+      youEmpty: "請在下面輸入字幕組名稱，或等連結下次抓取後再辨識。",
+      onList: "已在清單第 {n} 位", notOnList: "還不在清單：會加在最後，第 {n} 位。",
+      use: "用於這個連結", addAs: "加到清單第 {n} 位", saved: "連結 #{n} 現在使用 {name}",
+    },
     title: "RSS 連結", desc: "這一季專用的連結。依順序：排在前面的優先，後面的只補前面沒有的集數。",
     add: "新增連結", findForMe: "幫我找資源", checkNow: "立即檢查", checked: "已檢查所有連結",
     empty: "這一季還沒有 RSS 連結", emptyHint: "AutoAnime 會用作品名稱搜尋 dmhy，挑出你清單裡優先的字幕組。",
@@ -602,6 +612,16 @@ const en = {
     noSeasonTracked: "No season tracked yet: pick a season and press Track, and AutoAnime starts finding releases.", folderLater: "made when the first episode is imported",
   },
   links: {
+    recognize: {
+      button: "Recognize group", reading: "Reading…", title: "Group of link #{n}",
+      readFrom: "Read from the {n} titles this link matched.", readAll: "No title passed the link's filter yet, so all {n} of its titles were read.",
+      noTitles: "This link has no titles yet.", aiRead: "Code found no group in brackets, so the AI read them once.", noName: "No group name found",
+      youOff: "Code found no group name in these titles and the AI is off. Type the group's name below.",
+      youSilent: "Code found no group name in these titles and the AI didn't answer. Type the group's name below.",
+      youEmpty: "Type the group's name below, or recognize it again after the link's next fetch.",
+      onList: "Already on your list as #{n}", notOnList: "Not on your list yet: it goes to #{n}, the bottom.",
+      use: "Use for this link", addAs: "Add to list as #{n}", saved: "Link #{n} now uses {name}",
+    },
     title: "RSS links", desc: "Links for this season only, in order: the first wins, later ones only fill episodes the first lacks.",
     add: "Add link", findForMe: "Find releases for me", checkNow: "Check now", checked: "All links checked",
     empty: "This season has no RSS link", emptyHint: "AutoAnime searches dmhy by name and picks a group from your list.",
