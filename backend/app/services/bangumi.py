@@ -1,11 +1,19 @@
 """Bangumi: the airing schedule for the 新番表 wall. Names come in Simplified and are shown in Taiwan Traditional."""
+import logging
 from dataclasses import dataclass
 from datetime import date
 
 import httpx
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import BangumiSeason, BangumiSeasonSubject, BangumiSubject
 from app.services.http import client
 from app.services.names import to_taiwan
+from app.services.site_lists import save_list, season_row
+
+log = logging.getLogger(__name__)
 
 BASE = "https://api.bgm.tv"
 QUARTER = {1: "winter", 4: "spring", 7: "summer", 10: "autumn"}
@@ -97,3 +105,32 @@ async def season_entries(key: str, today: date) -> list[WallEntry]:
         return await calendar()
     year, month = (int(p) for p in key.split("-"))
     return await browse(year, month)
+
+
+def _date(text: str | None) -> date | None:
+    try:
+        return date.fromisoformat(text) if text else None
+    except ValueError:
+        return None
+
+
+async def sync(session: AsyncSession, key: str) -> int:
+    """Download the season from bgm.tv and save it into bgm.tv's own tables: every show, its place on the page, shows gone
+    from the list dropped from it, and the season marked synced. A season bgm.tv lists nothing for is an error, so the
+    next site is tried."""
+    year, month = (int(p) for p in key.split("-"))
+    shows = list({e.bangumi_id: e for e in reversed(await season_entries(key, date.today()))}.values())[::-1]
+    if not shows:
+        log.warning("bgm.tv has no show for %s", key)
+        raise BangumiError(f"no show for {key}")
+    rows = [{"id": e.bangumi_id, "name_zh": e.name_zh, "name_ja": e.name_ja, "air_weekday": e.weekday,
+             "premiere_date": _date(e.premiere), "score": e.score, "cover_path": e.cover_path} for e in shows]
+    stmt = insert(BangumiSubject).values(rows)
+    await session.execute(stmt.on_conflict_do_update(index_elements=[BangumiSubject.id], set_={
+        **{c: stmt.excluded[c] for c in ("name_zh", "name_ja", "air_weekday", "premiere_date", "score", "cover_path")},
+        "updated_time": func.now()}))
+    season = await season_row(session, BangumiSeason, year=year, month=month)
+    await save_list(session, season, BangumiSeasonSubject, "bangumi_season_id", "bangumi_subject_id", [e.bangumi_id for e in shows])
+    await session.commit()
+    log.info("bgm.tv: %s saved, %d shows", key, len(shows))
+    return len(shows)
