@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 import {
-  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, Check, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, CalendarDays, Check, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
   Package, Pencil, Plus, RefreshCw, RotateCcw, Rss, Save, Trash2, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import {
   addCollection, addSeasonLink, checkSeasonNow, deleteEpisodeFile, downloadEpisode, getAnime, keepEpisodeFile, now, redownloadEpisode, removeSeasonLink,
-  reorderSeasonLinks, retryEpisodeMedia, skipEpisode, updateAnime, updateSeason, updateSeasonLink,
+  reorderSeasonLinks, retryEpisodeMedia, skipEpisode, syncSeasonSchedule, updateAnime, updateSeason, updateSeasonLink,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
@@ -28,6 +28,7 @@ import { EpisodeStateBadge, ErrorState, FilterText, Mono, PosterArt, useToast } 
 import { ConfirmDialog, OverrideDialog, ReleasesDialog, SOURCE_ICON } from "@/components/anime/EpisodeDialogs"
 import { ReleaseFinder } from "@/components/anime/ReleaseFinder"
 import { MediaLine } from "@/components/anime/MediaLine"
+import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
 import { formatAgo, formatBytes, formatDate, formatMonthDay, formatRate, pad2 } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -42,7 +43,8 @@ export function AnimeDetailPage() {
   const seasonNo = Number(params.get("season")) || anime?.seasons[anime.seasons.length - 1]?.number
   const season = anime?.seasons.find((s) => s.number === seasonNo)
 
-  const patchSeason = (next) => setData((a) => ({ ...a, seasons: a.seasons.map((s) => (s.id === next.id ? next : s)) }))
+  // a season from a PATCH or a link route has no schedule line: keep the one the page has
+  const patchSeason = (next) => setData((a) => ({ ...a, seasons: a.seasons.map((s) => (s.id === next.id ? { ...s, ...next } : s)) }))
   const patchEpisode = (seasonId, ep) =>
     setData((a) =>
       a
@@ -186,6 +188,25 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
 
   return (
     <div className="space-y-5 px-6 pt-5">
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border px-4 py-2.5" data-testid="schedule-line">
+        <CalendarDays className="size-4 shrink-0 text-muted-foreground" />
+        {season.schedule ? (
+          <p className="min-w-0 flex-1 text-sm">
+            <span className="font-medium">{season.schedule.nameZh}</span>
+            <span className="text-muted-foreground">
+              {season.schedule.weekday ? ` · ${t(`weekday.long.${season.schedule.weekday}`)}` : ""}
+              {season.schedule.premiere ? ` · ${t("wall.premiere", { date: formatDate(season.schedule.premiere, language) })}` : ""}
+            </span>
+            <Badge variant="outline" className="ml-2 h-5 text-[10px]">{t("schedule.from", { site: t(`schedule.site.${season.schedule.site}`) })}</Badge>
+          </p>
+        ) : (
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t("schedule.none")}</p>
+        )}
+        {season.premiere ? (
+          <ScheduleSyncButton sync={(site) => syncSeasonSchedule(season.id, site)} onSynced={(r) => onSeason({ ...season, schedule: r.schedule })} />
+        ) : null}
+      </div>
+
       {s.attention ? <AttentionBanner attention={s.attention} season={season} onAddLink={() => setAdding(true)} /> : null}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
