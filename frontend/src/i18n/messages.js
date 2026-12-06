@@ -38,8 +38,19 @@ const zhTW = {
     today: "今天", countShows: "{n} 部",
     premiere: "{date}首播", longRunning: "長篇連載",
     tracked: "追蹤中", downloading: "下載中", newThisWeek: "本週新集", track: "追蹤", preTrack: "預約追蹤",
-    attribution: "新番資料來自 Bangumi 番組計劃；作品資料與海報來自 TMDB。本產品使用 TMDB API，但未經 TMDB 背書或認證。",
+    attribution: "新番資料來自 Bangumi 番組計劃，Bangumi 沒有回應時來自 bangumi-data（CC BY 4.0）、acgsecrets.hk 和しょぼいカレンダー；作品資料與海報來自 TMDB。本產品使用 TMDB API，但未經 TMDB 背書或認證。",
     tvdb: "集數資料由 TheTVDB 提供，歡迎補充缺少的資料或訂閱支持。", tvdbShort: "集數資料由 TheTVDB 提供",
+  },
+  schedule: {
+    site: { bgm_tv: "bgm.tv", bangumi_data: "bangumi-data", acgsecrets: "acgsecrets", syoboi: "syoboi" },
+    sync: "同步", syncFrom: "只從這個來源同步",
+    synced: "{site} 存了 {shows} 部", notAnswered: "{sites} 沒有回應",
+    from: "來自 {site}", none: "還沒有這一季的新番表資料",
+    sourcesDesc: "新番表依這個順序取得每一季：前一個沒有回應，才用下一個。每個來源存在自己的表格，一個來源不會蓋掉另一個的資料。",
+    testOk: {
+      bgm_tv: "放送表上 {count} 部 · {ms} ms", bangumi_data: "共 {count} 部 · {ms} ms",
+      acgsecrets: "{count} 季的新番表 · {ms} ms", syoboi: "本季 {count} 部 · {ms} ms",
+    },
   },
   attention: {
     no_link: "還沒有 RSS 連結", no_match: "第 {episode} 集未找到資源", feed_error: "RSS 抓取失敗", download_failed: "下載失敗",
@@ -202,7 +213,7 @@ const zhTW = {
     subtitle: "大部分設定改了就生效。", saved: "已儲存", envVar: "在 .env 的 {name} 設定",
     section: {
       general: "一般", subgroups: "字幕組優先順序", releases: "資源偏好", llm: "AI 助手（LLM）", engine: "下載引擎與做種",
-      folders: "資料夾", media: "影音處理", jellyfin: "Jellyfin", metadata: "作品資料", migration: "舊資料匯入",
+      folders: "資料夾", media: "影音處理", jellyfin: "Jellyfin", metadata: "作品資料", schedule: "新番表來源", migration: "舊資料匯入",
     },
     language: "介面語言", languageHint: "按鈕、選單和訊息用的語言。",
     titleLanguage: "作品名稱語言", titleLanguageHint: "新番表、我的動畫等處顯示的作品名稱。沒有這個語言的名稱時，用繁體中文名稱。",
@@ -261,7 +272,7 @@ const zhTW = {
     ok: "可讀寫 · 剩餘 {free}", check: "重新檢查",
   },
   metadata: {
-    desc: "中文名稱、海報和簡介來自 TMDB；季數和集數編號來自 TheTVDB（和 Sonarr、媒體庫檔名一樣）；新番表來自 Bangumi。",
+    desc: "中文名稱、海報和簡介來自 TMDB；季數和集數編號來自 TheTVDB（和 Sonarr、媒體庫檔名一樣）；新番表來自 Bangumi，沒有回應時用「新番表來源」裡的其他來源。",
     ok: "TMDB 連線成功（{ms} ms）", language: "中文名稱來源", languageHint: "依序嘗試，第一個有值的為準。",
     uaHint: "Bangumi 要求每個程式表明身分。",
   },
@@ -404,6 +415,8 @@ const zhTW = {
     hint: "AutoAnime 會在背景自動重試，你也可以現在重試。",
     unknown: "發生未預期的錯誤", not_found: "找不到這個項目",
     bangumi_unreachable: "無法取得新番表資料（Bangumi 沒有回應）", tmdb_unreachable: "無法連線 TMDB（逾時）",
+    schedule_unreachable: "無法取得新番表資料（bgm.tv、bangumi-data、acgsecrets、syoboi 都沒有回應）",
+    bangumi_data_unreachable: "bangumi-data 沒有回應", acgsecrets_unreachable: "acgsecrets 沒有回應", syoboi_unreachable: "syoboi 沒有回應",
     jellyfin_not_configured: ".env 還沒有設定 Jellyfin（JELLYFIN_URL、JELLYFIN_API_KEY）", jellyfin_key_rejected: "Jellyfin 拒絕了這個 API 金鑰",
     jellyfin_unreachable: "Jellyfin 沒有回應", jellyfin_library_missing: "Jellyfin 已經沒有這個媒體庫，請重新選一個",
     dmhy_unreachable: "無法連線 dmhy（逾時）", sonarr_unreachable: "{url} 沒有回應", feed_http_error: "RSS 抓取失敗：HTTP {status}",
@@ -458,8 +471,19 @@ const en = {
     searchPlaceholder: "Filter by name…", noResults: "Nothing matches", today: "Today", countShows: "{n} shows",
     premiere: "Starts {date}", longRunning: "Long-running", tracked: "Tracked", downloading: "Downloading", newThisWeek: "New ep",
     track: "Track", preTrack: "Track early",
-    attribution: "Schedule data from Bangumi; show data and posters from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",
+    attribution: "Schedule data from Bangumi, and when Bangumi does not answer from bangumi-data (CC BY 4.0), acgsecrets.hk and しょぼいカレンダー; show data and posters from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",
     tvdb: "Metadata provided by TheTVDB. Please consider adding missing information or subscribing.", tvdbShort: "Metadata provided by TheTVDB",
+  },
+  schedule: {
+    site: { bgm_tv: "bgm.tv", bangumi_data: "bangumi-data", acgsecrets: "acgsecrets", syoboi: "syoboi" },
+    sync: "Sync", syncFrom: "Sync from one site",
+    synced: "{site} saved {shows} shows", notAnswered: "{sites} did not answer",
+    from: "from {site}", none: "No schedule data for this season yet",
+    sourcesDesc: "Where the Schedule gets each season, in this order: the next site is used only when the one before does not answer. Each site keeps its own tables, so one never overwrites another.",
+    testOk: {
+      bgm_tv: "{count} shows on its calendar · {ms} ms", bangumi_data: "{count} shows · {ms} ms",
+      acgsecrets: "{count} seasons · {ms} ms", syoboi: "{count} titles this quarter · {ms} ms",
+    },
   },
   attention: { no_link: "No RSS link yet", no_match: "Ep {episode} not found", feed_error: "RSS fetch failed", download_failed: "Download failed", needs_review: "Ep {episode} has no Chinese subtitles", convert_failed: "Converting ep {episode} failed", check_failed: "Ep {episode} failed its check" },
   attentionHelp: {
@@ -603,7 +627,7 @@ const en = {
   },
   settings: {
     subtitle: "Most settings apply right away.", saved: "Saved", envVar: "Set by {name} in .env",
-    section: { general: "General", subgroups: "Subgroup priority", releases: "Release preferences", llm: "AI helper (LLM)", engine: "Engine & seeding", folders: "Folders", media: "Media", jellyfin: "Jellyfin", metadata: "Show data", migration: "Import old data" },
+    section: { general: "General", subgroups: "Subgroup priority", releases: "Release preferences", llm: "AI helper (LLM)", engine: "Engine & seeding", folders: "Folders", media: "Media", jellyfin: "Jellyfin", metadata: "Show data", schedule: "Schedule sources", migration: "Import old data" },
     language: "Language", languageHint: "Buttons, menus and messages.",
     titleLanguage: "Show title language", titleLanguageHint: "How show names appear on the schedule, My anime and elsewhere. If a show has no name in that language, its Traditional Chinese name is used.",
     lateNight: "Late-night slots", lateNightHint: "Is Saturday 24:30 shown as Saturday (same night) or Sunday 00:30 (next day)?",
@@ -649,7 +673,7 @@ const en = {
     desc: "Both come from Docker volumes; change them in docker-compose.yml.", downloads: "Downloads", downloadsHint: "Downloading and seeding; finished files are copied to the library.",
     library: "Library", libraryHint: "The folder Jellyfin reads; existing series keep their folder names.", ok: "Read/write · {free} free", check: "Check again",
   },
-  metadata: { desc: "Chinese names, posters and overviews come from TMDB; season and episode numbers from TheTVDB (the same as Sonarr and your library files); the schedule from Bangumi.", ok: "TMDB OK ({ms} ms)", language: "Chinese name source", languageHint: "Tried in order; the first with a value wins.", uaHint: "Bangumi asks every client to identify itself." },
+  metadata: { desc: "Chinese names, posters and overviews come from TMDB; season and episode numbers from TheTVDB (the same as Sonarr and your library files); the schedule from Bangumi, or the other Schedule sources when it does not answer.", ok: "TMDB OK ({ms} ms)", language: "Chinese name source", languageHint: "Tried in order; the first with a value wins.", uaHint: "Bangumi asks every client to identify itself." },
   jellyfin: {
     desc: "Reloads the Jellyfin library you pick as soon as an episode lands; when many land at once, at most once every {gap} s.",
     url: "Server address", apiKey: "API key", ok: "Connected to {name} · Jellyfin {version} ({ms} ms)",
@@ -789,6 +813,8 @@ const en = {
   errors: {
     hint: "AutoAnime retries in the background; you can retry now too.", unknown: "Something unexpected went wrong", not_found: "Not found",
     bangumi_unreachable: "Couldn't load the schedule (Bangumi did not answer)", tmdb_unreachable: "Couldn't reach TMDB (timeout)",
+    schedule_unreachable: "Couldn't load the schedule (bgm.tv, bangumi-data, acgsecrets and syoboi did not answer)",
+    bangumi_data_unreachable: "bangumi-data did not answer", acgsecrets_unreachable: "acgsecrets did not answer", syoboi_unreachable: "syoboi did not answer",
     jellyfin_not_configured: "Jellyfin is not set up in .env (JELLYFIN_URL, JELLYFIN_API_KEY)", jellyfin_key_rejected: "Jellyfin refused the API key",
     jellyfin_unreachable: "Jellyfin did not answer", jellyfin_library_missing: "Jellyfin no longer has this library; pick another",
     dmhy_unreachable: "Couldn't reach dmhy (timeout)", sonarr_unreachable: "{url} did not answer", feed_http_error: "RSS fetch failed: HTTP {status}", disk_write_failed: "Download failed: can't write to {path}",
