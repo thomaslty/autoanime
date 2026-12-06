@@ -32,7 +32,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - After an `await` that lets API requests run (a thread copy, a network call), reload the row and check it did not change before writing a result onto it, like the release check after the copy in `backend/app/queue.py` `import_episode` and `session.refresh(anime)` after the TMDB call in `refresh_due_shows` — seen 3, code, 2026-11-30
 
 ## Database
-- `alembic revision --autogenerate` against the local database also writes drops of the 13 old `legacy_*` tables, which only that database has: delete them from the revision and keep only this change, like `backend/alembic/versions/0006_anime_season_bangumi_id_without_foreign_.py` — seen 2, code, 2026-12-06
+- `alembic revision --autogenerate` against the local database also writes drops of the 13 old `legacy_*` tables, which only that database has: delete them from the revision and keep only this change, like `backend/alembic/versions/0006_anime_season_bangumi_id_without_foreign_.py` and `0007_subtitle_choice_per_season_and_episode.py` — seen 3, code, 2026-12-06
 
 ## Errors
 - An error code stored on a row (episode, torrent, link) gets an `error_reason` row in `backend/app/seed.sql` with English and 繁體 labels, and every code the API sends gets `errors.<code>` in both languages in `frontend/src/i18n/messages.js`, like `library_unreachable`, `media_unreadable` and `schedule_unreachable` — seen 5, code, 2026-12-06

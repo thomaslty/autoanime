@@ -14,6 +14,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - A value set in `.env` shows read-only in Settings, its row hinted with `settings.envVar` and the variable's name and a key shown as dots, never an input, like the Jellyfin and LLM rows in `frontend/src/pages/SettingsPage.jsx`, and the font and 繁化姬 rows of the Media card — seen 8, code, 2026-12-01
 - Every task Job queues lists has `queue.task.<task name>` in both languages, like `reload_jellyfin` in `frontend/src/i18n/messages.js`, and `check_media`, `convert_episode`, `read_collection` — seen 6, code, 2026-12-01
 - The collection page is layout A only (`components/collection/VariantTable.jsx`); the mockup's other layouts and its layout switch are not built, like `frontend/src/pages/CollectionPage.jsx` — seen 1, human, 2026-12-01
+- A choice made per episode, like its subtitles, is a dropdown in its own column of the episodes table, like the per-file picker in the Backfill window, never a tick in the … menu; an episode you did not change shows `Season · <pick>` and follows the season card, like `EpisodeSubtitle` in `frontend/src/pages/AnimeDetailPage.jsx` — seen 1, human, 2026-12-06
 
 ## Layout
 - A card in a shadcn grid (`RadioGroup`, lists) that holds a `truncate` line gets `min-w-0` on the card itself, or the grid column grows to the full title and pushes badges off screen, like `CandidateCard` in `frontend/src/components/anime/ReleaseFinder.jsx` — seen 1, code, 2026-11-30
