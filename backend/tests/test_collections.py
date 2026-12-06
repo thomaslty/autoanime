@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app import queue
 from app.db import SessionLocal
-from app.models import AnimeEpisode, Collection, CollectionFile
+from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonRelease, Collection, CollectionFile
 from app.services import catalog, collections, dmhy, media
 from app.services.tvdb import TvdbEpisode
 from tests.media_helpers import LAZY_LINES, LAZY_SPEECH, SIMPLIFIED, TRADITIONAL, make_pack, make_video
@@ -54,9 +54,25 @@ def test_a_track_too_short_to_tell_takes_its_language_from_the_same_track_in_ano
     assert [o.language for o in found[1]["tracks"]] == ["other", "zh-Hans", "zh-Hant", "other"]
 
 
-def test_the_season_comes_from_the_title_else_the_episode_count():
-    assert collections.season_fit("[Group] Show S2 [01-12]", None, {1: 12, 2: 12})[0] == 2
-    assert collections.season_fit("[Group] BLEACH [27-50 合集]", None, {1: 20, 16: 26, 17: 52}) == (17, 0.9, None)
+async def test_backfill_from_the_show_page_keeps_the_season_you_picked(session):
+    anime = await catalog.ensure_anime(session, tmdb_id=TMDB, tvdb_id=None, name_zh="測試動畫", name_original="テスト",
+                                       name_en="Test Anime", year=2026)
+    for n in (1, 2):
+        await catalog.ensure_season(session, anime, n, [TvdbEpisode(n, e, f"Episode {e}", date(2026, n, e)) for e in range(1, 13)],
+                                    mode="manual")
+    magnet = "magnet:?xt=urn:btih:" + "cd" * 20 + "&dn=[Group] 測試動畫 S1 [01-12]"
+    with pytest.raises(collections.CollectionError) as e:
+        await collections.add(session, url=magnet, tmdb_id=TMDB)
+    assert (e.value.code, e.value.status) == ("season_required", 400)
+    c = await collections.add(session, url=magnet, tmdb_id=TMDB, season_number=2)   # the title says S1: your pick wins
+    release = await session.get(AnimeSeasonRelease, c.anime_season_release_id)
+    season = await session.get(AnimeSeason, release.anime_season_id)
+    assert (season.season_number, c.season_decision_maker_code, float(c.season_confidence), c.replace_existing) == (2, "you", 1.0, False)
+    c3 = await collections.add(session, url="magnet:?xt=urn:btih:" + "ef" * 20, tmdb_id=TMDB, season_number=1, replace_existing=True)
+    assert c3.replace_existing
+    with pytest.raises(collections.CollectionError) as e:
+        await collections.add(session, url="magnet:?xt=urn:btih:" + "ab" * 20, tmdb_id=TMDB, season_number=5)
+    assert (e.value.code, e.value.status) == ("not_found", 404)
 
 
 async def seeded_pack(stack, root: Path, title: str, count: int) -> tuple[int, Seeder]:
@@ -69,7 +85,7 @@ async def seeded_pack(stack, root: Path, title: str, count: int) -> tuple[int, S
                                            name_en="Test Anime", year=2026)
         await catalog.ensure_season(session, anime, 1, [TvdbEpisode(1, n, f"Episode {n}", date(2026, 1, n)) for n in range(1, count + 1)],
                                     mode="manual")
-        c = await collections.add(session, url=seeder.magnet(info_hash, title), tmdb_id=TMDB)
+        c = await collections.add(session, url=seeder.magnet(info_hash, title), tmdb_id=TMDB, season_number=1)
         await session.commit()
         assert await asyncio.wait_for(collections.read(session, c), 90) == "ready"
         return c.id, seeder
@@ -174,5 +190,5 @@ async def test_the_same_link_twice_points_at_the_first_collection(stack, tmp_pat
     torrent, info_hash = make_folder_torrent(root)
     async with SessionLocal() as session:
         with pytest.raises(collections.CollectionError) as e:
-            await collections.add(session, url=seeder.magnet(info_hash, "again"), tmdb_id=TMDB)
+            await collections.add(session, url=seeder.magnet(info_hash, "again"), tmdb_id=TMDB, season_number=1)
     assert (e.value.code, e.value.detail) == ("collection_exists", {"id": cid})
