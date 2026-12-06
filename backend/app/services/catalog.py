@@ -7,8 +7,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, AnimeSeasonRelease, BangumiSubject
-from app.services import library
+from app.models import Anime, AnimeAlias, AnimeEpisode, AnimeSeason, AnimeSeasonRelease
+from app.services import library, schedule
 from app.services.tmdb import TmdbShow
 from app.services.tvdb import TvdbEpisode, TvdbSeries
 
@@ -41,8 +41,8 @@ async def ensure_anime(session: AsyncSession, *, tmdb_id: int, tvdb_id: int | No
 async def ensure_season(session: AsyncSession, anime: Anime, number: int, episodes: list[TvdbEpisode], *,
                         mode: str = "auto", offset: int = 0, bangumi_id: int | None = None) -> AnimeSeason:
     season = await session.scalar(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id, AnimeSeason.season_number == number))
-    if bangumi_id and await session.get(BangumiSubject, bangumi_id) is None:
-        bangumi_id = None  # a show the Schedule page never stored: no link rather than a broken one
+    if bangumi_id and await schedule.show(session, bangumi_id) is None:
+        bangumi_id = None  # a show no Schedule site ever saved: no link rather than a broken one
     if season is None:
         season = AnimeSeason(anime_id=anime.id, season_number=number, download_mode_code=mode, episode_offset=offset,
                              bangumi_subject_id=bangumi_id)

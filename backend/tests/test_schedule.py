@@ -1,15 +1,19 @@
 """The Schedule page's season list lives in the database: fetched once, again after 6 h while the season runs, and still
-shown when Bangumi is down."""
+shown when Bangumi is down; when bgm.tv does not answer, bangumi-data, acgsecrets or syoboi fill the page, each in its
+own tables, and each field of a tile comes from the highest site that has it."""
 from datetime import date
 
 import httpx
 import pytest
 
 from app import queue
+from app.config import get_settings
 from app.main import create_app
 from app.services import bangumi, tmdb
 
 NOW_KEY = bangumi.season_key(date.today())
+KEY = "2026-10"  # the season the saved site pages are from
+BACKUPS = {"bangumi_data", "acgsecrets", "syoboi"}
 
 
 def entry(bangumi_id: int, name: str, cover: str | None = None) -> bangumi.WallEntry:
@@ -29,7 +33,8 @@ class FakeBangumi:
 
 
 @pytest.fixture
-def fake(monkeypatch):
+def fake(monkeypatch, sites):
+    sites.down |= BACKUPS  # only bgm.tv, played by FakeBangumi
     f = FakeBangumi([entry(418229, "魔法少女育成計劃 restart", "cover/l/52/fe/418229_gcFij.jpg"), entry(390200, "列女戰紀：女媧石記")])
     monkeypatch.setattr(bangumi, "season_entries", f.season_entries)
     return f
@@ -42,9 +47,9 @@ async def api():
             yield client
 
 
-def age(db, key: str, interval: str):
+def age(db, key: str, interval: str, table: str = "bangumi_season"):
     year, month = key.split("-")
-    db.execute(f"UPDATE bangumi_season SET updated_time = now() - interval '{interval}' WHERE year = {int(year)} AND month = {int(month)}")
+    db.execute(f"UPDATE {table} SET updated_time = now() - interval '{interval}' WHERE year = {int(year)} AND month = {int(month)}")
 
 
 async def test_the_season_list_is_stored_and_a_second_view_within_6_hours_asks_bangumi_nothing(api, fake, db):
@@ -68,7 +73,7 @@ async def test_bangumi_down_still_shows_the_stored_list(api, fake, db):
 async def test_bangumi_down_with_nothing_stored_says_so(api, fake):
     fake.down = True
     r = await api.get(f"/api/schedule/{NOW_KEY}")
-    assert r.status_code == 502 and r.json()["code"] == "bangumi_unreachable"
+    assert r.status_code == 502 and r.json()["code"] == "schedule_unreachable"
 
 
 async def test_a_stale_season_is_fetched_again_and_a_show_gone_from_it_leaves_the_page(api, fake, db):
@@ -101,3 +106,156 @@ async def test_match_reads_the_stored_show(api, fake, monkeypatch):
     await api.get(f"/api/schedule/{NOW_KEY}")
     r = await api.post("/api/schedule/entries/418229/match")
     assert r.status_code == 200 and r.json()["entry"]["nameZh"] == "魔法少女育成計劃 restart"
+
+
+def count(db, table: str) -> int:
+    return db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+
+
+async def wall(api) -> dict:
+    r = await api.get(f"/api/schedule/{KEY}")
+    assert r.status_code == 200, r.text
+    return {e["bangumiId"]: e for e in r.json()["entries"]}
+
+
+def ids(entries: dict) -> list[int]:
+    return list(entries)
+
+
+HISTORY = ("INSERT INTO bangumi_subject (id, name_zh, name_ja, air_weekday, premiere_date) VALUES "
+           "(568244, '藥屋少女的呢喃 第三季', '薬屋のひとりごと 第3期', 5, '2026-10-02'), "
+           "(622288, 'FX戰士久留美', 'FX戦士くるみちゃん', 3, '2026-10-01')")
+
+
+async def test_case_1_bgm_tv_answers_and_the_page_is_its_list(api, sites, db):
+    sites.mysql.clear()
+    assert ids(await wall(api)) == [418229, 568244, 733809]
+    assert count(db, "bangumi_subject") == 3 and sites.hits("bangumi_data") == 0
+
+
+async def test_case_2_bgm_tv_down_and_bangumi_data_fills_the_page(api, sites, db):
+    entries = await wall(api)
+    assert ids(entries) == [568244, 636023, 412008, 661692]
+    assert entries[568244]["nameZh"] == "藥師少女的獨語 第三季" and entries[568244]["weekday"] == 5
+    assert count(db, "bangumi_subject") == 0 and sites.hits("acgsecrets") == 0
+
+
+async def test_case_3_only_acgsecrets_answers_with_its_covers(api, sites, db):
+    sites.down |= {"bangumi_data"}
+    entries = await wall(api)
+    assert ids(entries) == [568244, 554779, 412008]  # Dreamland has no Bangumi id: saved, not shown
+    assert entries[568244]["posterUrl"].startswith("/api/images/acgsecrets/img/af/")
+    assert count(db, "acgsecrets_anime") == 4 and sites.hits("syoboi") == 0
+
+
+async def test_case_4_only_syoboi_answers_and_the_history_names_its_titles(api, sites, db):
+    sites.down |= {"bangumi_data", "acgsecrets"}
+    db.execute(HISTORY)
+    entries = await wall(api)
+    assert [(i, e["nameZh"]) for i, e in entries.items()] == [(568244, "藥屋少女的呢喃 第三季"), (622288, "FX戰士久留美")]
+    assert count(db, "syoboi_title") == 3
+
+
+async def test_yesterdays_acgsecrets_list_stays_when_bgm_tv_comes_back(api, sites, db):
+    sites.down |= {"bangumi_data"}
+    await wall(api)
+    sites.mysql.clear()
+    age(db, KEY, "7 hours", "acgsecrets_season")
+    entries = await wall(api)  # case 5: bgm.tv's list is missing, so it is synced, and answers
+    assert ids(entries) == [418229, 568244, 733809, 554779, 412008]
+    assert entries[568244]["nameZh"] == "藥屋少女的呢喃 第三季"
+    assert sites.hits("acgsecrets") == 1
+    assert db.execute("SELECT name_zh FROM acgsecrets_anime WHERE id = 2279").fetchone()[0] == "藥師少女的獨語 第三季 前半"
+
+
+async def test_todays_bangumi_data_never_changes_yesterdays_bgm_tv_list(api, sites, db):
+    sites.mysql.clear()
+    await wall(api)
+    sites.mysql.add("bgm_tv")
+    age(db, KEY, "7 hours")
+    entries = await wall(api)  # case 6: bgm.tv's list is old and bgm.tv is down; bangumi-data answers
+    assert ids(entries) == [418229, 568244, 733809, 636023, 412008, 661692]
+    assert entries[568244]["nameZh"] == "藥屋少女的呢喃 第三季"
+    assert entries[568244]["posterUrl"] == "/api/images/bangumi/cover/l/80/6f/568244_Cj9mZ.jpg"
+    assert count(db, "bangumi_season_subject") == 3 and count(db, "bangumi_data_season_item") == 4
+
+
+async def test_case_7_no_site_answers_and_yesterdays_list_stays(api, sites, db):
+    sites.mysql.clear()
+    await wall(api)
+    sites.mysql.add("bgm_tv")
+    sites.down |= BACKUPS
+    age(db, KEY, "7 hours")
+    assert ids(await wall(api)) == [418229, 568244, 733809]
+
+
+async def test_case_8_no_site_answers_and_nothing_is_saved(api, sites):
+    sites.down |= BACKUPS
+    r = await api.get(f"/api/schedule/{KEY}")
+    assert r.status_code == 502 and r.json()["code"] == "schedule_unreachable"
+
+
+async def test_case_9_the_menu_syncs_only_acgsecrets(api, sites, db):
+    sites.mysql.clear()
+    await wall(api)
+    calls = sites.hits("bgm_tv")
+    r = await api.post(f"/api/schedule/{KEY}/sync", json={"site": "acgsecrets"})
+    assert r.status_code == 200 and r.json() == {"site": "acgsecrets", "shows": 4, "tried": [{"site": "acgsecrets", "ok": True}]}
+    assert sites.hits("bgm_tv") == calls and sites.hits("bangumi_data") == 0
+    entries = await wall(api)
+    assert ids(entries)[:3] == [418229, 568244, 733809] and entries[568244]["nameZh"] == "藥屋少女的呢喃 第三季"
+
+
+async def test_case_10_the_menu_syncs_bgm_tv_while_it_is_down(api, sites, db):
+    sites.down |= {"bangumi_data"}
+    await wall(api)
+    r = await api.post(f"/api/schedule/{KEY}/sync", json={"site": "bgm_tv"})
+    assert r.status_code == 502 and r.json()["code"] == "bangumi_unreachable"
+    assert ids(await wall(api)) == [568244, 554779, 412008]
+
+
+async def test_case_11_with_three_sites_saved_bgm_tv_names_the_show(api, sites):
+    for site in ("acgsecrets", "bangumi_data"):
+        assert (await api.post(f"/api/schedule/{KEY}/sync", json={"site": site})).status_code == 200
+    sites.mysql.clear()
+    assert (await api.post(f"/api/schedule/{KEY}/sync", json={"site": "bgm_tv"})).status_code == 200
+    assert (await wall(api))[568244]["nameZh"] == "藥屋少女的呢喃 第三季"
+
+
+async def test_case_12_a_show_only_acgsecrets_has_can_be_tracked(api, sites, db, monkeypatch, tmp_path):
+    async def search(q):
+        return []
+
+    async def details(tmdb_id):
+        return tmdb.TmdbShow(tmdb_id=tmdb_id, name_zh="學生會也有洞！", name_original="生徒会にも穴はある！", name_en=None,
+                             first_air_year=2026, first_air_date="2026-10-03", overview="", poster_url=None, animation=True,
+                             tvdb_id=None)
+
+    monkeypatch.setattr(tmdb, "search", search)
+    monkeypatch.setattr(tmdb, "details", details)
+    monkeypatch.setattr(get_settings(), "library_dir", tmp_path / "media")
+    sites.down |= {"bangumi_data"}
+    assert (await wall(api))[554779]["status"]["tracked"] is False
+    match = await api.post("/api/schedule/entries/554779/match")
+    assert match.status_code == 200 and match.json()["entry"]["nameZh"] == "學生會也有洞！"
+    r = await api.post("/api/anime", json={"tmdbId": 990001, "seasonNumber": 1, "mode": "manual", "bangumiId": 554779})
+    assert r.status_code == 200, r.text
+    assert db.execute("SELECT bangumi_subject_id FROM anime_season").fetchone()[0] == 554779
+    assert (await wall(api))[554779]["status"]["tracked"] is True
+
+
+async def test_sync_by_the_list_always_downloads_and_says_what_it_tried(api, sites):
+    await api.post(f"/api/schedule/{KEY}/sync", json={"site": "bangumi_data"})
+    r = await api.post(f"/api/schedule/{KEY}/sync", json={"site": None})
+    assert r.status_code == 200
+    assert r.json() == {"site": "bangumi_data", "shows": 4, "tried": [{"site": "bgm_tv", "ok": False}, {"site": "bangumi_data", "ok": True}]}
+    assert sites.hits("bangumi_data") == 2
+    sites.down |= BACKUPS
+    r = await api.post(f"/api/schedule/{KEY}/sync", json={})
+    assert r.status_code == 502 and r.json()["code"] == "schedule_unreachable"
+
+
+async def test_sync_refuses_a_site_or_season_it_does_not_know(api, sites):
+    assert (await api.post(f"/api/schedule/{KEY}/sync", json={"site": "mikan"})).status_code == 422
+    assert (await api.post("/api/schedule/2026-05/sync", json={"site": None})).status_code == 404
+    assert sites.calls == []

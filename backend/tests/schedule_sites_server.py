@@ -34,7 +34,9 @@ class SitesServer:
             "/bangumi/202610/": "acgsecrets-202610.html",
             "/quarter/2026q4": "syoboi-2026q4.html",
         }
-        self.subjects: dict[tuple[int, int], list[dict]] = {}  # bgm.tv /v0/subjects by (year, month)
+        calendar = json.loads((DATA / "bgm-calendar.json").read_text())
+        # bgm.tv /v0/subjects by (year, month); 2026-10 lists the calendar's shows, for when 2026-10 is no longer the current season
+        self.subjects: dict[tuple[int, int], list[dict]] = {(2026, 10): [x for day in calendar for x in day["items"]]}
         server = self
 
         class Handler(BaseHTTPRequestHandler):

@@ -319,8 +319,8 @@ class AnimeSeason(Base):
     season_number: Mapped[int] = mapped_column(Integer)
     download_mode_code: Mapped[str] = mapped_column(ForeignKey("anime_season_download_mode.code"))
     episode_offset: Mapped[int] = mapped_column(Integer, server_default="0")
-    bangumi_subject_id: Mapped[int | None] = mapped_column(
-        ForeignKey("bangumi_subject.id", ondelete="SET NULL", name="fk_anime_season_bangumi_subject"))
+    # Bangumi's id, kept without a foreign key: the show may be saved only by a backup site (acgsecrets, bangumi-data, syoboi).
+    bangumi_subject_id: Mapped[int | None] = mapped_column(Integer)
     # Episodes in all earlier TheTVDB seasons, for the finder's absolute numbering.
     previous_episode_count: Mapped[int] = mapped_column(Integer, server_default="0")
     last_checked_time: Mapped[datetime | None] = mapped_column(TZ)

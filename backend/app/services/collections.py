@@ -28,13 +28,12 @@ from app.models import (
     AnimeEpisodeEvent,
     AnimeSeason,
     AnimeSeasonRelease,
-    BangumiSubject,
     Collection,
     CollectionFile,
     CollectionFileSubtitle,
     Torrent,
 )
-from app.services import catalog, dmhy, llm, media, names, subgroups, titles, tmdb, tvdb
+from app.services import catalog, dmhy, llm, media, names, schedule, subgroups, titles, tmdb, tvdb
 from app.services.engine import AddRequest, engine
 
 log = logging.getLogger("app.collection")
@@ -188,7 +187,7 @@ async def _show(session: AsyncSession, tmdb_id: int | None, bangumi_id: int | No
         if season is not None:
             tmdb_id = (await session.get(Anime, season.anime_id)).tmdb_id
         else:
-            subject = await session.get(BangumiSubject, bangumi_id)
+            subject = await schedule.show(session, bangumi_id)
             for query in ([subject.name_ja, subject.name_zh] if subject else []):
                 try:
                     hits = await tmdb.search(query) if query else []

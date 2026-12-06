@@ -1,23 +1,24 @@
-"""The 新番表 wall: Bangumi's schedule with your status on each tile, and the TMDB match for 追蹤."""
+"""The 新番表 wall: the season's shows from bgm.tv, bangumi-data, acgsecrets and syoboi, each field from the highest site
+that has it, with your status on each tile; Sync by hand; and the TMDB match for 追蹤."""
 import asyncio
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.library import _candidate, library_ids
 from app.api.shapes import ApiError, hue_of, load_seasons, summary_json
 from app.db import get_session
-from app.models import Anime, AnimeSeason, BangumiSeason, BangumiSeasonSubject, BangumiSubject
-from app.services import bangumi, images, tmdb
+from app.models import Anime, AnimeSeason
+from app.services import bangumi, schedule, tmdb
 from app.services.finder import base_name
 from app.services.names import normalize
 
 router = APIRouter(prefix="/api/schedule")
-STALE = timedelta(hours=6)
 SEASON_KEY = re.compile(r"(\d{4})-(01|04|07|10)")
 SEASON_NO = re.compile(r"第\s*([一二三四五六七八九十\d]+)\s*[季期]|Season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+Season", re.I)
 
@@ -30,69 +31,31 @@ def season_number_of(name: str) -> int:
     return _cn(m.group(1)) if m.group(1) else int(m.group(2) or m.group(3))
 
 
-def _season_end(year: int, month: int) -> datetime:
-    """The start of the next season: a season fetched before it, while it still ran, is fetched once more after."""
-    year, month = (year + 1, month - 9) if month > 9 else (year, month + 3)
-    return datetime(year, month, 1, tzinfo=timezone.utc)
+class SyncIn(BaseModel):
+    site: Literal["bgm_tv", "bangumi_data", "acgsecrets", "syoboi"] | None = None
 
 
-async def entries_for(session: AsyncSession, key: str) -> list[bangumi.WallEntry]:
-    """The season's shows from the database. Fetched from Bangumi the first time, again when older than 6 h while the
-    season runs (or before the next one starts), and once after it ended. Bangumi down: the stored list, as it was."""
-    year, month = (int(p) for p in key.split("-"))
-    season = await session.scalar(select(BangumiSeason).where(BangumiSeason.year == year, BangumiSeason.month == month))
-    now = datetime.now(timezone.utc)
-    ends = _season_end(year, month)
-    if season is None or (season.updated_time < ends and (now >= ends or now - season.updated_time > STALE)):
-        try:
-            entries = await bangumi.season_entries(key, date.today())
-        except bangumi.BangumiError:
-            if season is None:
-                raise ApiError("bangumi_unreachable", 502)
-        else:
-            season = await _store(session, year, month, entries)
-    rows = await session.scalars(select(BangumiSubject).join(BangumiSeasonSubject).where(
-        BangumiSeasonSubject.bangumi_season_id == season.id).order_by(BangumiSeasonSubject.position))
-    return [_wall_entry(s) for s in rows]
-
-
-def _wall_entry(s: BangumiSubject) -> bangumi.WallEntry:
-    return bangumi.WallEntry(bangumi_id=s.id, name_zh=s.name_zh, name_ja=s.name_ja, weekday=s.air_weekday,
-                             premiere=s.premiere_date.isoformat() if s.premiere_date else None, cover_path=s.cover_path,
-                             score=float(s.score) if s.score is not None else None)
-
-
-def _date(text: str | None) -> date | None:
+async def sync(session: AsyncSession, key: str, site: str | None) -> dict:
+    """Sync by hand: always downloads; the list stops at the first site that answers."""
     try:
-        return date.fromisoformat(text) if text else None
-    except ValueError:
-        return None
+        r = await schedule.sync_season(session, key, site, force=True)
+    except bangumi.BangumiError as e:
+        raise ApiError(e.code, 502)
+    return {"site": r.site, "shows": r.shows, "tried": r.tried}
 
 
-async def _store(session: AsyncSession, year: int, month: int, entries: list[bangumi.WallEntry]) -> BangumiSeason:
-    """Upsert every show and its place on the page, drop shows gone from the list, and mark the season fetched."""
-    shows = list({e.bangumi_id: e for e in reversed(entries)}.values())[::-1]  # first place wins on a repeat
-    await session.execute(insert(BangumiSeason).values(year=year, month=month).on_conflict_do_nothing())
-    season = await session.scalar(select(BangumiSeason).where(BangumiSeason.year == year, BangumiSeason.month == month))
-    if shows:
-        rows = [{"id": e.bangumi_id, "name_zh": e.name_zh, "name_ja": e.name_ja, "air_weekday": e.weekday,
-                 "premiere_date": _date(e.premiere), "score": e.score, "cover_path": e.cover_path} for e in shows]
-        stmt = insert(BangumiSubject).values(rows)
-        await session.execute(stmt.on_conflict_do_update(index_elements=[BangumiSubject.id], set_={
-            **{c: stmt.excluded[c] for c in ("name_zh", "name_ja", "air_weekday", "premiere_date", "score", "cover_path")},
-            "updated_time": func.now()}))
-        links = insert(BangumiSeasonSubject).values([
-            {"bangumi_season_id": season.id, "bangumi_subject_id": e.bangumi_id, "position": n} for n, e in enumerate(shows, 1)])
-        await session.execute(links.on_conflict_do_update(
-            index_elements=[BangumiSeasonSubject.bangumi_season_id, BangumiSeasonSubject.bangumi_subject_id],
-            set_={"position": links.excluded.position, "updated_time": func.now()}))
-    await session.execute(delete(BangumiSeasonSubject).where(
-        BangumiSeasonSubject.bangumi_season_id == season.id,
-        BangumiSeasonSubject.bangumi_subject_id.not_in([e.bangumi_id for e in shows])))
-    season.updated_time = func.now()
-    await session.commit()
-    await session.refresh(season)
-    return season
+async def shows_for(session: AsyncSession, key: str) -> list[schedule.Show]:
+    """The season's mixed list. bgm.tv's own list missing or old: the list is synced first, stopping at the first site
+    that answers or whose saved list is fresh. 502 only when no site answers and none has the season saved."""
+    if not await schedule.fresh(session, "bgm_tv", key):
+        try:
+            await schedule.sync_season(session, key)
+        except bangumi.BangumiError:
+            pass
+    shows = await schedule.wall(session, key)
+    if shows is None:
+        raise ApiError("schedule_unreachable", 502)
+    return shows
 
 
 @router.get("/seasons")
@@ -104,7 +67,7 @@ async def list_schedule_seasons():
 async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_session)):
     if not SEASON_KEY.fullmatch(key):
         raise ApiError("not_found", 404)
-    entries = await entries_for(session, key)
+    entries = await shows_for(session, key)
     animes = (await session.scalars(select(Anime))).all()
     seasons = (await session.scalars(select(AnimeSeason))).all()
     by_bangumi = {s.bangumi_subject_id: s for s in seasons if s.bangumi_subject_id}
@@ -145,7 +108,7 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
                       "downloading": s["downloading"], "attention": s["attention"], "newThisWeek": new}
         rows.append({"bangumiId": e.bangumi_id, "animeId": status.get("animeId"), "nameZh": e.name_zh, "nameJa": e.name_ja,
                      "weekday": e.weekday, "time": None, "premiere": e.premiere, "tags": [], "total": None,
-                     "hue": hue_of(e.bangumi_id), "posterUrl": images.cover_src(e.cover_path), "score": e.score, "status": status})
+                     "hue": hue_of(e.bangumi_id), "posterUrl": e.poster_url, "score": e.score, "status": status})
     season_meta = next((s for s in bangumi.season_index(today) if s["key"] == key), None)
     if season_meta is None:
         y, m = (int(p) for p in key.split("-"))
@@ -154,12 +117,18 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
             "counts": {"total": len(rows), "tracked": sum(1 for r in rows if r["status"]["tracked"])}}
 
 
+@router.post("/{key}/sync")
+async def sync_schedule(key: str, body: SyncIn, session: AsyncSession = Depends(get_session)):
+    if not SEASON_KEY.fullmatch(key):
+        raise ApiError("not_found", 404)
+    return await sync(session, key, body.site)
+
+
 @router.post("/entries/{bangumi_id}/match")
 async def match_schedule_entry(bangumi_id: int, session: AsyncSession = Depends(get_session)):
-    subject = await session.get(BangumiSubject, bangumi_id)
-    if subject is None:
+    entry = await schedule.show(session, bangumi_id)
+    if entry is None:
         raise ApiError("not_found", 404)
-    entry = _wall_entry(subject)
     wanted = max(season_number_of(entry.name_zh), season_number_of(entry.name_ja))
     try:
         results = []
@@ -185,5 +154,5 @@ async def match_schedule_entry(bangumi_id: int, session: AsyncSession = Depends(
         c["confidence"] = "high" if close and same_name else "medium" if close or same_name else "low"
     candidates.sort(key=lambda c: {"high": 0, "medium": 1, "low": 2}[c["confidence"]])
     return {"entry": {"bangumiId": entry.bangumi_id, "nameZh": entry.name_zh, "nameJa": entry.name_ja, "weekday": entry.weekday,
-                      "premiere": entry.premiere, "hue": hue_of(entry.bangumi_id), "posterUrl": images.cover_src(entry.cover_path), "tags": []},
+                      "premiere": entry.premiere, "hue": hue_of(entry.bangumi_id), "posterUrl": entry.poster_url, "tags": []},
             "candidates": candidates}
