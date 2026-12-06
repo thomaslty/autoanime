@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, CalendarDays, Check, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
-  Package, Pencil, Plus, RefreshCw, RotateCcw, Rss, Save, Trash2, Zap,
+  Package, PackagePlus, Pencil, Plus, RefreshCw, RotateCcw, Rss, Save, Trash2, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -29,6 +29,7 @@ import { ConfirmDialog, OverrideDialog, ReleasesDialog, SOURCE_ICON } from "@/co
 import { ReleaseFinder } from "@/components/anime/ReleaseFinder"
 import { MediaLine } from "@/components/anime/MediaLine"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
+import { BackfillDialog } from "@/components/anime/BackfillDialog"
 import { formatAgo, formatBytes, formatDate, formatMonthDay, formatRate, pad2 } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -39,6 +40,9 @@ export function AnimeDetailPage() {
   const [params, setParams] = useSearchParams()
   const { data: anime, error, loading, reload, setData } = useApi(() => getAnime(id), [id])
   const [renaming, setRenaming] = useState(false)
+  const [backfilling, setBackfilling] = useState(false)
+  // the show and season the window opened on: live torrent events remake `anime` every second, which would restart it
+  const [backfill, setBackfill] = useState(null)
 
   const seasonNo = Number(params.get("season")) || anime?.seasons[anime.seasons.length - 1]?.number
   const season = anime?.seasons.find((s) => s.number === seasonNo)
@@ -111,11 +115,11 @@ export function AnimeDetailPage() {
         </div>
       </div>
 
-      <div className="px-6 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-4">
         <Tabs value={String(seasonNo)} onValueChange={(v) => setParams({ season: v }, { replace: true })}>
           <TabsList>
             {anime.seasons.map((s) => (
-              <TabsTrigger key={s.id} value={String(s.number)} className="gap-1.5">
+              <TabsTrigger key={s.id} value={String(s.number)} className="gap-1.5" data-testid={`season-tab-${s.number}`}>
                 {t("common.seasonN", { n: s.number })}
                 {s.summary.attention ? <AlertTriangle className="size-3.5 text-amber-600" /> : null}
                 <span className="text-xs tabular-nums text-muted-foreground">{s.summary.owned}/{s.summary.total}</span>
@@ -123,6 +127,12 @@ export function AnimeDetailPage() {
             ))}
           </TabsList>
         </Tabs>
+        {season ? (
+          <Button size="sm" variant="outline" onClick={() => { setBackfill({ show: anime, season }); setBackfilling(true) }} data-testid="backfill-season">
+            <PackagePlus />
+            {t("backfill.season", { n: season.number })}
+          </Button>
+        ) : null}
       </div>
 
       {season ? (
@@ -146,6 +156,7 @@ export function AnimeDetailPage() {
           toast({ variant: "success", title: t("anime.renamed") })
         }}
       />
+      <BackfillDialog show={backfill?.show} season={backfill?.season} open={backfilling} onOpenChange={setBackfilling} />
     </div>
   )
 }

@@ -330,6 +330,18 @@ async def find_releases(body: FindIn, session: AsyncSession = Depends(get_sessio
         raise ApiError("tmdb_unreachable", 502)
 
 
+@router.post("/seasons/{season_id}/find-collections")
+async def find_collections(season_id: int, session: AsyncSession = Depends(get_session)):
+    """Backfill's search for one season; its steps go out as `backfill.step` events while it runs."""
+    season = await _season(session, season_id)
+    anime = await session.get(Anime, season.anime_id)
+    try:
+        return await finder.find_collections(session, anime, season,
+                                             lambda steps: hub.publish("backfill.step", {"seasonId": season_id, "steps": steps}))
+    except dmhy.FeedError:
+        raise ApiError("dmhy_unreachable", 502)
+
+
 class PreviewIn(BaseModel):
     filter: str
     offset: int = 0

@@ -16,6 +16,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 
 ## Collections
 - An episode a collection brings is linked only through `collection_file.anime_episode_id` (`anime_episode.anime_season_release_id` is UNIQUE and stays NULL): read its release with `pipeline.release_id_of` and its file with `collections.file_of_episode`, and unlink it when it gets another release, like `_replace_release` in `backend/app/api/library.py` — seen 4, code, 2026-12-01
+- A Backfill carries the season you opened it on (`season_number`, decided by `you`) and nothing moves it later, not the title and not the read step's AI, like `collections.add` — seen 1, human, 2026-12-06
 
 ## Subtitles
 - Traditional or Simplified is judged on the lines that start in the middle half of the episode (`media.language_of_lines`, 25–75 % of its length), never on its start: a lazy group sings the opening in Simplified and subtitles the episode in Traditional; a collection's Read downloads the start and 16 MB from the middle of each file for this (`collections.read_plan`), like `checks.traditional` and `pipeline._tracks` — seen 1, human, 2026-12-01
@@ -41,6 +42,9 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 
 ## Errors
 - An error code stored on a row (episode, torrent, link) gets an `error_reason` row in `backend/app/seed.sql` with English and 繁體 labels, and every code the API sends gets `errors.<code>` in both languages in `frontend/src/i18n/messages.js`, like `library_unreachable`, `media_unreadable` and `schedule_unreachable` — seen 5, code, 2026-12-06
+
+## AI
+- Every AI step has a way without the AI: code reads it first, the AI gets only what code can't place (in one call), and with the AI off or silent those wait for you as You decide or are left out with their reason, like `finder.find_collections` with `llm.pack_seasons`, and `finder.find_releases` with `llm.same_show` — seen 2, human, 2026-12-06
 
 ## Testing
 - An outside app a test talks to is a real HTTP server on 127.0.0.1 (`ThreadingHTTPServer`) that records the calls it got and can answer an error, never a mock of httpx; one that several test files use sits in `backend/tests/<app>_server.py`, like `jellyfin_server.py`, and `zhconvert_server.py`, `llm_server.py`, `schedule_sites_server.py` (four sites from real saved pages), and `Site` in `test_logs.py` — seen 8, code, 2026-12-06

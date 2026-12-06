@@ -128,6 +128,50 @@ def _confidence(v) -> float:
 
 
 @dataclass
+class PackSeason:
+    season: int | None     # None: not one whole season of this show
+    confidence: float
+    reason: str
+
+
+PACKS_PROMPT = """You read whole-season release titles from dmhy for an anime downloader.
+Show: {show}
+Its seasons (number: episodes, first aired): {seasons}
+We look for season {target}. Code could not tell which season these titles hold:
+{titles}
+For each title, say which season it holds: one season number, or null when it is not one whole season of this show.
+Groups often number a later season on from the earlier ones (season 2 as 25-48), and a pack posted before a season began cannot hold it.
+Reply with JSON only:
+{{"titles": [{{"n": 1, "season": 2 or null, "confidence": 0.0 to 1.0, "reason": "one sentence in Traditional Chinese (Taiwan)"}}]}}"""
+
+
+async def pack_seasons(*, show: str, seasons: list[tuple[int, int, str | None]], target: int,
+                       titles: list[tuple[str, str]]) -> dict[int, PackSeason] | None:
+    """Which season each title (with its posted date) holds, by its index in `titles`. None when the AI is not set up or
+    does not answer: code's reading stands, and what it can't place waits for you."""
+    lines = "\n".join(f"{i}. {t} (posted {d})" for i, (t, d) in enumerate(titles, 1))
+    data = await _ask(PACKS_PROMPT.format(show=show, target=target, titles=lines,
+                                          seasons="; ".join(f"{n}: {c} episodes, {d or 'unknown'}" for n, c, d in seasons)),
+                      what="pack seasons")
+    if data is None or not isinstance(data.get("titles"), list):
+        return None
+    out = {}
+    for row in data["titles"]:
+        if not isinstance(row, dict):
+            continue
+        try:
+            n = int(row.get("n"))
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= n <= len(titles):
+            continue
+        s = row.get("season")
+        season = int(s) if isinstance(s, (int, float)) and not isinstance(s, bool) else int(s) if isinstance(s, str) and s.isdigit() else None
+        out[n - 1] = PackSeason(season=season, confidence=_confidence(row.get("confidence")), reason=str(row.get("reason") or ""))
+    return out
+
+
+@dataclass
 class FrameVerdict:
     seen: bool
     traditional: bool

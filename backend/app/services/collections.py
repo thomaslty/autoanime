@@ -1,6 +1,6 @@
 """Backfill: a finished season from one dmhy link, magnet, .torrent or a pack an RSS link found.
 
-  add      the link → its title, hash and file list; the show (a TMDB or Bangumi id, or the pack's season) and season;
+  add      the link → its title, hash and file list, for the season you opened Backfill on (or the pack's season);
            an `anime_season_release` (source collection) and a `collection` row, reading
   read     the `read_collection` job: peers (the metadata) → probe (the start and 16 MB from the middle of every episode
            file, subtitle archives whole) → ai (which files are episodes, the season) → each file's subtitle options and
@@ -33,7 +33,7 @@ from app.models import (
     CollectionFileSubtitle,
     Torrent,
 )
-from app.services import catalog, dmhy, llm, media, names, schedule, subgroups, titles, tmdb, tvdb
+from app.services import dmhy, llm, media, names, subgroups, titles, tvdb
 from app.services.engine import AddRequest, engine
 
 log = logging.getLogger("app.collection")
@@ -171,50 +171,6 @@ async def source_of(url: str | None, torrent_file: bytes | None) -> Source:
     raise CollectionError("invalid_collection_link")
 
 
-async def _series(tvdb_id: int | None) -> tvdb.TvdbSeries | None:
-    if not tvdb_id:
-        return None
-    try:
-        return await tvdb.series(tvdb_id)
-    except tvdb.TvdbError:
-        raise CollectionError("tvdb_unreachable", 502)
-
-
-async def _show(session: AsyncSession, tmdb_id: int | None, bangumi_id: int | None) -> tuple[Anime, tvdb.TvdbSeries | None]:
-    """The show to backfill: tracked already, or added now (like Track, in manual mode)."""
-    if tmdb_id is None and bangumi_id is not None:
-        season = await session.scalar(select(AnimeSeason).where(AnimeSeason.bangumi_subject_id == bangumi_id))
-        if season is not None:
-            tmdb_id = (await session.get(Anime, season.anime_id)).tmdb_id
-        else:
-            subject = await schedule.show(session, bangumi_id)
-            for query in ([subject.name_ja, subject.name_zh] if subject else []):
-                try:
-                    hits = await tmdb.search(query) if query else []
-                except tmdb.TmdbError:
-                    raise CollectionError("tmdb_unreachable", 502)
-                if hits:
-                    tmdb_id = hits[0].tmdb_id
-                    break
-    if tmdb_id is None:
-        raise CollectionError("collection_unreadable")
-    anime = await session.scalar(select(Anime).where(Anime.tmdb_id == tmdb_id))
-    if anime is not None:
-        return anime, await _series(anime.tvdb_id)
-    try:
-        show = await tmdb.details(tmdb_id)
-    except tmdb.TmdbError:
-        raise CollectionError("tmdb_unreachable", 502)
-    series = await _series(show.tvdb_id)
-    anime = await catalog.ensure_anime(
-        session, tmdb_id=show.tmdb_id, tvdb_id=show.tvdb_id, name_zh=show.name_zh, name_original=show.name_original,
-        name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
-        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "ended",
-        other_names=(series.aliases if series else []) + show.alt_titles)
-    await catalog.refresh_anime(session, anime, show, series)
-    return anime, series
-
-
 async def show_names(session: AsyncSession, anime: Anime) -> list[str]:
     aliases = (await session.scalars(select(AnimeAlias.name).where(AnimeAlias.anime_id == anime.id))).all()
     return [n for n in [anime.name_zh, anime.name_original, anime.name_en, *aliases] if n]
@@ -229,59 +185,39 @@ def names_in(title: str, show: list[str]) -> bool:
     return False
 
 
-def season_fit(title: str, top_episode: int | None, counts: dict[int, int]) -> tuple[int, float, str | None]:
-    """(season, confidence, note): the title's season marker, else the latest season with that many episodes."""
-    marker = titles.season_of(title) or titles.parse(title).season
-    if marker and (not counts or marker in counts):
-        return marker, 0.95, None
-    rng = titles.parse(title).episode_range
-    top = (rng[1] if rng else None) or top_episode or 1
-    fits = sorted(n for n, c in counts.items() if n > 0 and c >= top)
-    if not fits:
-        return (max(counts) if counts else 1), 0.5, f"no season has {top} episodes"
-    return fits[-1], 0.9 if len(fits) == 1 else 0.6, None
-
-
-async def _season(session: AsyncSession, anime: Anime, number: int, series: tvdb.TvdbSeries | None,
-                   bangumi_id: int | None = None) -> AnimeSeason:
-    season = await session.scalar(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id, AnimeSeason.season_number == number))
-    if season is None:
-        season = await catalog.ensure_season(session, anime, number, series.season(number) if series else [], mode="manual",
-                                             bangumi_id=bangumi_id)
-    return season
-
-
 async def add(session: AsyncSession, *, url: str | None = None, release_id: int | None = None, torrent_file: bytes | None = None,
-              tmdb_id: int | None = None, bangumi_id: int | None = None) -> Collection:
-    """The Backfill dialog's Read. Raises CollectionError with the code the dialog shows."""
+              tmdb_id: int | None = None, season_number: int | None = None, replace_existing: bool = False) -> Collection:
+    """The Backfill window's Read, for the season you opened it on. Raises CollectionError with the code the window shows."""
     if release_id is not None:
         release = await session.get(AnimeSeasonRelease, release_id)
         if release is None:
             raise CollectionError("not_found", 404)
         src = Source(title=release.title, info_hash=release.info_hash, magnet=release.magnet_uri, torrent_file=release.torrent_file)
+        season = await session.get(AnimeSeason, release.anime_season_id)
+        maker = "code"
     else:
+        if season_number is None:
+            raise CollectionError("season_required")
+        anime = await session.scalar(select(Anime).where(Anime.tmdb_id == tmdb_id)) if tmdb_id is not None else None
+        season = await session.scalar(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id, AnimeSeason.season_number == season_number)) \
+            if anime is not None else None
+        if season is None:
+            raise CollectionError("not_found", 404)
         src = await source_of(url, torrent_file)
         release = None
+        maker = "you"
     existing = await session.scalar(select(Collection).join(AnimeSeasonRelease, Collection.anime_season_release_id == AnimeSeasonRelease.id)
                                     .where(AnimeSeasonRelease.info_hash == src.info_hash))
     if existing is not None:
         raise CollectionError("collection_exists", 409, id=existing.id)
-    if release is not None:
-        season = await session.get(AnimeSeason, release.anime_season_id)
-        maker, confidence, note = "code", 1.0, None
-    else:
-        anime, series = await _show(session, tmdb_id, bangumi_id)
+    if release is None:
+        anime = await session.get(Anime, season.anime_id)
         show = await show_names(session, anime)
         if not names_in(src.title, show) and await llm.ai_on(session):
-            verdict = await llm.same_show(name_zh=anime.name_zh, name_ja=anime.name_original, name_en=anime.name_en, season=1,
+            verdict = await llm.same_show(name_zh=anime.name_zh, name_ja=anime.name_original, name_en=anime.name_en, season=season.season_number,
                                           premiere=None, aliases=show[3:], sample_titles=[src.title])
             if verdict is not None and not verdict.same and verdict.confidence >= 0.7:
                 raise CollectionError("collection_other_show", name=anime.name_zh)
-        counts = {n: len(series.season(n)) for n in series.season_numbers} if series else {}
-        top = max((episode_number_of(p) or 0 for p, _ in (src.files or []) if role_of(p, 0) == "episode"), default=0) or None
-        number, confidence, note = season_fit(src.title, top, counts)
-        maker = "code"
-        season = await _season(session, anime, number, series, bangumi_id)
         release = await session.scalar(select(AnimeSeasonRelease).where(
             AnimeSeasonRelease.anime_season_id == season.id, AnimeSeasonRelease.info_hash == src.info_hash))
         if release is None:
@@ -293,11 +229,12 @@ async def add(session: AsyncSession, *, url: str | None = None, release_id: int 
             session.add(release)
             await session.flush()
     c = Collection(anime_season_release_id=release.id, dmhy_page_url=src.page_url, collection_state_code="reading",
-                   collection_step_code="peers", season_decision_maker_code=maker, season_confidence=_dec(confidence),
-                   season_note=note)
+                   collection_step_code="peers", season_decision_maker_code=maker, season_confidence=_dec(1.0),
+                   replace_existing=replace_existing)
     session.add(c)
     await session.flush()
-    log.info("collection %s: added %s (season %s)", c.id, src.title, season.season_number)
+    log.info("collection %s: added %s (season %s, %s)", c.id, src.title, season.season_number,
+             "replaces episodes you have" if replace_existing else "skips episodes you have")
     return c
 
 
@@ -512,14 +449,6 @@ async def _decide(session: AsyncSession, c: Collection, found: dict) -> None:
                 f.episode_number = number
                 f.episode_decision_maker_code, f.episode_confidence = ("llm", _dec(verdict.folders_confidence)) if number else (None, None)
                 f.collection_file_state_code = "planned" if number else "skipped"
-            if verdict.season and verdict.season != season.season_number and verdict.season_confidence >= 0.7 and series \
-                    and verdict.season in series.season_numbers:
-                moved = await _season(session, anime, verdict.season, series)
-                release.anime_season_id = moved.id
-                c.season_decision_maker_code, c.season_confidence, c.season_note = "llm", _dec(verdict.season_confidence), verdict.season_note or None
-            elif verdict.season == season.season_number:
-                c.season_decision_maker_code, c.season_confidence = "llm", _dec(max(verdict.season_confidence, float(c.season_confidence)))
-                c.season_note = verdict.season_note or c.season_note
     if c.folders_decision_maker_code is None:
         c.folders_decision_maker_code, c.folders_confidence = "code", _dec(0.9 if all(f.episode_number for f in files
                                                                                   if f.collection_file_role_code == "episode") else 0.5)

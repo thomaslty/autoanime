@@ -6,12 +6,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 
 
-def rss(items: list[tuple[str, str]]) -> str:
-    body = "".join(
-        f"<item><title><![CDATA[{title}]]></title><link>http://share.dmhy.org/topics/view/1.html</link>"
-        f"<pubDate>{format_datetime(datetime.now(timezone.utc))}</pubDate><description><![CDATA[]]></description>"
-        f'<enclosure url="{escape(magnet)}" length="1" type="application/x-bittorrent"/><author>test</author></item>'
-        for title, magnet in items)
+def rss(items: list[tuple]) -> str:
+    """Each item: (title, magnet), optionally followed by its published datetime and its dmhy category, like 季度全集."""
+    def one(title, magnet, published=None, category=None):
+        cat = f"<category><![CDATA[{category}]]></category>" if category else ""
+        return (f"<item><title><![CDATA[{title}]]></title><link>http://share.dmhy.org/topics/view/1.html</link>"
+                f"<pubDate>{format_datetime(published or datetime.now(timezone.utc))}</pubDate><description><![CDATA[]]></description>"
+                f'<enclosure url="{escape(magnet)}" length="1" type="application/x-bittorrent"/><author>test</author>{cat}</item>')
+    body = "".join(one(*item) for item in items)
     return f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>t</title>{body}</channel></rss>'
 
 

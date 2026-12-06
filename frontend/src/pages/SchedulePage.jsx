@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, PackagePlus, Plus, Search, Sparkles } from "lucide-react"
+import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, Plus, Search, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -10,7 +10,6 @@ import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { ErrorState, GridSkeleton, PageHeader, PosterArt, TvdbAttribution, WeekdayBadge } from "@/components/common"
 import { TrackDialog } from "@/components/anime/TrackDialog"
-import { BackfillDialog } from "@/components/anime/BackfillDialog"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
 import { airSlot, formatMonthDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -27,7 +26,6 @@ export function SchedulePage() {
   const [query, setQuery] = useState("")
   const [lateNight, setLateNight] = useState(null)
   const [tracking, setTracking] = useState(null)
-  const [backfilling, setBackfilling] = useState(null)
 
   const seasons = useApi(listScheduleSeasons, [])
   const settings = useApi(getSettings, [])
@@ -192,7 +190,6 @@ export function SchedulePage() {
                       key={e.bangumiId}
                       entry={e}
                       onOpen={() => openEntry(e)}
-                      onBackfill={() => setBackfilling({ bangumiId: e.bangumiId, nameZh: e.nameZh, nameOriginal: e.nameJa, hue: e.hue, posterUrl: e.posterUrl })}
                       language={language}
                       upcoming={season?.upcoming}
                     />
@@ -214,17 +211,15 @@ export function SchedulePage() {
           wall.reload({ quiet: true })
         }}
       />
-      <BackfillDialog show={backfilling} open={!!backfilling} onOpenChange={(o) => !o && setBackfilling(null)} />
     </div>
   )
 }
 
-function WallTile({ entry, onOpen, onBackfill, language, upcoming }) {
+function WallTile({ entry, onOpen, language, upcoming }) {
   const { t, title } = useT()
   const s = entry.status
   const attention = s.attention
   return (
-    // A div, not a button: an untracked tile holds its own Backfill button.
     <div
       role="button"
       tabIndex={0}
@@ -294,20 +289,6 @@ function WallTile({ entry, onOpen, onBackfill, language, upcoming }) {
               <Plus className="size-4" />
               {upcoming ? t("wall.preTrack") : t("wall.track")}
             </span>
-            {!upcoming ? (
-              <button
-                type="button"
-                onClick={(ev) => {
-                  ev.stopPropagation()
-                  onBackfill()
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-black/55 px-3.5 py-1.5 text-sm font-semibold text-white shadow-lg ring-1 ring-white/70 backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:ring-2"
-                data-testid={`backfill-${entry.bangumiId}`}
-              >
-                <PackagePlus className="size-4" />
-                {t("backfill.button")}
-              </button>
-            ) : null}
           </div>
         ) : null}
       </PosterArt>
