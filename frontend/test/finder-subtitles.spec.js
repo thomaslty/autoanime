@@ -53,7 +53,7 @@ test("a release that names no track inside the file tracks the season with the T
   await page.goto("/search?q=" + encodeURIComponent("黑色五葉草"))
   await page.getByTestId("tmdb-search").press("Enter")
   const result = page.getByTestId("result-73223")
-  await result.getByRole("button", { name: /^(Track|Add season)/ }).click()
+  await result.getByRole("button", { name: /^Track/ }).click()   // "Track", or "Track another season" once a season is in the library
   const dialog = page.getByTestId("track-dialog")
   await dialog.getByRole("combobox").filter({ hasText: /Season \d/ }).first().click()
   await page.getByRole("option", { name: /^Season 2\b/ }).first().click()
