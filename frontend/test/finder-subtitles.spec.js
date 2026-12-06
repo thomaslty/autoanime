@@ -7,12 +7,13 @@ const SIMPLIFIED = "Burn in the Simplified track → 繁化姬"
 const KEEP = "Keep as downloaded (no burn-in)"
 const LABEL = { "track:zh-Hant": TRADITIONAL, "track:zh-Hans": SIMPLIFIED, keep: KEEP }
 
-/** A show with one season whose release titles name no subtitle track, and an episode in it that is not skipped. */
+/** A show with one tracked season whose release titles name no subtitle track, and an episode in it that is not skipped. */
 async function findShow(request) {
   const { items } = await (await request.get("/api/anime")).json()
   for (const item of items) {
     const show = await (await request.get(`/api/anime/${item.id}`)).json()
-    const season = show.seasons.length === 1 ? show.seasons[0] : null
+    const tracked = show.seasons.filter((s) => s.tracked)
+    const season = tracked.length === 1 ? tracked[0] : null
     const ep = season?.subtitleLanguages.length === 0 && season.episodes.find((e) => !["skipped", "removed"].includes(e.state))
     if (ep) return { show, season, ep }
   }
@@ -37,7 +38,7 @@ test("a season nothing is known about shows its pick and offers every kind", asy
 })
 
 test("a release that names no track inside the file tracks the season with the Traditional burn-in, not Keep", async ({ page }) => {
-  test.setTimeout(120000)
+  test.setTimeout(180000)
   // every group found reads as burned in, like ANi's [CHT]; the Track box shows no Subtitles box for it
   await page.route("**/api/seasons/find-releases", async (route) => {
     const body = await (await route.fetch()).json()
@@ -50,14 +51,13 @@ test("a release that names no track inside the file tracks the season with the T
     sent = route.request().postDataJSON()
     await route.fulfill({ status: 500, json: { code: "unknown", detail: {} } })
   })
-  await page.goto("/search?q=" + encodeURIComponent("黑色五葉草"))
+  await page.goto("/search?q=" + encodeURIComponent("野生的大魔王出現了"))
   await page.getByTestId("tmdb-search").press("Enter")
-  const result = page.getByTestId("result-73223")
-  await result.getByRole("button", { name: /^Track/ }).click()   // "Track", or "Track another season" once a season is in the library
-  const dialog = page.getByTestId("track-dialog")
-  await dialog.getByRole("combobox").filter({ hasText: /Season \d/ }).first().click()
-  await page.getByRole("option", { name: /^Season 2\b/ }).first().click()
-  await page.getByTestId("track-next").click()
+  await page.locator('[data-testid^="result-"]').first().click()   // the result adds the show and opens its page
+  const untracked = page.locator('[data-testid^="season-tab-"]', { hasText: "Untracked" }).first()
+  await expect(untracked).toBeVisible({ timeout: 60000 })
+  await untracked.click()
+  await page.getByTestId("track-season").click()
   await expect(page.locator('[data-testid^="candidate-c-"]').first()).toBeVisible({ timeout: 90000 })
   await expect(page.getByTestId("subtitle-pick")).toHaveCount(0)
   await page.getByTestId("track-next").click()
