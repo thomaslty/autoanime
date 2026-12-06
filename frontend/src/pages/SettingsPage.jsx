@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import {
-  AlertTriangle, ArrowDown, ArrowUp, Bot, Check, CheckCircle2, Cpu, Database, FlaskConical, Folder, Globe, Languages, ListOrdered, Loader2,
+  AlertTriangle, ArrowDown, ArrowUp, Bot, CalendarDays, Check, CheckCircle2, Cpu, Database, FlaskConical, Folder, Globe, Languages, ListOrdered, Loader2,
   Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, Tv, WandSparkles, XCircle, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -16,7 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   checkPath, deleteSubgroup, dropLegacyTables, getJellyfinLibraries, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups,
-  retryMigration, saveSubgroup, testJellyfin, testLlm, testMediaTools, testSubgroupPattern, testTmdbKey, updateSettings,
+  retryMigration, saveSubgroup, testJellyfin, testLlm, testMediaTools, testScheduleSource, testSubgroupPattern, testTmdbKey, updateSettings,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
@@ -36,6 +36,7 @@ const SECTIONS = [
   { id: "media", icon: WandSparkles },
   { id: "jellyfin", icon: Tv },
   { id: "metadata", icon: Globe },
+  { id: "schedule", icon: CalendarDays },
   { id: "migration", icon: Database },
 ]
 
@@ -82,6 +83,7 @@ export function SettingsPage() {
             <MediaCard settings={settings} />
             <JellyfinCard settings={settings} onSave={save} />
             <MetadataCard settings={settings} />
+            <ScheduleSourcesCard />
             <MigrationCard />
           </div>
         </div>
@@ -733,6 +735,49 @@ function MetadataCard({ settings }) {
         <Mono>{settings.metadata.bangumiUserAgent}</Mono>
       </Row>
       <p className="text-[11px] text-muted-foreground">{t("wall.attribution")} <TvdbAttribution /></p>
+    </Section>
+  )
+}
+
+/* ---------------- Schedule sources ---------------- */
+
+// The Schedule's sites, in the order a sync tries them, and the host each one reads.
+const SCHEDULE_HOSTS = { bgm_tv: "api.bgm.tv", bangumi_data: "cdn.jsdelivr.net", acgsecrets: "acgsecrets.hk", syoboi: "cal.syoboi.jp" }
+
+function ScheduleSourcesCard() {
+  const { t } = useT()
+  const [state, setState] = useState({})
+  const test = async (site) => {
+    setState((s) => ({ ...s, [site]: "loading" }))
+    try {
+      const r = await testScheduleSource(site)
+      setState((s) => ({ ...s, [site]: { ok: true, ms: r.latencyMs, count: r.count } }))
+    } catch (e) {
+      setState((s) => ({ ...s, [site]: { ok: false, code: e.code } }))
+    }
+  }
+  return (
+    <Section id="schedule" icon={CalendarDays} title={t("settings.section.schedule")} description={t("schedule.sourcesDesc")}>
+      {Object.entries(SCHEDULE_HOSTS).map(([site, host], i) => {
+        const s = state[site]
+        return (
+          <div key={site} className="space-y-1.5" data-testid={`schedule-source-${site}`}>
+            <Row label={`${i + 1}. ${t(`schedule.site.${site}`)}`} hint={host}>
+              <Button variant="outline" onClick={() => test(site)} disabled={s === "loading"}>
+                {s === "loading" ? <Loader2 className="animate-spin" /> : <FlaskConical />}
+                {t("common.test")}
+              </Button>
+            </Row>
+            {s && s !== "loading" ? (
+              s.ok ? (
+                <p className="flex items-center gap-1.5 text-xs text-emerald-700"><CheckCircle2 className="size-3.5" />{t(`schedule.testOk.${site}`, { count: s.count, ms: s.ms })}</p>
+              ) : (
+                <p className="flex items-center gap-1.5 text-xs text-red-600"><XCircle className="size-3.5" />{t(`errors.${s.code || "unknown"}`)}</p>
+              )
+            ) : null}
+          </div>
+        )
+      })}
     </Section>
   )
 }
