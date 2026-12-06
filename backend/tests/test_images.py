@@ -12,6 +12,7 @@ from app.main import create_app
 from app.services import images
 
 COVER = "cover/l/52/fe/418229_gcFij.jpg"
+ACG = "img/af/af4edb783166c7ce696d987c718a56f9/f85c1898534579aba21d79c67497d4c15a189bc6125d00ec0b936ad59735b84d.jpg"
 POSTER = "w342/o9H7ilP8QoNBTxTOF7ojWbbqbQl.jpg"
 
 
@@ -134,3 +135,11 @@ def test_a_card_sends_the_app_address_and_keeps_the_tmdb_url_in_the_database():
     a = Anime(id=1, tmdb_id=283692, name_zh="x", name_original="x", poster_url=f"https://image.tmdb.org/t/p/{POSTER}")
     assert anime_fields(a)["posterUrl"] == f"/api/images/tmdb/{POSTER}"
     assert a.poster_url == f"https://image.tmdb.org/t/p/{POSTER}"
+
+
+def test_an_acgsecrets_cover_path_is_allowed_and_anything_else_is_not(data):
+    assert images.acgsecrets_cover_src(ACG) == f"/api/images/acgsecrets/{ACG}"
+    assert images.local_path("acgsecrets", ACG) == data / "images" / "acgsecrets" / ACG.replace(".jpg", ".webp")
+    assert images.acgsecrets_cover_src("img/../../etc/passwd.jpg") is None
+    assert images.acgsecrets_cover_src(None) is None
+    assert images.local_path("acgsecrets", COVER) is None

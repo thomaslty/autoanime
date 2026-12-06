@@ -2,6 +2,7 @@
 
   /api/images/bangumi/cover/l/52/fe/418229_gcFij.jpg ← https://lain.bgm.tv/r/400/pic/cover/l/52/fe/418229_gcFij.jpg
   /api/images/tmdb/w342/o9H7ilP8QoNBTxTOF7ojWbbqbQl.jpg ← https://image.tmdb.org/t/p/w342/o9H7ilP8QoNBTxTOF7ojWbbqbQl.jpg
+  /api/images/acgsecrets/img/af/af4edb78…/f85c18…b84d.jpg ← https://static.acgsecrets.hk/img/af/af4edb78…/f85c18…b84d.jpg
 
 A new poster is a new file name on both sites, so a saved file never goes out of date.
 """
@@ -27,6 +28,7 @@ TMDB = "https://image.tmdb.org/t/p/"
 SITES: dict[str, tuple[re.Pattern, str]] = {
     "bangumi": (re.compile(r"cover/l/[0-9a-f]{2}/[0-9a-f]{2}/\d+_[A-Za-z0-9]+\.(?:jpg|jpeg|png|gif)"), "https://lain.bgm.tv/r/400/pic/"),
     "tmdb": (re.compile(r"w342/[A-Za-z0-9]+\.(?:jpg|png)"), TMDB),
+    "acgsecrets": (re.compile(r"img/[0-9a-f]{2}/[0-9a-f]{32}/[0-9a-f]{64}\.(?:jpg|jpeg|png|webp|gif)"), "https://static.acgsecrets.hk/"),
 }
 
 
@@ -48,6 +50,13 @@ def cover_src(cover_path: str | None) -> str | None:
     if not cover_path or local_path("bangumi", cover_path) is None:
         return None
     return f"/api/images/bangumi/{cover_path}"
+
+
+def acgsecrets_cover_src(cover_path: str | None) -> str | None:
+    """An acgsecrets cover (the Schedule's fallback when bgm.tv has none) as the app's own address."""
+    if not cover_path or local_path("acgsecrets", cover_path) is None:
+        return None
+    return f"/api/images/acgsecrets/{cover_path}"
 
 
 async def fetch(site: str, path: str) -> Path | None:
