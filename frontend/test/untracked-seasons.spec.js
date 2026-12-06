@@ -40,6 +40,7 @@ test("a Schedule tile nobody added goes through Add show, then its page, then Tr
   await expect(page).toHaveURL(/\/anime\/\d+\?season=1/)
   await expect(page.getByTestId("season-tab-1")).toContainText("Untracked")
   await expect(page.getByTestId("no-season-tracked")).toBeVisible()
+  await expect(page.getByTestId("backfill-season")).toHaveCount(0)
   await shot(page, "05-page-untracked")
 
   await page.getByRole("link", { name: "Schedule", exact: true }).first().click()
@@ -62,6 +63,7 @@ test("a Schedule tile nobody added goes through Add show, then its page, then Tr
   await expect(page.getByTestId("track-dialog")).toBeHidden({ timeout: 60000 })
   await expect(page.getByTestId("untracked-panel")).toBeHidden()
   await expect(page.getByTestId("season-tab-1")).not.toContainText("Untracked")
+  await expect(page.getByTestId("backfill-season")).toContainText("Backfill season 1")
   await shot(page, "10-page-tracked")
 
   await page.getByRole("link", { name: "Schedule", exact: true }).first().click()
