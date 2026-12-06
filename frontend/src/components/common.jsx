@@ -275,10 +275,7 @@ export function FilterText({ value, className }) {
   )
 }
 
-export function StatusDot({ ok, warn, loading }) {
-  if (loading) {
-    return <span className="relative flex size-2.5"><span className="relative inline-flex size-2.5 rounded-full bg-muted-foreground/30" /></span>
-  }
+export function StatusDot({ ok, warn }) {
   return (
     <span className="relative flex size-2.5">
       {!ok ? <span className={cn("absolute inline-flex h-full w-full animate-ping rounded-full opacity-60", warn ? "bg-amber-400" : "bg-red-400")} /> : null}
