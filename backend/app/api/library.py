@@ -31,6 +31,7 @@ from app.models import (
     AnimeSeason,
     AnimeSeasonLink,
     AnimeSeasonRelease,
+    AnimeTvdbSeason,
     CollectionFile,
     Subgroup,
     Torrent,
@@ -54,7 +55,10 @@ async def _cards(session: AsyncSession) -> list[dict]:
     by_anime: dict[int, list] = {}
     for s in seasons:
         by_anime.setdefault(s.anime_id, []).append(data[s.id])
-    return [card_json(a, by_anime.get(a.id, [])) for a in sorted(animes, key=lambda a: -a.id)]
+    tvdb_seasons: dict[int, list[AnimeTvdbSeason]] = {}
+    for t in (await session.scalars(select(AnimeTvdbSeason).order_by(AnimeTvdbSeason.season_number))).all():
+        tvdb_seasons.setdefault(t.anime_id, []).append(t)
+    return [card_json(a, by_anime.get(a.id, []), tvdb_seasons.get(a.id, [])) for a in sorted(animes, key=lambda a: -a.id)]
 
 
 @router.get("/anime")
@@ -112,8 +116,18 @@ async def get_anime(anime_id: int, session: AsyncSession = Depends(get_session))
     for s in seasons:
         j = season_json(data[s.id], offline)
         j["schedule"] = await schedule.show_line(session, a, s, date.fromisoformat(j["premiere"]) if j["premiere"] else None)
-        out.append(j)
-    return {**anime_fields(a), "airing": airing_of(a, list(data.values())), "seasons": out, "libraryOffline": offline}
+        out.append({**j, "tracked": True})
+    # every other season TheTVDB lists, untracked
+    tracked = {s.season_number for s in seasons}
+    tvdb_seasons = (await session.scalars(select(AnimeTvdbSeason).where(AnimeTvdbSeason.anime_id == a.id)
+                                          .order_by(AnimeTvdbSeason.season_number))).all()
+    for t in tvdb_seasons:
+        if t.season_number not in tracked:
+            out.append({"id": None, "animeId": a.id, "number": t.season_number, "tracked": False, "episodeCount": t.episode_count,
+                        "premiere": t.first_air_date.isoformat() if t.first_air_date else None})
+    out.sort(key=lambda s: s["number"])
+    return {**anime_fields(a), "tvdbName": library.series_title(a.library_folder), "airing": airing_of(a, list(data.values()), tvdb_seasons[-1] if tvdb_seasons else None),
+            "seasons": out, "libraryOffline": offline}
 
 
 class ScheduleSyncIn(BaseModel):
@@ -212,7 +226,6 @@ class TrackIn(BaseModel):
     mode: str = "auto"
     offset: int = 0
     backfill: bool = True
-    bangumiId: int | None = None
     link: LinkIn | None = None
 
 
@@ -255,26 +268,60 @@ async def _fetch_now(session: AsyncSession, link: AnimeSeasonLink) -> None:
     link.last_fetched_time = queue.now()
 
 
-@router.post("/anime")
-async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session)):
+async def _show(session: AsyncSession, tmdb_id: int, tvdb_id: int | None = None, name_zh: str | None = None):
+    """The show from TMDB and TheTVDB, saved when it is new. Returns the anime, TMDB's show and TheTVDB's series."""
     try:
-        show = await tmdb.details(body.tmdbId)
-        tvdb_id = body.tvdbId or show.tvdb_id
+        show = await tmdb.details(tmdb_id)
+        tvdb_id = tvdb_id or show.tvdb_id
         series = await tvdb.series(tvdb_id) if tvdb_id else None
     except tmdb.TmdbError:
         raise ApiError("tmdb_unreachable", 502)
     except tvdb.TvdbError:
         raise ApiError("tvdb_unreachable", 502)
     anime = await catalog.ensure_anime(
-        session, tmdb_id=show.tmdb_id, tvdb_id=tvdb_id, name_zh=body.nameZh or show.name_zh, name_original=show.name_original,
+        session, tmdb_id=show.tmdb_id, tvdb_id=tvdb_id, name_zh=name_zh or show.name_zh, name_original=show.name_original,
         name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
         overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing",
         other_names=(series.aliases if series else []) + show.alt_titles)
-    if body.nameZh and body.nameZh.strip() != show.name_zh and anime.name_zh == body.nameZh:
+    if name_zh and name_zh.strip() != show.name_zh and anime.name_zh == name_zh:
         anime.name_zh_set_by_user = True
+    return anime, show, series
+
+
+class AddIn(BaseModel):
+    tmdbId: int
+    bangumiId: int | None = None
+    seasonNumber: int | None = None
+
+
+@router.post("/anime/add")
+async def add_anime(body: AddIn, session: AsyncSession = Depends(get_session)):
+    """Add a show the way Sonarr adds a series: the show and the seasons TheTVDB lists are saved, none is tracked, nothing
+    downloads. Answers the season to open: the one asked, else the top tracked one, else TheTVDB's last. From a Schedule
+    tile, that season remembers the tile."""
+    anime, show, series = await _show(session, body.tmdbId)
+    await catalog.refresh_anime(session, anime, show, series)
+    rows = (await session.scalars(select(AnimeTvdbSeason).where(AnimeTvdbSeason.anime_id == anime.id)
+                                  .order_by(AnimeTvdbSeason.season_number))).all()
+    tracked = (await session.scalars(select(AnimeSeason.season_number).where(AnimeSeason.anime_id == anime.id, AnimeSeason.season_number > 0))).all()
+    number = body.seasonNumber or (max(tracked) if tracked else rows[-1].season_number if rows else 1)
+    row = next((r for r in rows if r.season_number == number), None)
+    if not rows:
+        # no season list from TheTVDB yet (no TheTVDB id, or no episodes there): one season stands in, so it can be tracked
+        row = AnimeTvdbSeason(anime_id=anime.id, season_number=number, episode_count=0)
+        session.add(row)
+    if body.bangumiId and row and await schedule.show(session, body.bangumiId) is not None:  # never a link to a show no site saved
+        await session.execute(update(AnimeTvdbSeason).where(AnimeTvdbSeason.bangumi_subject_id == body.bangumiId).values(bangumi_subject_id=None))
+        row.bangumi_subject_id = body.bangumiId
+    await session.commit()
+    return {"animeId": anime.id, "seasonNumber": number}
+
+
+@router.post("/anime")
+async def track_anime(body: TrackIn, session: AsyncSession = Depends(get_session)):
+    anime, show, series = await _show(session, body.tmdbId, body.tvdbId, body.nameZh)
     episodes = series.season(body.seasonNumber) if series else []
-    season = await catalog.ensure_season(session, anime, body.seasonNumber, episodes, mode=body.mode, offset=body.offset,
-                                         bangumi_id=body.bangumiId)
+    season = await catalog.ensure_season(session, anime, body.seasonNumber, episodes, mode=body.mode, offset=body.offset)
     await catalog.refresh_anime(session, anime, show, series)
     link = await _add_link(session, season, body.link) if body.link else None
     if link:

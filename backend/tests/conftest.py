@@ -14,7 +14,7 @@ os.environ["RUN_MIGRATION"] = "false"
 
 DATA_TABLES = (
     "anime_episode_media_check, anime_episode_media, collection_file_subtitle, collection_file, collection, "
-    "anime_episode_event, torrent, anime_season_release, anime_season_link, anime_episode, anime_alias, anime_season, anime, "
+    "anime_episode_event, torrent, anime_season_release, anime_season_link, anime_episode, anime_alias, anime_tvdb_season, anime_season, anime, "
     "bangumi_season_subject, bangumi_season, bangumi_subject, "
     "bangumi_data_season_item, bangumi_data_season, bangumi_data_item, acgsecrets_season_anime, acgsecrets_season, acgsecrets_anime, "
     "syoboi_quarter_title, syoboi_quarter, syoboi_title, "

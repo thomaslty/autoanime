@@ -34,6 +34,7 @@ from app.models import (
     AnimeSeason,
     AnimeSeasonLink,
     AnimeSeasonRelease,
+    AnimeTvdbSeason,
     Collection,
     Torrent,
 )
@@ -613,7 +614,8 @@ async def tick_stalled(timestamp: int) -> int:
 @proc_app.periodic(cron="7 * * * *", periodic_id="metadata")
 @proc_app.task(name="tick_metadata", queue="fetch", queueing_lock="tick_metadata")
 async def tick_metadata(timestamp: int) -> int:
-    """Every hour: shows not ended and fetched over 12 h ago get their titles, dates and names again (Sonarr's interval)."""
+    """Every hour: shows not ended and fetched over 12 h ago get their titles, dates and names again (Sonarr's interval);
+    an ended show with no season list saved yet gets it once."""
     return await refresh_due_shows()
 
 
@@ -624,8 +626,9 @@ async def refresh_due_shows(limit: int = 20) -> int:
     """At most 20 shows a run, oldest first, so the server's 242 shows spread over the hours. A site that fails leaves
     the show due, for the next run."""
     async with SessionLocal() as session:
+        has_seasons = select(AnimeTvdbSeason.id).where(AnimeTvdbSeason.anime_id == Anime.id).exists()
         ids = (await session.scalars(select(Anime.id).where(
-            Anime.anime_status_code != "ended",
+            or_(Anime.anime_status_code != "ended", ~has_seasons),
             or_(Anime.last_fetched_time.is_(None), Anime.last_fetched_time < now() - REFETCH_AFTER),
         ).order_by(Anime.last_fetched_time.asc().nulls_first(), Anime.id).limit(limit))).all()
         done = 0

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 import {
-  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, CalendarDays, Check, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Ban, CalendarDays, Check, CircleDashed, Download, ExternalLink, FolderOpen, Hand, History, Link2, Loader2, MoreHorizontal,
   Package, PackagePlus, Pencil, Plus, RefreshCw, RotateCcw, Rss, Save, Trash2, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -29,6 +29,7 @@ import { ConfirmDialog, OverrideDialog, ReleasesDialog, SOURCE_ICON } from "@/co
 import { ReleaseFinder } from "@/components/anime/ReleaseFinder"
 import { MediaLine } from "@/components/anime/MediaLine"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
+import { TrackDialog } from "@/components/anime/TrackDialog"
 import { BackfillDialog } from "@/components/anime/BackfillDialog"
 import { formatAgo, formatBytes, formatDate, formatMonthDay, formatRate, pad2 } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -40,6 +41,7 @@ export function AnimeDetailPage() {
   const [params, setParams] = useSearchParams()
   const { data: anime, error, loading, reload, setData } = useApi(() => getAnime(id), [id])
   const [renaming, setRenaming] = useState(false)
+  const [trackingSeason, setTrackingSeason] = useState(null)
   const [backfilling, setBackfilling] = useState(false)
   // the show and season the window opened on: live torrent events remake `anime` every second, which would restart it
   const [backfill, setBackfill] = useState(null)
@@ -110,7 +112,11 @@ export function AnimeDetailPage() {
             <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground">
               <FolderOpen className="mt-0.5 size-3.5 shrink-0" />
               <span className="break-all font-mono">{anime.folder}</span>
+              {anime.seasons.some((s) => s.tracked) ? null : <span className="shrink-0">· {t("anime.folderLater")}</span>}
             </p>
+            {anime.seasons.some((s) => s.tracked) ? null : (
+              <p className="mt-4 text-xs text-muted-foreground" data-testid="no-season-tracked">{t("anime.noSeasonTracked")}</p>
+            )}
           </div>
         </div>
       </div>
@@ -118,16 +124,24 @@ export function AnimeDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-4">
         <Tabs value={String(seasonNo)} onValueChange={(v) => setParams({ season: v }, { replace: true })}>
           <TabsList>
-            {anime.seasons.map((s) => (
-              <TabsTrigger key={s.id} value={String(s.number)} className="gap-1.5" data-testid={`season-tab-${s.number}`}>
-                {t("common.seasonN", { n: s.number })}
-                {s.summary.attention ? <AlertTriangle className="size-3.5 text-amber-600" /> : null}
-                <span className="text-xs tabular-nums text-muted-foreground">{s.summary.owned}/{s.summary.total}</span>
-              </TabsTrigger>
-            ))}
+            {anime.seasons.map((s) =>
+              s.tracked ? (
+                <TabsTrigger key={s.number} value={String(s.number)} className="gap-1.5" data-testid={`season-tab-${s.number}`}>
+                  {t("common.seasonN", { n: s.number })}
+                  {s.summary.attention ? <AlertTriangle className="size-3.5 text-amber-600" /> : null}
+                  <span className="text-xs tabular-nums text-muted-foreground">{s.summary.owned}/{s.summary.total}</span>
+                </TabsTrigger>
+              ) : (
+                <TabsTrigger key={s.number} value={String(s.number)} className="gap-1.5 text-muted-foreground" data-testid={`season-tab-${s.number}`}>
+                  <CircleDashed className="size-3.5" />
+                  {t("common.seasonN", { n: s.number })}
+                  <span className="text-xs">{t("anime.untracked")}</span>
+                </TabsTrigger>
+              ),
+            )}
           </TabsList>
         </Tabs>
-        {season ? (
+        {season?.tracked ? (
           <Button size="sm" variant="outline" onClick={() => { setBackfill({ show: anime, season }); setBackfilling(true) }} data-testid="backfill-season">
             <PackagePlus />
             {t("backfill.season", { n: season.number })}
@@ -135,7 +149,9 @@ export function AnimeDetailPage() {
         ) : null}
       </div>
 
-      {season ? (
+      {season && !season.tracked ? (
+        <UntrackedPanel anime={anime} season={season} language={language} onTrack={() => setTrackingSeason(season.number)} />
+      ) : season ? (
         <SeasonPanel
           key={season.id}
           anime={anime}
@@ -147,6 +163,17 @@ export function AnimeDetailPage() {
         />
       ) : null}
 
+      <TrackDialog
+        anime={anime}
+        seasonNumber={trackingSeason}
+        open={trackingSeason !== null}
+        onOpenChange={(o) => !o && setTrackingSeason(null)}
+        onTracked={() => {
+          setParams({ season: String(trackingSeason) }, { replace: true })
+          setTrackingSeason(null)
+          reload({ quiet: true })
+        }}
+      />
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -460,6 +487,41 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
           }
         }}
       />
+    </div>
+  )
+}
+
+/** A season TheTVDB lists that nobody tracks: what it is, where its files would go, and Track. */
+function UntrackedPanel({ anime, season, language, onTrack }) {
+  const { t } = useT()
+  return (
+    <div className="px-6 pt-5" data-testid="untracked-panel">
+      <div className="flex flex-col items-center rounded-xl border border-dashed bg-muted/20 px-6 py-10 text-center">
+        <span className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <CircleDashed className="size-5" />
+        </span>
+        <h2 className="mt-3 text-base font-semibold">{t("anime.untrackedTitle", { n: season.number })}</h2>
+        <p className="mt-1 max-w-lg text-sm text-muted-foreground">
+          {season.premiere
+            ? t("anime.untrackedDesc", { eps: season.episodeCount, date: formatDate(season.premiere, language) })
+            : t("anime.untrackedDescNoDate", { eps: season.episodeCount })}
+        </p>
+        <div className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
+          <span className="tabular-nums">{t("anime.episodes", { n: season.episodeCount })}</span>
+          <span className="flex items-center gap-1.5">
+            <CalendarDays className="size-3.5" />
+            {season.premiere ? t("anime.starts", { date: formatDate(season.premiere, language) }) : t("anime.noDate")}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <FolderOpen className="size-3.5 shrink-0" />
+            <span className="break-all font-mono">{anime.folder}/Season {pad2(season.number)}</span>
+          </span>
+        </div>
+        <Button className="mt-5" onClick={onTrack} data-testid="track-season">
+          <Plus />
+          {t("anime.trackSeason", { n: season.number })}
+        </Button>
+      </div>
     </div>
   )
 }

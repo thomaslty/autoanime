@@ -1,23 +1,24 @@
 import { useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { ArrowRight, Loader2, Plus, Search } from "lucide-react"
+import { ChevronRight, Loader2, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { searchTmdb } from "@/api/client"
+import { addAnime, searchTmdb } from "@/api/client"
 import { useT } from "@/i18n"
-import { EmptyState, ErrorState, PageHeader, PosterArt } from "@/components/common"
-import { TrackDialog } from "@/components/anime/TrackDialog"
+import { EmptyState, ErrorState, PageHeader, PosterArt, useToast } from "@/components/common"
+import { cn } from "@/lib/utils"
 
 export function SearchPage() {
   const { t, title } = useT()
+  const toast = useToast()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState(params.get("q") || "")
   const [results, setResults] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
-  const [adding, setAdding] = useState(null)
+  const [opening, setOpening] = useState(null)
 
   const run = async (query = q) => {
     if (!query.trim()) return
@@ -30,6 +31,19 @@ export function SearchPage() {
       setError(e)
     } finally {
       setLoading(false)
+    }
+  }
+
+  // Clicking a result is picking the show, as in Sonarr: it is added (no season tracked) and its page opens.
+  const open = async (r) => {
+    if (r.inLibrary) return navigate(`/anime/${r.inLibrary}`)
+    setOpening(r.tmdbId)
+    try {
+      const a = await addAnime({ tmdbId: r.tmdbId })
+      navigate(`/anime/${a.animeId}?season=${a.seasonNumber}`)
+    } catch (e) {
+      toast({ variant: "error", title: t("search.addFailed", { name: title(r) }), description: t(`errors.${e.code || "unknown"}`, e.detail || {}) })
+      setOpening(null)
     }
   }
 
@@ -67,45 +81,45 @@ export function SearchPage() {
         ) : (
           <ul className="space-y-3">
             {results.map((r) => (
-              <li key={r.tmdbId} className="flex gap-4 rounded-xl border bg-card p-3 shadow-sm" data-testid={`result-${r.tmdbId}`}>
-                <PosterArt hue={r.hue} src={r.posterUrl} title={title(r)} className="w-20 shrink-0 rounded-md" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-semibold">{title(r)}</p>
-                    {r.inLibrary ? <Badge variant="outline" className="border-emerald-300 text-emerald-700">{t("search.inLibrary")}</Badge> : null}
+              <li key={r.tmdbId}>
+                <button
+                  type="button"
+                  onClick={() => open(r)}
+                  disabled={opening !== null}
+                  className={cn(
+                    "group flex w-full gap-4 rounded-xl border bg-card p-3 text-left shadow-sm transition-all hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-default",
+                    opening !== null && opening !== r.tmdbId && "opacity-50",
+                  )}
+                  data-testid={`result-${r.tmdbId}`}
+                >
+                  <PosterArt hue={r.hue} src={r.posterUrl} title={title(r)} className="w-20 shrink-0 rounded-md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-semibold">{title(r)}</p>
+                      {r.inLibrary ? <Badge variant="outline" className="border-emerald-300 text-emerald-700">{t("search.inLibrary")}</Badge> : null}
+                    </div>
+                    <p className="text-xs text-muted-foreground">{r.nameOriginal} · {r.firstAirYear} · TMDB {r.tmdbId}</p>
+                    <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{r.overview}</p>
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {r.seasons.map((s) => t("track.seasonShort", { n: s.number, eps: s.episodeCount })).join("　")}
+                    </p>
                   </div>
-                  <p className="text-xs text-muted-foreground">{r.nameOriginal} · {r.firstAirYear} · TMDB {r.tmdbId}</p>
-                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{r.overview}</p>
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    {r.seasons.map((s) => t("track.seasonShort", { n: s.number, eps: s.episodeCount })).join("　")}
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-col items-end justify-center gap-2">
-                  {r.inLibrary ? (
-                    <Button variant="outline" size="sm" onClick={() => navigate(`/anime/${r.inLibrary}`)}>
-                      {t("search.open")}
-                      <ArrowRight />
-                    </Button>
-                  ) : null}
-                  <Button size="sm" variant={r.inLibrary ? "ghost" : "default"} onClick={() => setAdding(r)}>
-                    <Plus />
-                    {r.inLibrary ? t("search.addSeason") : t("search.track")}
-                  </Button>
-                </div>
+                  <div className="flex shrink-0 items-center gap-1.5 self-center pr-1 text-sm text-muted-foreground">
+                    {opening === r.tmdbId ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" />
+                        {t("search.adding")}
+                      </>
+                    ) : (
+                      <ChevronRight className="size-5 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                    )}
+                  </div>
+                </button>
               </li>
             ))}
           </ul>
         )}
       </div>
-      <TrackDialog
-        tmdb={adding}
-        open={!!adding}
-        onOpenChange={(o) => !o && setAdding(null)}
-        onTracked={() => {
-          setAdding(null)
-          run()
-        }}
-      />
     </div>
   )
 }

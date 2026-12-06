@@ -16,6 +16,7 @@ from app.models import (
     AnimeSeason,
     AnimeSeasonLink,
     AnimeSeasonRelease,
+    AnimeTvdbSeason,
     CollectionFile,
     Collection,
     Subgroup,
@@ -253,8 +254,16 @@ def season_json(d: SeasonData, library_offline: bool, suggested_offset: int | No
             "summary": summary_json(d), "episodes": [episode_json(d, e, library_offline) for e in d.episodes]}
 
 
-def airing_of(anime: Anime, seasons: list[SeasonData]) -> str:
+def airing_of(anime: Anime, seasons: list[SeasonData], last_tvdb: AnimeTvdbSeason | None = None) -> str:
     eps = [e for d in seasons for e in d.episodes]
+    if not eps and last_tvdb is not None:
+        # nothing tracked: TheTVDB's last season says it, a week per episode from its first air date
+        start, today = last_tvdb.first_air_date, date.today()
+        if not start or start > today:
+            return "upcoming"
+        if (today - start).days < 7 * (last_tvdb.episode_count + 1):
+            return "airing"
+        return "ended" if anime.anime_status_code == "ended" else "between"
     if not any(e.anime_episode_state_code != "not_aired" for e in eps):
         return "upcoming"
     for d in seasons:
@@ -279,10 +288,13 @@ def anime_fields(a: Anime) -> dict:
             "status": a.anime_status_code, "folder": a.library_folder, "overview": a.overview}
 
 
-def card_json(a: Anime, seasons: list[SeasonData]) -> dict:
+def card_json(a: Anime, seasons: list[SeasonData], tvdb_seasons: list[AnimeTvdbSeason]) -> dict:
+    """seasons: the tracked ones; tvdb_seasons: every season TheTVDB lists, by number, so seasonCount counts untracked ones."""
     latest = seasons[-1] if seasons else None
-    return {**anime_fields(a), "airing": airing_of(a, seasons), "files": files_of(seasons),
-            "mode": latest.season.download_mode_code if latest else "manual", "seasonCount": len(seasons),
+    numbers = {t.season_number for t in tvdb_seasons} | {d.season.season_number for d in seasons if d.season.season_number > 0}
+    return {**anime_fields(a), "airing": airing_of(a, seasons, tvdb_seasons[-1] if tvdb_seasons else None), "files": files_of(seasons),
+            "mode": latest.season.download_mode_code if latest else None, "seasonCount": len(numbers),
+            "trackedCount": len(seasons),
             "latestSeason": latest.season.season_number if latest else None,
             "summary": summary_json(latest) if latest else {"aired": 0, "owned": 0, "total": 0, "downloading": 0, "nextEpisode": None, "attention": None}}
 

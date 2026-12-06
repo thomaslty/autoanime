@@ -324,8 +324,6 @@ class AnimeSeason(Base):
     season_number: Mapped[int] = mapped_column(Integer)
     download_mode_code: Mapped[str] = mapped_column(ForeignKey("anime_season_download_mode.code"))
     episode_offset: Mapped[int] = mapped_column(Integer, server_default="0")
-    # Bangumi's id, kept without a foreign key: the show may be saved only by a backup site (acgsecrets, bangumi-data, syoboi).
-    bangumi_subject_id: Mapped[int | None] = mapped_column(Integer)
     # Episodes in all earlier TheTVDB seasons, for the finder's absolute numbering.
     previous_episode_count: Mapped[int] = mapped_column(Integer, server_default="0")
     last_checked_time: Mapped[datetime | None] = mapped_column(TZ)
@@ -339,6 +337,22 @@ class AnimeSeason(Base):
     links: Mapped[list["AnimeSeasonLink"]] = relationship(
         back_populates="season", order_by="AnimeSeasonLink.position", cascade="all, delete-orphan", passive_deletes=True
     )
+
+
+class AnimeTvdbSeason(Base):
+    """One row per season TheTVDB lists for a show, tracked or not, so the anime page can show the ones nobody tracks."""
+    __tablename__ = "anime_tvdb_season"
+    __table_args__ = (UniqueConstraint("anime_id", "season_number"),)
+    id: Mapped[int] = pk()
+    anime_id: Mapped[int] = mapped_column(ForeignKey("anime.id", ondelete="CASCADE"))
+    season_number: Mapped[int] = mapped_column(Integer)
+    episode_count: Mapped[int] = mapped_column(Integer)
+    first_air_date: Mapped[date | None]
+    # The Schedule tile this season was added as. Bangumi's id, kept without a foreign key: the show may be saved only by
+    # a backup site (acgsecrets, bangumi-data, syoboi).
+    bangumi_subject_id: Mapped[int | None] = mapped_column(Integer, unique=True)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
 
 
 class AnimeEpisode(Base):
