@@ -1,4 +1,5 @@
 """Migration 0007 moves each Schedule tile link from anime_season into anime_tvdb_season before it drops the column."""
+import re
 import uuid
 
 import psycopg
@@ -19,7 +20,8 @@ def test_migration_0007_moves_tile_links_with_their_episode_counts():
     try:
         command.upgrade(cfg, "0006")
         with psycopg.connect(url, autocommit=True) as db:
-            db.execute((BACKEND / "app" / "seed.sql").read_text())
+            # the seed as it stood at 0006: subtitle_choice comes with 0008
+            db.execute(re.sub(r"INSERT INTO subtitle_choice .*?;\n", "", (BACKEND / "app" / "seed.sql").read_text(), flags=re.S))
             anime = db.execute(
                 "INSERT INTO anime (tmdb_id, tvdb_id, name_zh, name_original, first_air_year, overview, anime_status_code, library_folder) "
                 "VALUES (219651, 453694, '野生的大魔王出現了！', '野生のラスボスが現れた！', 2023, '', 'continuing', "
