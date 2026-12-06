@@ -81,7 +81,14 @@ INSERT INTO error_reason (code, label_en, label_zh_tw) VALUES
   ('media_unreadable', 'The video file could not be read', '影片檔讀不出來'),
   ('no_peers', 'No peer sent the file list', '沒有人傳來檔案清單'),
   ('dmhy_unreachable', 'dmhy did not answer', 'dmhy 沒有回應'),
-  ('collection_unreadable', 'The collection could not be read', '讀不出這個合集')
+  ('collection_unreadable', 'The collection could not be read', '讀不出這個合集'),
+  ('downloads_unreachable', 'The downloads folder is not reachable', '下載資料夾連不上'),
+  ('download_damaged', 'The download does not match its torrent', '下載的檔案與種子不符')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO storage (code, label_en, label_zh_tw) VALUES
+  ('media', '/media library', '/media 媒體庫'),
+  ('downloads', '/downloads folder', '/downloads 下載資料夾')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO data_migration_source (code, label_en, label_zh_tw) VALUES

@@ -1,5 +1,9 @@
 """Health, the first-start migration's progress, and live events."""
-from fastapi import APIRouter, Depends
+import asyncio
+import logging
+import time
+
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,18 +13,29 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import hub
 from app.models import Collection, Torrent
-from app.services import library
+from app.services import storage
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
+SHARES_SECONDS = 5  # the sidebar asks for the status on every torrent update, about 81 a second with 81 torrents
+
+
+async def _shares(request: Request, session: AsyncSession):
+    """/media's state and both shares' free space, read from the NAS once in SHARES_SECONDS however often it is asked.
+    Each look runs in a thread with a 10 s limit: a NAS that hangs never holds the app."""
+    last = getattr(request.app.state, "shares", None)
+    if last is None or time.monotonic() - last[0] >= SHARES_SECONDS:
+        looks = await asyncio.gather(library_offline(session), storage.usage("media"), storage.usage("downloads"))
+        last = request.app.state.shares = (time.monotonic(), looks)
+    return last[1]
 
 
 @router.get("/system/status")
-async def get_system_status(session: AsyncSession = Depends(get_session)):
+async def get_system_status(request: Request, session: AsyncSession = Depends(get_session)):
     env = get_settings()
-    offline = await library_offline(session)
-    lib = {"path": str(env.library_dir), "state": "unreachable" if offline else "ok", **({} if offline else library.disk_usage(env.library_dir) or {})}
-    dl_usage = library.disk_usage(env.downloads_dir)
+    offline, media_usage, dl_usage = await _shares(request, session)
+    lib = {"path": str(env.library_dir), "state": "unreachable" if offline else "ok", **({} if offline else media_usage or {})}
     # a collection still being read, or read and not started, is hidden on Downloads: it is not counted here either
     active = await session.scalar(
         select(func.count()).select_from(Torrent)
@@ -39,6 +54,7 @@ async def get_system_status(session: AsyncSession = Depends(get_session)):
 async def retry_migration(session: AsyncSession = Depends(get_session)):
     from app.services import migration
     await migration.retry_now()
+    log.info("first start: retry now")
     return await migration_json(session)
 
 
@@ -49,6 +65,7 @@ async def drop_legacy_tables(session: AsyncSession = Depends(get_session)):
     if m["state"] != "done":
         raise ApiError("migration_not_done", 409)
     await migration.drop_legacy_tables()
+    log.info("first start: the old tables dropped")
     return await migration_json(session)
 
 

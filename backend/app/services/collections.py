@@ -344,7 +344,8 @@ def probe_files(c_id: int, save_path: Path, files: list[CollectionFile]) -> dict
             for path, inner in entries:
                 try:
                     lines = media.read_subtitle_file(path)
-                except Exception:
+                except Exception as e:
+                    log.warning("collection %s: skipped subtitles %s, they do not read: %s: %s", c_id, path.name, type(e).__name__, e)
                     continue
                 number = episode_number_of(path.name)
                 label = f"{Path(f.path).name} → {path.name}" if inner else path.name
@@ -431,7 +432,8 @@ async def _decide(session: AsyncSession, c: Collection, found: dict) -> None:
     if ai:
         try:
             series = await tvdb.series(anime.tvdb_id) if anime.tvdb_id else None
-        except tvdb.TvdbError:
+        except tvdb.TvdbError as e:
+            log.warning("collection %s: TheTVDB did not answer, the AI decides without its season list: %s", c.id, e.code)
             series = None
         seasons = [(n, len(series.season(n)), str(min((e.air_date for e in series.season(n) if e.air_date), default="") or None))
                    for n in series.season_numbers] if series else []

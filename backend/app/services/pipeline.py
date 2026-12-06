@@ -20,7 +20,7 @@ from app.models import (
     AnimeEpisode, AnimeEpisodeEvent, AnimeEpisodeMedia, AnimeEpisodeMediaCheck, AnimeEpisodeMediaSubtitle, AnimeSeason, AnimeSeasonRelease,
     Collection, CollectionFile, Torrent,
 )
-from app.services import checks, convert, library, llm, media
+from app.services import checks, convert, library, llm, media, storage
 from app.services.engine import engine
 
 log = logging.getLogger(__name__)
@@ -157,6 +157,8 @@ async def check(session: AsyncSession, ep: AnimeEpisode, source: Path, release_t
     try:
         probe = await asyncio.to_thread(media.probe, source)
     except media.MediaError as e:
+        if share := await storage.unreachable("downloads"):
+            raise share from e  # the file is fine, the share is away: the check waits for it
         log.warning("ep %s: %s unreadable: %s", ep.id, source.name, e.message)
         probe, choice = None, None
         error = e
@@ -316,7 +318,9 @@ async def retry(session: AsyncSession, ep: AnimeEpisode) -> str | None:
     m = await media_of(session, ep.id)
     if m is None and ep.anime_episode_state_code == "failed":
         return None  # a download that failed: Download again restarts it
-    if m is None or m.media_plan_code == "hold" or m.error_reason_code == "media_unreadable":
+    if m is None or m.media_plan_code == "hold" or m.error_reason_code in ("media_unreadable", "download_damaged"):
+        if m is not None and m.error_reason_code == "download_damaged":
+            m.error_reason_code = m.error_message = None  # Retry downloads the damaged pieces once more
         ep.anime_episode_state_code = "checking"
         await session.commit()
         return "check_media"

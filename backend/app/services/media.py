@@ -78,6 +78,7 @@ def probe(path: Path | str) -> Probe:
     try:
         data = json.loads(r.stdout or "{}")
     except json.JSONDecodeError:
+        log.warning("probe %s: ffprobe's output is not JSON, read as no streams: %s", Path(path).name, (r.stdout or "")[:2000])
         data = {}
     streams = data.get("streams") or []
     video = next((s for s in streams if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)

@@ -8,18 +8,23 @@ import functools
 import hashlib
 import os
 import re
-import shutil
+import stat
 from pathlib import Path
 
 from app.config import get_settings
 from app.services import titles
+from app.services.storage import StorageUnreachable
 
 VIDEO = {".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm", ".mov", ".wmv", ".flv"}
 FOLDER_SUFFIX = re.compile(r" \(\d{4}\)(?: \[(?:tvdb|tmdb)-\d+\])?$")
 
 
-class LibraryUnreachable(Exception):
+class LibraryUnreachable(StorageUnreachable):
+    """/media is away: nothing is copied, deleted or marked removed."""
     code = "library_unreachable"
+
+    def __init__(self, message: str = "not reachable"):
+        super().__init__("media", message)
 
 
 def sonarr_clean(text: str) -> str:
@@ -115,27 +120,58 @@ def root_reachable(expect_files: bool) -> bool:
     return has_entries or not expect_files
 
 
-def disk_usage(path: Path) -> dict | None:
+CHUNK = 8 * 1024 * 1024
+
+
+class CopyMismatch(Exception):
+    """The copy read back from /media is not the download: it is deleted and never named as the episode."""
+    code = "copy_failed"
+
+
+def _drop_cache(fd: int) -> None:
     try:
-        u = shutil.disk_usage(path)
-        return {"freeBytes": u.free, "totalBytes": u.total}
-    except OSError:
-        return None
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except (AttributeError, OSError):
+        pass
+
+
+def _read_back(path: Path) -> bytes:
+    """sha256 of the file as the share holds it: its cached pages are dropped first, so the read goes to the NAS."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        _drop_cache(f.fileno())
+        while block := f.read(CHUNK):
+            h.update(block)
+    return h.digest()
 
 
 def copy_in(source: Path, dest: Path) -> int:
-    """Copy a finished download into the library: write a short hidden `.partial` file, check the size, then rename.
-    The name is a hash, so it fits even when the episode's name uses all 255 bytes."""
+    """Copy a finished download into the library: hash the download while writing a short hidden `.partial` file,
+    flush it to the share, read it back from the share and hash it again, and only an equal copy is renamed to the
+    episode's name. Anything else deletes the `.partial`. The name is a hash, so it fits even when the episode's name
+    uses all 255 bytes."""
     if not root_reachable(expect_files=False):
         raise LibraryUnreachable(str(get_settings().library_dir))
-    size = source.stat().st_size
     dest.parent.mkdir(parents=True, exist_ok=True)
     partial = dest.with_name(f".{hashlib.sha1(dest.name.encode()).hexdigest()}.partial")
-    shutil.copyfile(source, partial)
-    if partial.stat().st_size != size:
-        partial.unlink(missing_ok=True)
-        raise OSError(f"size check failed for {dest}")
-    os.replace(partial, dest)
+    try:
+        written, size = hashlib.sha256(), 0
+        with open(source, "rb") as src, open(partial, "wb") as out:
+            while block := src.read(CHUNK):
+                written.update(block)
+                out.write(block)
+                size += len(block)
+            out.flush()
+            os.fsync(out.fileno())
+        if partial.stat().st_size != size or _read_back(partial) != written.digest():
+            raise CopyMismatch(f"the copy in /media differs from the download: {dest.name}")
+        os.replace(partial, dest)
+    except BaseException:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass  # the share is away: the next try overwrites it, its name is the same
+        raise
     return size
 
 
@@ -160,4 +196,9 @@ def rename_episode_file(old: str, new: Path) -> bool:
 
 
 def file_present(path: str) -> bool:
-    return Path(path).is_file()
+    """False only when the file is not there. Any other error, like a lost share, is raised: never read as gone."""
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISREG(st.st_mode)

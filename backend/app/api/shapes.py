@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -22,7 +22,7 @@ from app.models import (
     Subgroup,
     Torrent,
 )
-from app.services import convert, images, library, media as media_service, titles
+from app.services import convert, images, media as media_service, storage, titles
 from app.services.engine import engine
 
 
@@ -318,8 +318,7 @@ def card_json(a: Anime, seasons: list[SeasonData], tvdb_seasons: list[AnimeTvdbS
 
 
 async def library_offline(session: AsyncSession) -> bool:
-    has_files = await session.scalar(select(func.count()).select_from(AnimeEpisode).where(AnimeEpisode.anime_episode_state_code == "in_library"))
-    return not library.root_reachable(expect_files=bool(has_files))
+    return await storage.probe_media(session) is not None
 
 
 def seeding_ends_at(t: Torrent, days: int) -> str | None:
