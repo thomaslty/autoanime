@@ -249,7 +249,7 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
               <Select value={value.subtitle || "track:zh-Hant"} onValueChange={(v) => onChange({ ...value, subtitle: v })}>
                 <SelectTrigger size="sm" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {subtitleKinds(selected.subtitleLanguages).map((k) => (
+                  {subtitleKinds(selected.subtitleLanguages, value.subtitle || "track:zh-Hant").map((k) => (
                     <SelectItem key={k} value={k} className="text-xs">{t(`episodes.subs.kind.${k}`)}</SelectItem>
                   ))}
                 </SelectContent>
@@ -288,9 +288,11 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
   )
 }
 
-/** The subtitle choices: burn in each Chinese track the file has (Traditional first), or keep the file as downloaded. */
-export function subtitleKinds(languages = []) {
-  return [...["zh-Hant", "zh-Hans"].filter((l) => languages.includes(l)).map((l) => `track:${l}`), "keep"]
+/** The subtitle choices: burn in each Chinese track the titles or the file name (every track when nothing names one), or keep
+ * the file as downloaded; the current pick is always listed. */
+export function subtitleKinds(languages = [], current) {
+  const known = languages.length ? languages : ["zh-Hant", "zh-Hans"]
+  return ["track:zh-Hant", "track:zh-Hans", "keep"].filter((k) => k === "keep" || k === current || known.includes(k.slice(6)))
 }
 
 /** "Simplified and Traditional", "Traditional" */

@@ -332,7 +332,7 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
               >
                 <SelectTrigger size="sm" className="h-8 w-full text-xs" data-testid="season-subtitle"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {subtitleKinds(season.subtitleLanguages).map((k) => (
+                  {subtitleKinds(season.subtitleLanguages, season.subtitle).map((k) => (
                     <SelectItem key={k} value={k} className="text-xs">{t(`episodes.subs.kind.${k}`)}</SelectItem>
                   ))}
                 </SelectContent>
@@ -514,7 +514,7 @@ function EpisodeSubtitle({ ep, season, busy, onPick }) {
               <span className="text-muted-foreground">{t("episodes.subs.season")}</span>
               {t(`episodes.subs.kind.${season.subtitle}`)}
             </SelectItem>
-            {subtitleKinds(found?.languages || season.subtitleLanguages).map((k) => (
+            {subtitleKinds(found?.languages || season.subtitleLanguages, ep.subtitle).map((k) => (
               <SelectItem key={k} value={k} className="text-xs">{t(`episodes.subs.kind.${k}`)}</SelectItem>
             ))}
           </SelectGroup>
