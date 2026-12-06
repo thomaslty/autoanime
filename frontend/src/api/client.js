@@ -116,18 +116,24 @@ export const retryEpisodeMedia = (id) => post(`/api/episodes/${id}/media/retry`)
 
 /* Backfill (collections) -------------------------------------------- */
 
-export const listCollections = ({ tmdbId, bangumiId } = {}) => get("/api/collections", { tmdbId, bangumiId })
+export const listCollections = ({ tmdbId, seasonNumber } = {}) => get("/api/collections", { tmdbId, seasonNumber })
 export const getCollection = (id) => get(`/api/collections/${id}`)
-/** body: { url } (a dmhy topic or a magnet) | { torrentFile: File } | { releaseId }, plus { tmdbId } or { bangumiId } */
+/** body: { releaseId } | { url (a dmhy topic or a magnet) or torrentFile: File, tmdbId, seasonNumber, overrideAllFiles } */
 export function addCollection(body) {
   if (body.torrentFile) {
     const form = new FormData()
     form.append("torrentFile", body.torrentFile)
     if (body.tmdbId != null) form.append("tmdbId", body.tmdbId)
-    if (body.bangumiId != null) form.append("bangumiId", body.bangumiId)
+    if (body.seasonNumber != null) form.append("seasonNumber", body.seasonNumber)
+    form.append("overrideAllFiles", body.overrideAllFiles ? "true" : "false")
     return request("POST", "/api/collections", { form })
   }
   return post("/api/collections", body)
+}
+/** Backfill's search for one season; onStep(steps) gets each step as the backend sends it (`backfill.step`). */
+export function findCollections(seasonId, onStep) {
+  const off = subscribeEvents((e) => e.type === "backfill.step" && e.payload.seasonId === seasonId && onStep(e.payload.steps))
+  return post(`/api/seasons/${seasonId}/find-collections`).finally(off)
 }
 export const updateCollection = (id, body) => patch(`/api/collections/${id}`, body)
 export const startCollection = (id) => post(`/api/collections/${id}/start`)
