@@ -4,7 +4,7 @@ import pytest
 REFERENCE = {
     "language": 3, "anime_status": 3, "anime_season_download_mode": 2, "anime_episode_state": 14,
     "anime_episode_event_type": 4, "release_source": 5, "torrent_state": 7, "subgroup_source": 3,
-    "error_reason": 16, "data_migration_source": 2, "data_migration_state": 5,
+    "error_reason": 18, "storage": 2, "data_migration_source": 2, "data_migration_state": 5,
     "collection_state": 7, "collection_step": 4, "collection_file_role": 7, "collection_file_state": 11,
     "subtitle_source": 3, "subtitle_language": 3, "decision_maker": 3, "media_plan": 5, "convert_step": 4,
     "media_check_type": 3, "media_check_skip_reason": 2,
@@ -138,3 +138,18 @@ def test_one_episode_has_one_media_row_with_one_check_of_each_type(db):
     with pytest.raises(psycopg.errors.UniqueViolation):
         db.execute("INSERT INTO anime_episode_media (anime_episode_id, source_path, video_codec, video_bit_depth, media_plan_code) "
                    "VALUES (%s, '/downloads/y.mkv', 'h264', 8, 'none')", (ep1,))
+
+
+def test_storage_has_media_and_downloads(db):
+    rows = db.execute("SELECT code, label_en FROM storage ORDER BY code").fetchall()
+    assert rows == [("downloads", "/downloads folder"), ("media", "/media library")]
+    codes = {r[0] for r in db.execute("SELECT code FROM error_reason WHERE code IN ('downloads_unreachable', 'download_damaged')")}
+    assert codes == {"downloads_unreachable", "download_damaged"}
+
+
+def test_an_outage_needs_a_known_storage(db):
+    db.execute("INSERT INTO storage_outage (storage_code, error_message) VALUES ('media', 'Host is down (errno 112)')")
+    row = db.execute("SELECT restored, created_time = updated_time FROM storage_outage").fetchone()
+    assert row == (False, True)
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        db.execute("INSERT INTO storage_outage (storage_code, error_message) VALUES ('nas', 'no answer in 10 s')")

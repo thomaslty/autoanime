@@ -80,6 +80,11 @@ class ErrorReason(_Reference, Base):
     __tablename__ = "error_reason"
 
 
+class Storage(_Reference, Base):
+    """The two NAS shares the app reads and writes: media (/media) and downloads (/downloads)."""
+    __tablename__ = "storage"
+
+
 class DataMigrationSource(_Reference, Base):
     __tablename__ = "data_migration_source"
 
@@ -442,6 +447,17 @@ class Torrent(Base):
     updated_time: Mapped[datetime] = updated()
 
     release: Mapped[AnimeSeasonRelease] = relationship()
+
+
+class StorageOutage(Base):
+    """One time /media or /downloads stopped answering: written when found away, updated once when it answers again."""
+    __tablename__ = "storage_outage"
+    id: Mapped[int] = pk()
+    storage_code: Mapped[str] = mapped_column(ForeignKey("storage.code"))
+    error_message: Mapped[str] = mapped_column(Text)
+    restored: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
 
 
 class AppSetting(Base):
