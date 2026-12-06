@@ -54,13 +54,14 @@ test("an unreachable /media shows Unreachable on the card and amber in the sideb
 
 test("a job waiting for /media shows its tries without a limit and why it waits", async ({ page }) => {
   await page.route("**/api/events", (route) => route.fulfill({ status: 200, contentType: "text/event-stream", body: "retry: 60000\n\n" }))
-  await page.route("**/api/jobs**", (route) => route.fulfill({ json: [{
-    id: 4521, queue: "import", task: "import_episode", target: { animeId: null, nameZh: "Test Anime", season: 1 },
+  const soon = new Date(Date.now() + 60000).toISOString()
+  await page.route("**/api/jobs?**", (route) => route.fulfill({ json: [{
+    id: 4521, queue: "import", task: "import_episode", target: { animeId: 1, nameZh: "Test Anime", season: 1, episode: 8 },
     status: "failed", attempts: 3, maxAttempts: null, createdAt: "2026-12-06T05:30:00Z", startedAt: "2026-12-06T05:38:12Z",
-    finishedAt: null, nextRetryAt: "2099-12-06T05:39:12Z", error: { code: "storage_unreachable", detail: { path: "/media" } },
+    finishedAt: null, nextRetryAt: soon, error: { code: "storage_unreachable", detail: { path: "/media" } },
   }] }))
   await page.goto("/queue")
-  const row = page.getByRole("row").filter({ hasText: "Test Anime" })
+  const row = page.getByRole("row").filter({ hasText: "tries again every minute" })
   await expect(row).toContainText("/media is unreachable; tries again every minute")
   await expect(row.getByRole("cell").filter({ hasText: /^3$/ })).toHaveCount(1)
   await expect(row).not.toContainText("3/")
