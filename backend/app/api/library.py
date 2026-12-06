@@ -247,6 +247,7 @@ async def _fetch_now(session: AsyncSession, link: AnimeSeasonLink) -> None:
         items = await dmhy.fetch(link.url)
     except dmhy.FeedError as e:
         link.error_reason_code, link.error_http_status_number = e.code, e.http_status
+        log.warning("link %s: RSS fetch failed: %s %s, the queue tries again", link.id, e.code, e.http_status or "")
         return
     await matcher.store_items(session, link, items)
     link.error_reason_code = link.error_http_status_number = None

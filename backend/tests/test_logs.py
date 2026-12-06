@@ -242,3 +242,23 @@ def test_a_pack_file_that_does_not_read_is_skipped_with_a_warning(tmp_path, capl
     assert out[1]["probe"] is None
     rec = next(rec for rec in caplog.records if rec.name == "app.collection")
     assert rec.levelno == logging.WARNING and "Pack/05.mkv" in rec.getMessage()
+
+
+
+# --- errors kept only on a row --------------------------------------------------------------------------------------
+
+async def test_fetch_now_with_the_feed_down_is_in_the_log(caplog):
+    from app.api import library as library_api
+    from app.models import AnimeSeasonLink
+    from tests.feed_server import FeedServer
+    feeds = FeedServer()
+    feeds.status["/down.xml"] = 503
+    caplog.set_level(logging.DEBUG)
+    try:
+        link = AnimeSeasonLink(id=571, url=feeds.url("/down.xml"))
+        await library_api._fetch_now(None, link)
+    finally:
+        feeds.close()
+    assert link.error_reason_code == "feed_http_error"
+    rec = next(rec for rec in caplog.records if rec.name == "app.api.library")
+    assert rec.levelno == logging.WARNING and "link 571: RSS fetch failed: feed_http_error 503" in rec.getMessage()

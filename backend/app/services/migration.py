@@ -118,6 +118,8 @@ async def run_pending() -> float | None:
         try:
             await run()
         except StepFailed as e:
+            log.warning("first start: %s step failed: %s (%s), again in %d min", source, e.code,
+                        type(e.__cause__).__name__ if e.__cause__ else "no cause", RETRY_AFTER.total_seconds() // 60)
             await _set(source, state="failed", error=e.code, retry_at=now() + RETRY_AFTER)
             return RETRY_AFTER.total_seconds()
         except Exception:
