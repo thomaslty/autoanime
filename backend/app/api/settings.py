@@ -14,7 +14,7 @@ from app.db import get_session
 from app.events import hub
 from app.models import AnimeEpisode, AnimeSeasonRelease, Subgroup
 from app.api.library import ScheduleSyncIn
-from app.services import bangumi, jellyfin, library, llm, media_tools, schedule, settings_row, subgroups, titles, tmdb
+from app.services import bangumi, jellyfin, llm, media_tools, schedule, settings_row, storage, subgroups, titles, tmdb
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -149,7 +149,7 @@ async def check_path(body: PathIn, session: AsyncSession = Depends(get_session))
     if body.path == str(env.library_dir) and await library_offline(session):
         return {"ok": False, "readable": False, "writable": False, "code": "library_unreachable"}
     readable, writable = os.access(body.path, os.R_OK), os.access(body.path, os.W_OK)
-    usage = library.disk_usage(env.library_dir if body.path == str(env.library_dir) else env.downloads_dir) or {}
+    usage = await storage.usage("media" if body.path == str(env.library_dir) else "downloads") or {}
     return {"ok": readable and writable, "readable": readable, "writable": writable, **usage}
 
 

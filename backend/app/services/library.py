@@ -8,7 +8,6 @@ import functools
 import hashlib
 import os
 import re
-import shutil
 import stat
 from pathlib import Path
 
@@ -119,14 +118,6 @@ def root_reachable(expect_files: bool) -> bool:
     except OSError:
         return False
     return has_entries or not expect_files
-
-
-def disk_usage(path: Path) -> dict | None:
-    try:
-        u = shutil.disk_usage(path)
-        return {"freeBytes": u.free, "totalBytes": u.total}
-    except OSError:
-        return None
 
 
 CHUNK = 8 * 1024 * 1024

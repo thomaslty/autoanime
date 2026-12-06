@@ -59,3 +59,21 @@ async def test_the_outage_is_restored_when_the_share_answers_again(shares, db):
     os.chmod(shares / "media", 0o755)
     assert await storage.check_all() == ["media"]
     assert db.execute("SELECT restored, updated_time > created_time FROM storage_outage").fetchall() == [(True, True)]
+
+
+
+async def test_a_share_that_hangs_holds_one_thread_however_many_ask(shares, monkeypatch):
+    calls = []
+
+    def hung(code, expect_files):
+        calls.append(code)
+        time.sleep(0.5)
+        return None
+
+    monkeypatch.setattr(storage, "_check", hung)
+    monkeypatch.setattr(storage, "PROBE_SECONDS", 0.1)
+    monkeypatch.setattr(storage, "_asking", {})  # no check left running by an earlier test
+    answers = await asyncio.gather(*(storage.probe("media") for _ in range(5)))
+    assert answers == ["no answer in 0.1 s"] * 5
+    assert calls == ["media"]  # one thread waits on the share, not one per request
+    await asyncio.sleep(0.6)

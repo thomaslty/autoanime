@@ -624,3 +624,78 @@ async def test_the_library_scan_leaves_the_app_answering(stack, tmp_path, monkey
     finally:
         running.cancel()
     assert during and during[0] >= 10  # a 1-second check on the event loop would allow 0
+
+
+
+async def _in_library_then_damaged(stack, db, flip=True):
+    """Episode 1 in the library, then one byte of its download changed, the way a share can store it wrong."""
+    ep, _ = await download_until_importing(stack)
+    await run_worker()
+    t = await _torrent()
+    download = Path(t.save_path) / library.pick_video(engine.files(t.id))[0]
+    if flip:
+        data = bytearray(download.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        download.write_bytes(bytes(data))
+    return ep.id, download
+
+
+async def _download_again(episode_id):
+    async with SessionLocal() as session:
+        await downloads.start_download(session, await session.get(AnimeEpisode, episode_id))
+
+
+async def test_a_damaged_download_is_fetched_again_and_imported(stack, db, tmp_path, caplog):
+    episode_id, download = await _in_library_then_damaged(stack, db)
+    engine.session.apply_settings({"min_reconnect_time": 1})  # libtorrent calls a peer it just dropped again after 60 s
+    await _download_again(episode_id)
+    await run_worker()
+    assert "differ from the torrent, downloading them again" in caplog.text
+    assert (await _episode_1()).anime_episode_state_code in ("downloading", "checking")
+
+    async def in_library():
+        await run_worker()
+        return (await _episode_1()).anime_episode_state_code == "in_library"
+    assert await _wait(in_library), (await _episode_1()).anime_episode_state_code
+    seed = next((tmp_path / "seed").iterdir())
+    ep = await _episode_1()
+    assert hashlib.sha256(Path(ep.file_path).read_bytes()).digest() == hashlib.sha256(seed.read_bytes()).digest()
+    async with SessionLocal() as session:
+        assert (await pipeline.media_of(session, episode_id)).error_reason_code is None
+
+
+async def test_a_download_damaged_twice_stays_failed_with_the_reason(stack, db):
+    episode_id, download = await _in_library_then_damaged(stack, db)
+    async with SessionLocal() as session:  # the pieces were already downloaded once again
+        m = await pipeline.media_of(session, episode_id)
+        m.error_reason_code, m.error_message = "download_damaged", "1 piece(s) differ from the torrent"
+        await session.commit()
+    await _download_again(episode_id)
+    await run_worker()
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, episode_id)
+        m = await pipeline.media_of(session, episode_id)
+    assert ep.anime_episode_state_code == "failed"
+    assert m.error_reason_code == "download_damaged" and "differ from the torrent" in m.error_message
+    assert (await _torrent()).torrent_state_code == "seeding"  # no recheck: it never loops
+
+
+async def test_a_lost_downloads_share_during_the_check_waits_instead_of_failing(stack, db, tmp_path):
+    episode_id, download = await _in_library_then_damaged(stack, db, flip=False)
+    share = tmp_path / "downloads"
+    share.chmod(0)
+    try:
+        await _download_again(episode_id)
+        await run_worker()
+        job_id, status, attempts, scheduled_at = db.execute(
+            "SELECT id, status, attempts, scheduled_at FROM procrastinate_jobs WHERE task_name = 'check_media' "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        assert (status, attempts) == ("todo", 1) and scheduled_at > queue.now() + timedelta(seconds=30)
+        assert queue.job_errors[job_id]["code"] == "storage_unreachable"
+        assert (await _episode_1()).anime_episode_state_code == "checking"
+    finally:
+        share.chmod(0o755)
+    assert await queue.check_storage() == ["downloads"]
+    await run_worker()
+    await run_worker()
+    assert (await _episode_1()).anime_episode_state_code == "in_library"

@@ -1,6 +1,7 @@
 """The HTTP API on the local database: the screens' JSON, errors as {code, detail}, and live events."""
 import asyncio
 import json
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -12,8 +13,8 @@ from app import queue
 from app.config import get_settings
 from app.db import SessionLocal
 from app.main import create_app
-from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonRelease
-from app.services import catalog, dmhy, finder, tmdb, tvdb
+from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonRelease, StorageOutage, Torrent
+from app.services import catalog, dmhy, finder, storage, tmdb, tvdb
 from tests.factories import TAIKONG, weekly
 from tests.feed_server import FeedServer
 from tests.jellyfin_server import ANIME, KEY as JF_KEY, JellyfinServer
@@ -359,3 +360,59 @@ async def test_jellyfin_test_with_a_refused_key_or_no_jellyfin_says_so(api, jf, 
     monkeypatch.setattr(get_settings(), "jellyfin_url", "")
     for r in (await api.post("/api/settings/test-jellyfin"), await api.get("/api/settings/jellyfin-libraries")):
         assert r.status_code == 400 and r.json()["code"] == "jellyfin_not_configured"
+
+
+
+async def test_a_hung_media_share_never_stops_the_app_answering(api, monkeypatch):
+    real = storage._check
+
+    def hung(code, expect_files):
+        if code == "media":
+            time.sleep(1)  # the NAS gives no answer
+        return real(code, expect_files)
+
+    monkeypatch.setattr(storage, "_check", hung)
+    monkeypatch.setattr(storage, "PROBE_SECONDS", 0.2)
+    monkeypatch.setattr(storage, "_asking", {})  # no check left running by an earlier test
+    status = asyncio.create_task(api.get("/api/system/status"))
+    await asyncio.sleep(0.05)
+    started = time.monotonic()
+    assert (await api.get("/api/health")).status_code == 200
+    assert time.monotonic() - started < 0.5
+    assert (await status).json()["library"]["state"] == "unreachable"
+
+
+async def test_replacing_a_release_while_media_is_lost_changes_nothing(api, feeds, media):
+    await track(api, feeds)
+    file = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E03 - Three HDTV-1080p.mp4"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"x")
+    async with SessionLocal() as session:
+        ep = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 3))
+        ep.anime_episode_state_code, ep.file_path = "in_library", str(file)
+        session.add(Torrent(anime_season_release_id=ep.anime_season_release_id, torrent_state_code="seeding", save_path=str(media.parent / "downloads")))
+        await session.commit()
+        release_id = ep.anime_season_release_id
+    media.chmod(0)  # /media is away
+    try:
+        r = await api.put(f"/api/episodes/{ep.id}/release", json={"magnet": MAGNET})
+    finally:
+        media.chmod(0o755)
+    assert r.status_code == 409 and r.json() == {"code": "library_unreachable", "detail": {}}
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, ep.id)
+        old = await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == release_id))
+    assert (ep.anime_season_release_id, ep.file_path, ep.anime_episode_state_code) == (release_id, str(file), "in_library")
+    assert old is not None and old.torrent_state_code == "seeding" and file.exists()
+
+
+async def test_a_job_waiting_for_a_lost_share_says_so_after_a_restart(api, db):
+    job_id = await queue.defer("import_episode", lock="import-ep-1", torrent_id=1, episode_id=1)
+    db.execute("UPDATE procrastinate_jobs SET attempts = 3, scheduled_at = now() + interval '1 minute' WHERE id = %s", (job_id,))
+    queue.job_errors.clear()  # a restart forgets them
+    async with SessionLocal() as session:
+        session.add(StorageOutage(storage_code="media", error_message="Host is down (errno 112)"))
+        await session.commit()
+    job = next(j for j in (await api.get("/api/jobs")).json() if j["id"] == job_id)
+    assert (job["status"], job["attempts"], job["maxAttempts"]) == ("failed", 3, None)
+    assert job["error"] == {"code": "storage_unreachable", "detail": {"path": str(get_settings().library_dir)}}

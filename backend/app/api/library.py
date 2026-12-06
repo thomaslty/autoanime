@@ -504,8 +504,11 @@ async def list_episode_releases(episode_id: int, session: AsyncSession = Depends
 
 
 async def _replace_release(session: AsyncSession, ep: AnimeEpisode, release: AnimeSeasonRelease) -> dict:
-    """The old torrent and file go, so the episode never has two; then the new release downloads."""
+    """The old torrent and file go, so the episode never has two; then the new release downloads. Refused while /media
+    is lost: the old file could not go, and the new one would land beside it under another name."""
     from app.services import downloads
+    if ep.file_path and await library_offline(session):
+        raise ApiError("library_unreachable", 409)
     if ep.anime_season_release_id and ep.anime_season_release_id != release.id:
         old = await session.scalar(select(Torrent).where(Torrent.anime_season_release_id == ep.anime_season_release_id))
         if old is not None:

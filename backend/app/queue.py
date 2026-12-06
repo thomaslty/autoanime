@@ -30,6 +30,7 @@ from app.models import (
     Anime,
     AnimeEpisode,
     AnimeEpisodeEvent,
+    AnimeEpisodeMedia,
     AnimeSeason,
     AnimeSeasonLink,
     AnimeSeasonRelease,
@@ -52,19 +53,22 @@ job_errors: dict[int, dict] = {}  # last error per job id, shown on the queue pa
 
 class ShareRetry(BaseRetryStrategy):
     """A lost /media or /downloads: again every minute, with no end, and tick_storage pulls it to now once the share is
-    back. Any other error: like RETRY, 5 tries."""
+    back. Any other error: like `then`, 5 tries."""
     max_attempts = None
     WAIT = {"seconds": 60}
+
+    def __init__(self, then: RetryStrategy):
+        self.then = then
 
     def get_retry_decision(self, *, exception, job) -> RetryDecision | None:
         if isinstance(exception, storage.StorageUnreachable):
             return RetryDecision(retry_in=self.WAIT)
-        if job.attempts + 1 >= RETRY.max_attempts:  # RETRY alone runs a 6th time; the episode was marked Failed on the 5th
+        if job.attempts + 1 >= self.then.max_attempts:  # a RetryStrategy alone runs a 6th time; the episode was marked Failed on the 5th
             return None
-        return RETRY.get_retry_decision(exception=exception, job=job)
+        return self.then.get_retry_decision(exception=exception, job=job)
 
 
-SHARE_RETRY = ShareRetry()
+SHARE_RETRY = ShareRetry(RETRY)
 
 proc_app = procrastinate.App(connector=procrastinate.PsycopgConnector(conninfo=get_settings().database_url),
                              import_paths=["app.queue"])
@@ -288,7 +292,44 @@ async def queue_media(job: str, episode_id: int, torrent_id: int | None = None, 
             await session.commit()
 
 
-@proc_app.task(name="check_media", queue="media", retry=RETRY, pass_context=True)
+async def _pieces_check(context, session, ep: AnimeEpisode, t: Torrent, source: Path) -> str | None:
+    """Read the finished file back from /downloads and compare each piece with the torrent. None when it matches or
+    cannot be checked; else the episode's new state: downloading (the pieces that differ download again, once) or
+    failed (they differ again after that)."""
+    index = next((i for i, p, _ in engine.file_list(t.id) if Path(t.save_path) / p == source), None)
+    if index is None:
+        return None
+    try:
+        bad = await asyncio.to_thread(engine.bad_pieces, t.id, index)
+    except OSError as e:
+        if share := await storage.lost(e):
+            raise await _waits_for(context, share) from e
+        return None  # not readable: the probe after this says why
+    if bad is None:
+        log.warning("ep %s: %s has no v1 piece hashes, not checked against the torrent", ep.id, source.name)
+    if not bad:
+        return None
+    message = f"{len(bad)} piece(s) of {source.name} differ from the torrent"
+    m = await pipeline.media_of(session, ep.id)
+    if m is not None and m.error_reason_code == "download_damaged":
+        m.error_message = message
+        ep.anime_episode_state_code = "failed"
+        await session.commit()
+        log.error("ep %s: %s again after downloading them again, gave up", ep.id, message)
+        return "failed"
+    if m is None:
+        m = AnimeEpisodeMedia(anime_episode_id=ep.id, source_path=str(source), video_codec="", video_bit_depth=0,
+                              media_plan_code="hold")
+        session.add(m)
+    m.error_reason_code, m.error_message = "download_damaged", message
+    ep.anime_episode_state_code = t.torrent_state_code = "downloading"
+    await session.commit()
+    engine.recheck(t.id)
+    log.warning("ep %s: %s, downloading them again", ep.id, message)
+    return "downloading"
+
+
+@proc_app.task(name="check_media", queue="media", retry=SHARE_RETRY, pass_context=True)
 @announced
 async def check_media(context, episode_id: int) -> str | None:
     async with SessionLocal() as session:
@@ -305,7 +346,13 @@ async def check_media(context, episode_id: int) -> str | None:
         if source is None:
             _remember_error(context, "media_unreadable")
             raise RuntimeError("no video file to check")
-        state = await pipeline.check(session, ep, source, title, choose)
+        if state := await _pieces_check(context, session, ep, t, source):
+            await publish_episode(session, episode_id)
+            return state
+        try:
+            state = await pipeline.check(session, ep, source, title, choose)
+        except storage.StorageUnreachable as e:
+            raise await _waits_for(context, e)
         await publish_episode(session, episode_id)
         torrent_id = t.id
         priority = pipeline.COLLECTION_PRIORITY if from_collection else pipeline.WEEKLY_PRIORITY
@@ -316,7 +363,7 @@ async def check_media(context, episode_id: int) -> str | None:
     return state
 
 
-@proc_app.task(name="convert_episode", queue="convert", retry=CONVERT_RETRY, pass_context=True)
+@proc_app.task(name="convert_episode", queue="convert", retry=ShareRetry(CONVERT_RETRY), pass_context=True)
 @announced
 async def convert_episode(context, episode_id: int) -> str | None:
     async with SessionLocal() as session:
@@ -342,16 +389,25 @@ async def convert_episode(context, episode_id: int) -> str | None:
             (log.error if last else log.warning)("ep %s: 繁化姬 unreachable (%s)%s", episode_id, e.status or e.message,
                                                  ", gave up" if last else ", trying again")
             raise
-        except (convert.ConvertError, media.MediaError) as e:   # MediaError: the download is gone or unreadable
-            await session.refresh(ep)
-            m.error_reason_code, m.error_message, m.convert_step_code = e.code, e.message, None
-            ep.anime_episode_state_code = "failed"
-            await session.commit()
-            await publish_episode(session, episode_id)
-            _remember_error(context, e.code, message=e.message)
-            log.error("ep %s: convert failed: %s", episode_id, e.message)
-            return "failed"
-        except Exception:
+        except Exception as e:
+            if share := await storage.unreachable("downloads"):  # the file is fine, the share is away: wait for it
+                await session.rollback()
+                await session.refresh(ep)
+                m = await pipeline.media_of(session, episode_id)
+                m.convert_step_code = None
+                ep.anime_episode_state_code = "waiting_convert"
+                await session.commit()
+                await publish_episode(session, episode_id)
+                raise await _waits_for(context, share) from e
+            if isinstance(e, (convert.ConvertError, media.MediaError)):  # MediaError: the download is gone or unreadable
+                await session.refresh(ep)
+                m.error_reason_code, m.error_message, m.convert_step_code = e.code, e.message, None
+                ep.anime_episode_state_code = "failed"
+                await session.commit()
+                await publish_episode(session, episode_id)
+                _remember_error(context, e.code, message=e.message)
+                log.error("ep %s: convert failed: %s", episode_id, e.message)
+                return "failed"
             # never left on converting, where Retry and Keep are refused
             await session.rollback()
             await session.refresh(ep)
@@ -630,8 +686,9 @@ async def tick_storage(timestamp: int) -> int:
     return len(await check_storage())
 
 
-# The jobs that wait for each share while it is lost (SHARE_RETRY).
+# The jobs that wait for each share while it is lost (SHARE_RETRY), and the shares each job waits for.
 WAITING_ON = {"media": ["import_episode"], "downloads": ["check_media", "convert_episode", "import_episode"]}
+WAITING_FOR = {task: [code for code, tasks in WAITING_ON.items() if task in tasks] for tasks in WAITING_ON.values() for task in tasks}
 
 
 async def check_storage() -> list[str]:

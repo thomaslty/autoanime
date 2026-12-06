@@ -1,4 +1,6 @@
 """Health, the first-start migration's progress, and live events."""
+import asyncio
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select, text
@@ -9,7 +11,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import hub
 from app.models import Collection, Torrent
-from app.services import library
+from app.services import storage
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -18,9 +20,9 @@ router = APIRouter(prefix="/api")
 @router.get("/system/status")
 async def get_system_status(session: AsyncSession = Depends(get_session)):
     env = get_settings()
-    offline = await library_offline(session)
-    lib = {"path": str(env.library_dir), "state": "unreachable" if offline else "ok", **({} if offline else library.disk_usage(env.library_dir) or {})}
-    dl_usage = library.disk_usage(env.downloads_dir)
+    # each look at a share runs in a thread with a 10 s limit: a NAS that hangs never holds the app
+    offline, media_usage, dl_usage = await asyncio.gather(library_offline(session), storage.usage("media"), storage.usage("downloads"))
+    lib = {"path": str(env.library_dir), "state": "unreachable" if offline else "ok", **({} if offline else media_usage or {})}
     # a collection still being read, or read and not started, is hidden on Downloads: it is not counted here either
     active = await session.scalar(
         select(func.count()).select_from(Torrent)

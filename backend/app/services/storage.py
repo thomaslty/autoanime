@@ -9,6 +9,7 @@ import asyncio
 import errno
 import logging
 import os
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -70,13 +71,42 @@ def _check(storage_code: str, expect_files: bool) -> str | None:
     return None
 
 
+_asking: dict[tuple, asyncio.Task] = {}  # the check of each share still running in its thread
+
+
+async def _in_thread(key: tuple, fn, *args):
+    """Run a blocking look at a share in a thread, waiting PROBE_SECONDS at most. Callers while it runs share its answer,
+    so a share that hangs holds one thread, not one per status call."""
+    loop = asyncio.get_running_loop()
+    task = _asking.get(key)
+    if task is None or task.done() or task.get_loop() is not loop:
+        task = _asking[key] = loop.create_task(asyncio.to_thread(fn, *args))
+    return await asyncio.wait_for(asyncio.shield(task), PROBE_SECONDS)
+
+
 async def probe(storage_code: str, expect_files: bool = False) -> str | None:
     """None when the share answers, else why not. The check runs in a thread, so a share that hangs holds that thread
     only, never the event loop that serves the API and the worker."""
     try:
-        return await asyncio.wait_for(asyncio.to_thread(_check, storage_code, expect_files), PROBE_SECONDS)
+        return await _in_thread(("check", storage_code, expect_files), _check, storage_code, expect_files)
     except TimeoutError:
         return f"no answer in {PROBE_SECONDS:g} s"
+
+
+def _usage(storage_code: str) -> dict | None:
+    try:
+        u = shutil.disk_usage(path_of(storage_code))
+    except OSError:
+        return None
+    return {"freeBytes": u.free, "totalBytes": u.total}
+
+
+async def usage(storage_code: str) -> dict | None:
+    """The share's free and total bytes, or None when it does not answer in PROBE_SECONDS."""
+    try:
+        return await _in_thread(("usage", storage_code), _usage, storage_code)
+    except TimeoutError:
+        return None
 
 
 async def library_lists_files(session) -> bool:
@@ -107,6 +137,14 @@ async def lost(e: BaseException) -> StorageUnreachable | None:
         reason = describe(e)
     await report(code, reason)
     return StorageUnreachable(code, reason)
+
+
+async def unreachable(storage_code: str) -> StorageUnreachable | None:
+    """The share as a StorageUnreachable when it does not answer now, saved as an outage; None when it answers."""
+    if reason := await probe(storage_code):
+        await report(storage_code, reason)
+        return StorageUnreachable(storage_code, reason)
+    return None
 
 
 async def _open_outage(session, storage_code: str) -> StorageOutage | None:

@@ -6,8 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import queue
 from app.api.shapes import ApiError, iso, seeding_ends_at
 from app.db import get_session
-from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Collection, CollectionFile, Torrent
-from app.services import downloads, settings_row
+from app.models import (
+    Anime, AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, Collection, CollectionFile, StorageOutage, Torrent,
+)
+from app.services import downloads, settings_row, storage
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -192,6 +194,7 @@ async def _jobs(session: AsyncSession, queue_name: str, status: str, ids: list[i
         "(SELECT max(at) FROM procrastinate_events WHERE job_id = j.id AND type = 'started') AS started, "
         "(SELECT max(at) FROM procrastinate_events WHERE job_id = j.id AND type IN ('succeeded','failed','cancelled','aborted')) AS finished "
         f"FROM procrastinate_jobs j WHERE {' AND '.join(where)} ORDER BY j.id DESC LIMIT 300"), params)).all()
+    lost = set((await session.scalars(select(StorageOutage.storage_code).where(StorageOutage.restored.is_(False)))).all())
     out = []
     for r in rows:
         shown = {"aborted": "cancelled", "aborting": "doing"}.get(r.status, r.status)
@@ -205,9 +208,12 @@ async def _jobs(session: AsyncSession, queue_name: str, status: str, ids: list[i
             link = await session.get(AnimeSeasonLink, r.args.get("link_id"))
             if link and link.error_reason_code:
                 err = {"code": link.error_reason_code, "detail": {"status": link.error_http_status_number}}
+        if err is None and retrying and (share := next((c for c in queue.WAITING_FOR.get(r.task_name, ()) if c in lost), None)):
+            err = {"code": "storage_unreachable", "detail": {"path": str(storage.path_of(share))}}  # the reason a restart forgot
+        waits = err is not None and err["code"] == "storage_unreachable"
         out.append({"id": r.id, "queue": r.queue_name, "task": r.task_name, "target": await _target(session, r.task_name, r.args),
                     "status": shown, "attempts": r.attempts,
-                    "maxAttempts": queue.RETRY.max_attempts, "createdAt": iso(r.created), "startedAt": iso(r.started),
+                    "maxAttempts": None if waits else queue.RETRY.max_attempts, "createdAt": iso(r.created), "startedAt": iso(r.started),
                     "finishedAt": iso(r.finished), "nextRetryAt": iso(r.scheduled_at) if retrying else None,
                     "error": err if shown == "failed" else None})
     return out
