@@ -204,6 +204,113 @@ class BangumiSeasonSubject(Base):
     updated_time: Mapped[datetime] = updated()
 
 
+class BangumiDataSeason(Base):
+    """One Schedule season saved from bangumi-data; updated_time is its last successful sync."""
+    __tablename__ = "bangumi_data_season"
+    __table_args__ = (UniqueConstraint("year", "month"),)
+    id: Mapped[int] = pk()
+    year: Mapped[int] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class BangumiDataItem(Base):
+    """One bangumi-data show; bangumi_subject_id is Bangumi's id, kept without a foreign key (bgm.tv may not have it yet)."""
+    __tablename__ = "bangumi_data_item"
+    id: Mapped[int] = pk()
+    bangumi_subject_id: Mapped[int] = mapped_column(Integer, unique=True)
+    name_ja: Mapped[str] = mapped_column(Text)
+    name_zh: Mapped[str | None] = mapped_column(Text)
+    begin_time: Mapped[datetime] = mapped_column(TZ)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class BangumiDataSeasonItem(Base):
+    """Which bangumi-data shows are on which season, in bangumi-data's order."""
+    __tablename__ = "bangumi_data_season_item"
+    __table_args__ = (UniqueConstraint("bangumi_data_season_id", "bangumi_data_item_id"),)
+    id: Mapped[int] = pk()
+    bangumi_data_season_id: Mapped[int] = mapped_column(ForeignKey("bangumi_data_season.id", ondelete="CASCADE"))
+    bangumi_data_item_id: Mapped[int] = mapped_column(ForeignKey("bangumi_data_item.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class AcgsecretsSeason(Base):
+    """One Schedule season saved from acgsecrets.hk; updated_time is its last successful sync."""
+    __tablename__ = "acgsecrets_season"
+    __table_args__ = (UniqueConstraint("year", "month"),)
+    id: Mapped[int] = pk()
+    year: Mapped[int] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class AcgsecretsAnime(Base):
+    """One acgsecrets show; the key is acgsecrets' own id (/anime/2279/). bangumi_subject_id and syoboi_title_id are the
+    other sites' ids, kept without foreign keys."""
+    __tablename__ = "acgsecrets_anime"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    bangumi_subject_id: Mapped[int | None] = mapped_column(Integer)
+    syoboi_title_id: Mapped[int | None] = mapped_column(Integer)
+    name_zh: Mapped[str] = mapped_column(Text)
+    name_ja: Mapped[str] = mapped_column(Text)
+    premiere_date: Mapped[date | None]
+    cover_path: Mapped[str | None] = mapped_column(Text)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class AcgsecretsSeasonAnime(Base):
+    """Which acgsecrets shows are on which season, in the page's order."""
+    __tablename__ = "acgsecrets_season_anime"
+    __table_args__ = (UniqueConstraint("acgsecrets_season_id", "acgsecrets_anime_id"),)
+    id: Mapped[int] = pk()
+    acgsecrets_season_id: Mapped[int] = mapped_column(ForeignKey("acgsecrets_season.id", ondelete="CASCADE"))
+    acgsecrets_anime_id: Mapped[int] = mapped_column(ForeignKey("acgsecrets_anime.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class SyoboiQuarter(Base):
+    """One quarter saved from cal.syoboi.jp (/quarter/2026q4 is year 2026, quarter 4)."""
+    __tablename__ = "syoboi_quarter"
+    __table_args__ = (UniqueConstraint("year", "quarter"),)
+    id: Mapped[int] = pk()
+    year: Mapped[int] = mapped_column(Integer)
+    quarter: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class SyoboiTitle(Base):
+    """One syoboi title; the key is its TID. Japanese name only; bangumi_subject_id is Bangumi's id, no foreign key."""
+    __tablename__ = "syoboi_title"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    bangumi_subject_id: Mapped[int | None] = mapped_column(Integer)
+    name_ja: Mapped[str] = mapped_column(Text)
+    premiere_date: Mapped[date | None]
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class SyoboiQuarterTitle(Base):
+    """Which syoboi titles are on which quarter, in the page's order."""
+    __tablename__ = "syoboi_quarter_title"
+    __table_args__ = (UniqueConstraint("syoboi_quarter_id", "syoboi_title_id"),)
+    id: Mapped[int] = pk()
+    syoboi_quarter_id: Mapped[int] = mapped_column(ForeignKey("syoboi_quarter.id", ondelete="CASCADE"))
+    syoboi_title_id: Mapped[int] = mapped_column(ForeignKey("syoboi_title.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
 class AnimeSeason(Base):
     __tablename__ = "anime_season"
     __table_args__ = (UniqueConstraint("anime_id", "season_number"),)

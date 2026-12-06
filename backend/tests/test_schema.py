@@ -26,6 +26,30 @@ def seed_show(db):
     return anime, season, eps, rel
 
 
+SITE_TABLES = {
+    "bangumi_data": ("bangumi_data_season", "bangumi_data_item", "bangumi_data_season_item"),
+    "acgsecrets": ("acgsecrets_season", "acgsecrets_anime", "acgsecrets_season_anime"),
+    "syoboi": ("syoboi_quarter", "syoboi_title", "syoboi_quarter_title"),
+}
+
+
+def test_each_schedule_site_keeps_its_own_rows_beside_bgm_tvs(db):
+    db.execute("INSERT INTO bangumi_subject (id, name_zh, name_ja) VALUES (568244, '藥屋少女的呢喃 第三季', '薬屋のひとりごと 第3期')")
+    db.execute("INSERT INTO acgsecrets_anime (id, bangumi_subject_id, syoboi_title_id, name_zh, name_ja, premiere_date) "
+               "VALUES (2279, 568244, 8025, '藥師少女的獨語 第三季 前半', '薬屋のひとりごと 第3期 第1クール', '2026-10-02')")
+    season = db.execute("INSERT INTO acgsecrets_season (year, month) VALUES (2026, 10) RETURNING id").fetchone()[0]
+    db.execute("INSERT INTO acgsecrets_season_anime (acgsecrets_season_id, acgsecrets_anime_id, position) VALUES (%s, 2279, 1)", (season,))
+    db.execute("INSERT INTO bangumi_data_item (bangumi_subject_id, name_ja, name_zh, begin_time) "
+               "VALUES (568244, '薬屋のひとりごと 第3期', '藥師少女的獨語 第三季', '2026-10-02 14:00+00')")
+    db.execute("INSERT INTO syoboi_title (id, bangumi_subject_id, name_ja, premiere_date) VALUES (8025, 568244, '薬屋のひとりごと(第3期)', '2026-10-02')")
+    names = [db.execute(f"SELECT name_zh FROM {t} WHERE {c} = 568244").fetchone()[0]
+             for t, c in (("bangumi_subject", "id"), ("acgsecrets_anime", "bangumi_subject_id"), ("bangumi_data_item", "bangumi_subject_id"))]
+    assert names == ["藥屋少女的呢喃 第三季", "藥師少女的獨語 第三季 前半", "藥師少女的獨語 第三季"]
+    db.execute("DELETE FROM acgsecrets_season WHERE id = %s", (season,))
+    assert db.execute("SELECT count(*) FROM acgsecrets_season_anime").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM acgsecrets_anime").fetchone()[0] == 1
+
+
 def test_reference_rows_are_seeded(db):
     for table, count in REFERENCE.items():
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == count, table
