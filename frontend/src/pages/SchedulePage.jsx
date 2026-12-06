@@ -5,12 +5,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { getScheduleWall, getSettings, listScheduleSeasons, now } from "@/api/client"
+import { getScheduleWall, getSettings, listScheduleSeasons, now, syncSchedule } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { ErrorState, GridSkeleton, PageHeader, PosterArt, TvdbAttribution, WeekdayBadge } from "@/components/common"
 import { TrackDialog } from "@/components/anime/TrackDialog"
 import { BackfillDialog } from "@/components/anime/BackfillDialog"
+import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
 import { airSlot, formatMonthDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -111,6 +112,9 @@ export function SchedulePage() {
             <Button variant="outline" size="icon-sm" disabled={pos <= 0} onClick={() => goSeason(index[pos - 1].key)} aria-label={t("wall.newer")}>
               <ChevronRight />
             </Button>
+            <div className="ml-2">
+              <ScheduleSyncButton sync={(site) => syncSchedule(seasonKey, site)} onSynced={() => wall.reload({ quiet: true })} />
+            </div>
           </div>
         }
       >
