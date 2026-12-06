@@ -19,7 +19,7 @@ from app.services import catalog, dmhy, finder, storage, tmdb, tvdb
 from tests.factories import TAIKONG, weekly
 from tests.feed_server import FeedServer, rss
 from tests.jellyfin_server import ANIME, KEY as JF_KEY, JellyfinServer
-from tests.test_subgroups import NIA_FILTER, link_14_titles
+from tests.test_subgroups import ADWEB_FILTER, NIA_FILTER, link_14_titles
 
 FEEDS = Path(__file__).parent / "data" / "feeds"
 ORIGINAL = "目覚めたら最強装備と宇宙船持ちだったので、一戸建て目指して傭兵として自由に生きたい"
@@ -546,14 +546,14 @@ async def test_a_job_waiting_for_a_lost_share_says_so_after_a_restart(api, db):
 
 # --- a link's group, from the pop-up: link 14 of anime 243 on the server, its real titles --------------------------
 
-async def nia_link(api, feeds) -> tuple[dict, dict]:
-    """A second link from 三明治摆烂组, not on the list, so it is saved with no group (自訂)."""
+async def nia_link(api, feeds, episode_filter: str = NIA_FILTER, group: str | None = "三明治摆烂组") -> tuple[dict, dict]:
+    """A second link from a group not on the list (三明治摆烂组 by default), so it is saved with no group (自訂)."""
     tracked = await track(api, feeds)
     start = datetime(2026, 11, 24, 13, tzinfo=timezone.utc)
     feeds.feeds["/nia.xml"] = rss([(t, f"magnet:?xt=urn:btih:{hashlib.sha1(t.encode()).hexdigest()}", start + timedelta(days=7 * (ep - 7), minutes=i))
                                    for ep in (7, 8, 9) for i, t in enumerate(link_14_titles(ep))])
     r = await api.post(f"/api/seasons/{tracked['seasonId']}/links", json={
-        "url": feeds.url("/nia.xml"), "keyword": "利斯頓", "group": "三明治摆烂组", "teamId": None, "filter": NIA_FILTER})
+        "url": feeds.url("/nia.xml"), "keyword": "利斯頓", "group": group, "teamId": None, "filter": episode_filter})
     assert r.status_code == 200, r.text
     return tracked, r.json()["links"][1]
 
@@ -591,3 +591,12 @@ async def test_a_bad_name_rule_is_refused(api, feeds):
     assert (await api.get("/api/links/999999/subgroup")).status_code == 404
     season = (await api.get(f"/api/anime/{tracked['animeId']}")).json()["seasons"][0]
     assert season["links"][1]["group"] == "自訂" and len((await api.get("/api/subgroups")).json()) == 9
+
+
+async def test_a_typed_name_with_no_rule_gets_a_rule_that_matches_the_links_titles(api, feeds):
+    _, link = await nia_link(api, feeds, ADWEB_FILTER, group=None)
+    r = await api.post(f"/api/links/{link['id']}/subgroup", json={"name": "ADWeb", "pattern": "", "teamId": None, "languages": []})
+    assert r.status_code == 200 and r.json()["links"][1]["group"] == "ADWeb"
+    added = (await api.get("/api/subgroups")).json()[-1]
+    assert (added["name"], added["pattern"]) == ("ADWeb", "ADWeb")
+    assert added["sample"] == "Kyouran Reijou Nia Liston S01E09 1080p WEB-DL AAC H264-ADWeb"

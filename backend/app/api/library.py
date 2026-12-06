@@ -557,9 +557,10 @@ async def set_link_subgroup(link_id: int, body: LinkSubgroupIn, session: AsyncSe
                 raise ApiError("invalid_pattern")
             if not (body.name or body.teamId):
                 raise ApiError("invalid_pattern")
-            group = await subgroups.add(session, name=body.name, pattern=body.pattern, team_id=body.teamId,
-                                        language=(body.languages or [None])[0])
             read, _ = await subgroups.link_titles(session, link)
+            pattern = body.pattern or (subgroups.rule_for(body.name, read) if body.name else None)
+            group = await subgroups.add(session, name=body.name, pattern=pattern, team_id=body.teamId,
+                                        language=(body.languages or [None])[0])
             group.sample_title = next((t for t in read if subgroups.find([group], t)), None)
     await subgroups.attach(session, link, group)
     await session.commit()

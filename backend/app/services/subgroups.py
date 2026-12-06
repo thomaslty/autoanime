@@ -43,6 +43,12 @@ def pattern_for(name: str) -> str:
     return r"^[【\[]" + re.escape(name) + r"[】\]]"
 
 
+def rule_for(name: str, read: list[str]) -> str:
+    """The bracket rule when a title starts with the name in brackets, else the name anywhere in the title."""
+    bracket = pattern_for(name)
+    return bracket if any(re.search(bracket, titles.strip_repost(t)) for t in read) else re.escape(name)
+
+
 async def learn(session: AsyncSession, title: str, team_id: int | None = None) -> Subgroup | None:
     """A finished download from a group not on the list adds it at the bottom, as learned (certain)."""
     groups = await ordered(session)
@@ -84,7 +90,7 @@ async def recognize(session: AsyncSession, link: AnimeSeasonLink) -> dict:
         key, count = named.most_common(1)[0]
         sample = next(t for t in read if (titles.group_of(t) and normalize(titles.group_of(t)) == key))
         name = titles.group_of(sample)
-        pattern = pattern_for(name) if re.search(pattern_for(name), titles.strip_repost(sample)) else re.escape(name)
+        pattern = rule_for(name, [sample])
         guess = {"name": name, "pattern": pattern, "language": titles.parse(sample).subtitles or "", "sample": sample,
                  "decidedBy": "code", "confidence": round(count / len(read), 2), "reason": ""}
     elif read:
