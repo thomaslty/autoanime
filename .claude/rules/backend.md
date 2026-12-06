@@ -44,7 +44,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - An error code stored on a row (episode, torrent, link) gets an `error_reason` row in `backend/app/seed.sql` with English and 繁體 labels, and every code the API sends gets `errors.<code>` in both languages in `frontend/src/i18n/messages.js`, like `library_unreachable`, `media_unreadable` and `schedule_unreachable` — seen 5, code, 2026-12-06
 
 ## AI
-- Every AI step has a way without the AI: code reads it first, the AI gets only what code can't place (in one call), and with the AI off or silent those wait for you as You decide or are left out with their reason, like `finder.find_collections` with `llm.pack_seasons`, and `finder.find_releases` with `llm.same_show` — seen 2, human, 2026-12-06
+- Every AI step has a way without the AI: code reads it first, the AI gets only what code can't place (in one call), and with the AI off or silent those wait for you as You decide or are left out with their reason, like `finder.find_collections` with `llm.pack_seasons`, `finder.find_releases` with `llm.same_show`, and `subgroups.recognize` with `llm.subgroup_name` — seen 3, human, 2026-12-06
 
 ## Testing
 - An outside app a test talks to is a real HTTP server on 127.0.0.1 (`ThreadingHTTPServer`) that records the calls it got and can answer an error, never a mock of httpx; one that several test files use sits in `backend/tests/<app>_server.py`, like `jellyfin_server.py`, and `zhconvert_server.py`, `llm_server.py`, `schedule_sites_server.py` (four sites from real saved pages), and `Site` in `test_logs.py` — seen 8, code, 2026-12-06
