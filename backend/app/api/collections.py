@@ -1,4 +1,5 @@
 """Backfill: the collection routes and the plan page's shapes (mockup mock.js collectionSummary, collectionShape, fileShape)."""
+import logging
 from collections import Counter
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from app.services import collections, convert, library, llm, media, pipeline, ti
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 # an episode's state → its file's state on the plan page
 FILE_STATE = {"queued": "waiting", "downloading": "downloading", "checking": "checking", "waiting_convert": "waiting_convert",
@@ -359,6 +361,7 @@ async def add_collection(request: Request, session: AsyncSession = Depends(get_s
     except collections.CollectionError as e:
         raise _error(e)
     await session.commit()
+    log.info("collection %s added: %s", c.id, body.get("url") or body.get("releaseId") or "a .torrent file")
     await queue.defer("read_collection", lock=f"read-{c.id}", serial=queue.READ_SERIAL, collection_id=c.id)
     out = summary_json(await load(session, c.id))
     hub.publish("collection.updated", out)
@@ -431,6 +434,7 @@ async def start_collection(collection_id: int, session: AsyncSession = Depends(g
     except collections.CollectionError as e:
         raise _error(e)
     t = await collections.torrent_of(session, d.c)
+    log.info("collection %s started, replace existing files: %s", collection_id, d.c.replace_existing)
     for index in whole:
         await queue.collection_file_finished(t.id, index)
     out = shape_json(await load(session, collection_id))
@@ -465,6 +469,8 @@ async def remove_collection(collection_id: int, deleteData: bool = True, session
         await session.flush()
         await session.delete(release)
     await session.commit()
+    log.info("collection %s removed, %s; episodes back: %s", collection_id,
+             "its /downloads copy deleted" if deleteData else "its /downloads copy kept", touched)
     collections.remove_work(collection_id)
     if t is not None:
         hub.publish("torrent.removed", {"id": t.id})

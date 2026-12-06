@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useState } from "react"
 import {
-  AlertCircle, ArrowDownToLine, Ban, CheckCircle2, CircleHelp, Clock, Cpu, Download, FolderInput, Hourglass, RefreshCw, ScanSearch, Search, Sparkles,
+  AlertCircle, CircleDashed, ArrowDownToLine, Ban, CheckCircle2, CircleHelp, Clock, Cpu, Download, FolderInput, Hourglass, RefreshCw, ScanSearch, Search, Sparkles,
   Trash2, UserCheck, WandSparkles, X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -62,6 +62,7 @@ export function WeekdayBadge({ weekday, time, className }) {
 
 const STATE_STYLE = {
   not_aired: { icon: Clock, cls: "border-border text-muted-foreground bg-transparent" },
+  missing: { icon: CircleDashed, cls: "border-dashed border-border bg-transparent text-muted-foreground" },
   wanted: { icon: Search, cls: "border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200" },
   available: { icon: Download, cls: "border-sky-300 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200" },
   queued: { icon: Hourglass, cls: "border-border bg-secondary text-secondary-foreground" },

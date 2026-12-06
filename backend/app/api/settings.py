@@ -1,4 +1,5 @@
 """Settings (keys from .env are shown read-only) and the subgroup priority list."""
+import logging
 import re
 import time
 from decimal import Decimal
@@ -14,10 +15,11 @@ from app.db import get_session
 from app.events import hub
 from app.models import AnimeEpisode, AnimeSeasonRelease, Subgroup
 from app.api.library import ScheduleSyncIn
-from app.services import bangumi, jellyfin, library, llm, media_tools, schedule, settings_row, subgroups, titles, tmdb
+from app.services import bangumi, jellyfin, llm, media_tools, schedule, settings_row, storage, subgroups, titles, tmdb
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 
 def settings_json(s) -> dict:
@@ -54,6 +56,7 @@ async def get_settings_route(session: AsyncSession = Depends(get_session)):
 @router.patch("/settings")
 async def update_settings(patch: dict, session: AsyncSession = Depends(get_session)):
     s = await settings_row.load(session)
+    before = settings_json(s)
     if patch.get("language") in ("en", "zh-TW"):
         s.ui_language_code = patch["language"]
     if patch.get("titleLanguage") in ("zh-TW", "ja", "en"):
@@ -88,6 +91,7 @@ async def update_settings(patch: dict, session: AsyncSession = Depends(get_sessi
     await session.commit()
     engine.apply_limits(s.max_active_downloads, s.download_limit_kbps, s.upload_limit_kbps)
     out = settings_json(s)
+    log.info("settings saved: %s", {k: v for k, v in out.items() if v != before.get(k)} or "nothing changed")
     hub.publish("settings.updated", out)
     return out
 
@@ -149,7 +153,7 @@ async def check_path(body: PathIn, session: AsyncSession = Depends(get_session))
     if body.path == str(env.library_dir) and await library_offline(session):
         return {"ok": False, "readable": False, "writable": False, "code": "library_unreachable"}
     readable, writable = os.access(body.path, os.R_OK), os.access(body.path, os.W_OK)
-    usage = library.disk_usage(env.library_dir if body.path == str(env.library_dir) else env.downloads_dir) or {}
+    usage = await storage.usage("media" if body.path == str(env.library_dir) else "downloads") or {}
     return {"ok": readable and writable, "readable": readable, "writable": writable, **usage}
 
 
@@ -185,6 +189,7 @@ async def reorder_subgroups(body: OrderIn, session: AsyncSession = Depends(get_s
     for pos, gid in enumerate(ordered, 1):
         groups[gid].position = pos
     await session.commit()
+    log.info("subgroups in order %s", ordered)
     return await subgroups_json(session)
 
 
@@ -214,6 +219,7 @@ async def add_subgroup(body: SubgroupIn, session: AsyncSession = Depends(get_ses
                          dmhy_team_id=body.teamId, subgroup_source_code="manual",
                          language_label=(body.languages or [None])[0]))
     await session.commit()
+    log.info("subgroup added: %s, team %s, pattern %s", body.name, body.teamId, body.pattern)
     return await subgroups_json(session)
 
 
@@ -232,6 +238,7 @@ async def update_subgroup(group_id: int, body: SubgroupIn, session: AsyncSession
     if body.languages is not None:
         g.language_label = (body.languages or [None])[0]
     await session.commit()
+    log.info("subgroup %s changed: %s", g.id, body.model_dump(exclude_none=True))
     return await subgroups_json(session)
 
 
@@ -241,6 +248,7 @@ async def delete_subgroup(group_id: int, session: AsyncSession = Depends(get_ses
     if g is not None:
         await session.delete(g)
         await session.commit()
+        log.info("subgroup %s removed: %s", group_id, g.name)
     return await subgroups_json(session)
 
 

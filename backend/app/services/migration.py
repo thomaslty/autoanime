@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.events import hub
 from app.models import Anime, AnimeEpisode, AnimeEpisodeEvent, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, DataMigrationStep
-from app.services import catalog, dmhy, library, subgroups, titles, tmdb
+from app.services import catalog, dmhy, http, library, subgroups, titles, tmdb
 from app.services.tvdb import TvdbEpisode
 
 log = logging.getLogger(__name__)
@@ -118,6 +118,8 @@ async def run_pending() -> float | None:
         try:
             await run()
         except StepFailed as e:
+            log.warning("first start: %s step failed: %s (%s), again in %d min", source, e.code,
+                        type(e.__cause__).__name__ if e.__cause__ else "no cause", RETRY_AFTER.total_seconds() // 60)
             await _set(source, state="failed", error=e.code, retry_at=now() + RETRY_AFTER)
             return RETRY_AFTER.total_seconds()
         except Exception:
@@ -347,7 +349,7 @@ async def import_sonarr() -> None:
             await session.commit()
         return
     async with httpx.AsyncClient(base_url=env.migrate_sonarr_url.rstrip("/"), headers={"X-Api-Key": env.migrate_sonarr_api_key},
-                                 timeout=30) as client:
+                                 timeout=30, transport=http.LoggingTransport()) as client:
         async def get(path: str, **params):
             try:
                 r = await client.get(path, params=params)

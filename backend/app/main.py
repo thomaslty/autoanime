@@ -22,6 +22,17 @@ from app.events import hub
 from app.services import downloads, http
 
 log = logging.getLogger("autoanime")
+api_log = logging.getLogger("app.api")
+
+
+def _log_answer(request: Request, status: int, body: dict, exc: Exception) -> None:
+    """One line per error answer: 500 and up at WARNING, the rest (your input) at INFO, with the error underneath.
+    Never a query string: TMDB's key sits in the address httpx puts in its messages."""
+    cause = exc.__cause__ or exc.__context__
+    why = f" ({type(cause).__name__}: {http.without_query(str(cause))[:2000]})" if cause else ""
+    detail = f" {body['detail']}" if body.get("detail") else ""
+    api_log.log(logging.WARNING if status >= 500 else logging.INFO, "%s %s → %d %s%s%s",
+                request.method, request.url.path, status, body.get("code"), detail, why)
 
 
 @asynccontextmanager
@@ -66,11 +77,14 @@ def create_app() -> FastAPI:
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
         body = exc.detail if isinstance(exc.detail, dict) and "code" in exc.detail else {"code": "not_found" if exc.status_code == 404 else "unknown", "detail": {}}
+        _log_answer(request, exc.status_code, body, exc)
         return JSONResponse(body, status_code=exc.status_code)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
-        return JSONResponse({"code": "invalid_request", "detail": {"errors": [e.get("msg") for e in exc.errors()][:5]}}, status_code=422)
+        body = {"code": "invalid_request", "detail": {"errors": [e.get("msg") for e in exc.errors()][:5]}}
+        _log_answer(request, 422, body, exc)
+        return JSONResponse(body, status_code=422)
 
     for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router, images_api.router,
                    collections_api.router):

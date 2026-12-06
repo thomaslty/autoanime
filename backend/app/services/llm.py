@@ -72,9 +72,12 @@ async def same_show(*, name_zh: str, name_ja: str, name_en: str | None, season: 
         r.raise_for_status()
         msg = r.json()["choices"][0]["message"]
         data = _json(msg.get("content") or "") or _json(msg.get("reasoning_content") or "")
-    except (httpx.HTTPError, KeyError, ValueError):
+    except (httpx.HTTPError, KeyError, ValueError) as e:
+        log.warning("same-show check for %s season %d: no answer (%s), the release waits for you", name_zh, season, type(e).__name__)
         return None
     if not data or "same" not in data:
+        log.warning("same-show check for %s season %d: the answer held no verdict, the release waits for you: %s",
+                    name_zh, season, (msg.get("content") or "")[:2000])
         return None
     verdict = LlmVerdict(same=bool(data["same"]), confidence=float(data.get("confidence") or 0), reason=str(data.get("reason") or ""))
     _cache[key] = verdict
