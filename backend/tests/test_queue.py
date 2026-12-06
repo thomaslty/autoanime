@@ -699,3 +699,36 @@ async def test_a_lost_downloads_share_during_the_check_waits_instead_of_failing(
     await run_worker()
     await run_worker()
     assert (await _episode_1()).anime_episode_state_code == "in_library"
+
+
+
+async def test_a_seeding_torrent_comes_back_from_a_lost_downloads_share_as_seeding(stack):
+    link_id, _ = await show(stack.url("/rss.xml"))
+    async with SessionLocal() as session:
+        link = await session.get(AnimeSeasonLink, link_id)
+        release = AnimeSeasonRelease(anime_season_id=link.anime_season_id, release_source_code="rss", title=TITLE,
+                                     info_hash="b" * 40, published_time=datetime.now(UTC))
+        session.add(release)
+        await session.flush()
+        session.add(Torrent(anime_season_release_id=release.id, torrent_state_code="error", progress=Decimal("1"),
+                            error_reason_code="downloads_unreachable", save_path=str(get_settings().downloads_dir)))
+        await session.commit()
+    async with SessionLocal() as session:
+        assert await downloads.resume_waiting(session) == 1
+    t = await _torrent()
+    assert (t.torrent_state_code, t.error_reason_code) == ("seeding", None)  # tick_seeding still ends its seeding
+
+
+async def test_waiting_for_a_lost_share_uses_none_of_the_five_tries(stack, db, tmp_path):
+    media_dir = tmp_path / "media"
+    media_dir.chmod(0)
+    try:
+        await download_until_importing(stack)
+        job_id, _, attempts, _ = _import_job(db)
+        assert attempts == 1
+        for _ in range(3):  # three more minutes with /media away
+            db.execute("UPDATE procrastinate_jobs SET scheduled_at = now() WHERE id = %s", (job_id,))
+            await run_worker()
+        assert _import_job(db)[2] == 1, "each wait for /media took one of the 5 tries"
+    finally:
+        media_dir.chmod(0o755)

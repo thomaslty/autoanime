@@ -171,6 +171,13 @@ async def download_episode(context, episode_id: int) -> None:
 
 async def _waits_for(context, share: storage.StorageUnreachable) -> storage.StorageUnreachable:
     _remember_error(context, storage.StorageUnreachable.code, path=share.path)
+    if context and context.job:
+        # A wait for a lost share is not a try: Procrastinate adds 1 to attempts when it schedules the retry, so taking
+        # 1 off here leaves the 5 tries (RETRY, CONVERT_RETRY) for real failures, however long the share is away.
+        async with SessionLocal() as session:
+            await session.execute(text("UPDATE procrastinate_jobs SET attempts = greatest(attempts - 1, 0) WHERE id = :id"),
+                                  {"id": context.job.id})
+            await session.commit()
     log.warning("job %s waits for %s: %s", context.job.id if context and context.job else "-", share.path, share.message)
     return share
 

@@ -239,7 +239,9 @@ async def resume_waiting(session: AsyncSession) -> int:
                                                           Torrent.error_reason_code == "downloads_unreachable"))).all()
     for t in waiting:
         engine.resume_after_error(t.id)
-        t.torrent_state_code, t.error_reason_code, t.error_message = "downloading", None, None
+        # one that had finished seeds on, so tick_seeding still ends it at the ratio or the days
+        t.torrent_state_code = "seeding" if t.progress >= 1 else "downloading"
+        t.error_reason_code = t.error_message = None
     await session.commit()
     for t in waiting:
         await publish_torrent(session, t)
