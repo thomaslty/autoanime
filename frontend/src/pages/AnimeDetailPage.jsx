@@ -14,19 +14,20 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
   addCollection, addSeasonLink, checkSeasonNow, deleteEpisodeFile, downloadEpisode, getAnime, keepEpisodeFile, now, redownloadEpisode, removeSeasonLink,
-  reorderSeasonLinks, retryEpisodeMedia, skipEpisode, syncSeasonSchedule, updateAnime, updateSeason, updateSeasonLink,
+  reorderSeasonLinks, retryEpisodeMedia, skipEpisode, syncSeasonSchedule, updateAnime, updateEpisode, updateSeason, updateSeasonLink,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { EpisodeStateBadge, ErrorState, FilterText, Mono, PosterArt, useToast } from "@/components/common"
 import { ConfirmDialog, OverrideDialog, ReleasesDialog, SOURCE_ICON } from "@/components/anime/EpisodeDialogs"
-import { ReleaseFinder } from "@/components/anime/ReleaseFinder"
+import { ReleaseFinder, subtitleKinds } from "@/components/anime/ReleaseFinder"
 import { MediaLine } from "@/components/anime/MediaLine"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
 import { formatAgo, formatBytes, formatDate, formatMonthDay, formatRate, pad2 } from "@/lib/format"
@@ -322,6 +323,22 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
               </div>
               <p className="text-xs text-muted-foreground">{t("season.offsetHelp", { offset: Number(offset) || 0, rss: 1 + (Number(offset) || 0) })}</p>
             </div>
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">{t("season.subtitles")}</Label>
+              <Select
+                value={season.subtitle}
+                disabled={busy === "subtitle"}
+                onValueChange={(v) => act("subtitle", async () => onSeason(await updateSeason(season.id, { subtitle: v })), t("season.subtitlesSaved", { kind: t(`episodes.subs.kind.${v}`) }))}
+              >
+                <SelectTrigger size="sm" className="h-8 w-full text-xs" data-testid="season-subtitle"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {subtitleKinds(season.subtitleLanguages).map((k) => (
+                    <SelectItem key={k} value={k} className="text-xs">{t(`episodes.subs.kind.${k}`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">{t("season.subtitlesHint")}</p>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -341,6 +358,7 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
                   <TableHead className="w-24">{t("episodes.col.aired")}</TableHead>
                   <TableHead className="w-40">{t("episodes.col.state")}</TableHead>
                   <TableHead>{t("episodes.col.release")}</TableHead>
+                  <TableHead className="w-64">{t("episodes.col.subtitles")}</TableHead>
                   <TableHead className="w-40 pr-5 text-right">{t("episodes.col.actions")}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -357,6 +375,11 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
                     onRetryMedia={() => act(`dl-${ep.id}`, async () => onEpisode(await retryEpisodeMedia(ep.id)), t("media.retried", { n: ep.number }))}
                     onKeep={() => act(`dl-${ep.id}`, async () => onEpisode(await keepEpisodeFile(ep.id)), t("media.keepDone", { n: ep.number }))}
                     onSkip={(skip) => act(`skip-${ep.id}`, async () => onEpisode(await skipEpisode(ep.id, skip)))}
+                    onSubtitle={(kind) =>
+                      act(`sub-${ep.id}`, async () => onEpisode(await updateEpisode(ep.id, { subtitle: kind })),
+                        ep.media ? t("episodes.subs.later", { n: ep.number })
+                          : kind ? t("episodes.subs.saved", { n: ep.number, kind: t(`episodes.subs.kind.${kind}`) })
+                          : t("episodes.subs.back", { n: ep.number }))}
                     onReleases={() => setReleasesFor(ep)}
                     onOverride={() => setOverrideFor(ep)}
                     onDelete={() => setDeleteFor(ep)}
@@ -472,7 +495,41 @@ function AttentionBanner({ attention, onAddLink }) {
   )
 }
 
-function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onRetryMedia, onKeep, onSkip, onReleases, onOverride, onDelete }) {
+/** What happens to this episode's file after it downloads, until the check has run (then MediaLine says what it did). */
+/** One episode's subtitles: follow the season, or its own pick from what the title (before download) or the file (after) has. */
+function EpisodeSubtitle({ ep, season, busy, onPick }) {
+  const { t } = useT()
+  if (["skipped", "removed"].includes(ep.state)) return <span className="text-xs text-muted-foreground">—</span>
+  const found = ep.subtitlesFound
+  return (
+    <div className="space-y-1">
+      <Select value={ep.subtitle ?? "__season"} onValueChange={(v) => onPick(v === "__season" ? null : v)} disabled={busy === `sub-${ep.id}`}>
+        <SelectTrigger size="sm" className={cn("h-7 w-full text-xs", ep.subtitle && "border-sky-400 dark:border-sky-700")} data-testid={`ep-sub-${ep.number}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="max-h-80">
+          <SelectGroup>
+            {found ? <SelectLabel className="text-[11px]">{found.from === "file" ? t("episodes.subs.fromFile") : t("episodes.subs.fromTitle", { hint: found.hint })}</SelectLabel> : null}
+            <SelectItem value="__season" className="text-xs">
+              <span className="text-muted-foreground">{t("episodes.subs.season")}</span>
+              {t(`episodes.subs.kind.${season.subtitle}`)}
+            </SelectItem>
+            {subtitleKinds(found?.languages || season.subtitleLanguages).map((k) => (
+              <SelectItem key={k} value={k} className="text-xs">{t(`episodes.subs.kind.${k}`)}</SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {ep.subtitle ? (
+        <button className="text-[11px] text-sky-700 hover:underline dark:text-sky-300" onClick={() => onPick(null)} data-testid={`ep-sub-reset-${ep.number}`}>
+          {t("episodes.subs.reset")}
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onRetryMedia, onKeep, onSkip, onSubtitle, onReleases, onOverride, onDelete }) {
   const { t } = useT()
   const rel = ep.release
   const SourceIcon = rel ? SOURCE_ICON[rel.source] || Rss : null
@@ -548,6 +605,9 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onRetryMe
           <span className="text-xs text-muted-foreground">{t("episodes.noRelease")}</span>
         )}
       </TableCell>
+      <TableCell className="align-top">
+        <EpisodeSubtitle ep={ep} season={season} busy={busy} onPick={onSubtitle} />
+      </TableCell>
       <TableCell className="pr-5 text-right align-top">
         <div className="flex items-center justify-end gap-1">
           {primary ? (
@@ -563,27 +623,31 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onRetryMe
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                {ep.state === "needs_review" ? (
-                  <DropdownMenuItem onSelect={onKeep}><Check />{t("media.keep")}</DropdownMenuItem>
-                ) : null}
-                {ep.release && !["downloading", "in_library", "needs_review", "checking", "waiting_convert", "converting", "importing"].includes(ep.state) ? (
-                  <DropdownMenuItem onSelect={onDownload}><Download />{t("episodes.downloadThis")}</DropdownMenuItem>
-                ) : null}
-                <DropdownMenuItem onSelect={onReleases}><RefreshCw />{t("episodes.switchRelease")}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={onOverride}><Link2 />{t("episodes.overrideMenu")}</DropdownMenuItem>
-                <DropdownMenuSeparator />
-                {ep.state === "skipped" ? (
-                  <DropdownMenuItem onSelect={() => onSkip(false)}><RotateCcw />{t("episodes.unskip")}</DropdownMenuItem>
-                ) : ep.state !== "in_library" ? (
-                  <DropdownMenuItem onSelect={() => onSkip(true)}><Ban />{t("episodes.skip")}</DropdownMenuItem>
-                ) : null}
-                {ep.state === "removed" || ep.state === "failed" ? (
-                  <DropdownMenuItem onSelect={onRetry}><RotateCcw />{t("episodes.redownload")}</DropdownMenuItem>
-                ) : null}
-                {ep.state === "in_library" || ep.state === "unknown" ? (
-                  <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />{t("episodes.deleteFile")}</DropdownMenuItem>
-                ) : null}
+              <DropdownMenuContent align="end" className="w-60">
+                {(
+                  <>
+                    {ep.state === "needs_review" ? (
+                      <DropdownMenuItem onSelect={onKeep}><Check />{t("media.keep")}</DropdownMenuItem>
+                    ) : null}
+                    {ep.release && !["downloading", "in_library", "needs_review", "checking", "waiting_convert", "converting", "importing"].includes(ep.state) ? (
+                      <DropdownMenuItem onSelect={onDownload}><Download />{t("episodes.downloadThis")}</DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem onSelect={onReleases}><RefreshCw />{t("episodes.switchRelease")}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={onOverride}><Link2 />{t("episodes.overrideMenu")}</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    {ep.state === "skipped" ? (
+                      <DropdownMenuItem onSelect={() => onSkip(false)}><RotateCcw />{t("episodes.unskip")}</DropdownMenuItem>
+                    ) : ep.state !== "in_library" ? (
+                      <DropdownMenuItem onSelect={() => onSkip(true)}><Ban />{t("episodes.skip")}</DropdownMenuItem>
+                    ) : null}
+                    {ep.state === "removed" || ep.state === "failed" ? (
+                      <DropdownMenuItem onSelect={onRetry}><RotateCcw />{t("episodes.redownload")}</DropdownMenuItem>
+                    ) : null}
+                    {ep.state === "in_library" || ep.state === "unknown" ? (
+                      <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />{t("episodes.deleteFile")}</DropdownMenuItem>
+                    ) : null}
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
@@ -595,7 +659,7 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onRetryMe
 
 function AddLinkDialog({ open, onOpenChange, anime, season, onAdded }) {
   const { t, title } = useT()
-  const [value, setValue] = useState({ primary: null, backup: null, filter: "", offset: season.offset })
+  const [value, setValue] = useState({ primary: null, backup: null, filter: "", offset: season.offset, subtitle: season.subtitle })
   const [saving, setSaving] = useState(false)
   const previous = anime.seasons.filter((s) => s.number < season.number).reduce((n, s) => n + s.episodeCount, 0)
   const query = useMemo(
@@ -615,6 +679,8 @@ function AddLinkDialog({ open, onOpenChange, anime, season, onAdded }) {
     setSaving(true)
     try {
       let next = await addSeasonLink(season.id, { ...value.primary.link, filter: value.filter })
+      const subtitle = value.primary.subtitleSource === "track" ? value.subtitle || "track:zh-Hant" : season.subtitle
+      if (subtitle !== season.subtitle) next = await updateSeason(season.id, { subtitle })
       if (Number(value.offset) !== season.offset) next = await updateSeason(season.id, { offset: Number(value.offset) || 0 })
       onAdded(next)
     } finally {

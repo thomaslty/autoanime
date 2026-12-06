@@ -105,7 +105,7 @@ export function MediaLine({ media, state, className }) {
       return (
         <p className={cn("mt-0.5 flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400", className)} data-testid="media-ok">
           <CheckCircle2 className="size-3 shrink-0" />
-          {t("media.ok", { video: videoLabel(media.video) })}
+          {t(media.subtitles?.from === "track" ? "media.inside" : "media.ok", { video: videoLabel(media.video) })}
         </p>
       )
     }
