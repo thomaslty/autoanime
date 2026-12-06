@@ -138,7 +138,7 @@ const zhTW = {
     download: "下載", downloadThis: "下載這一集", redownload: "重新下載", override: "貼上連結", overrideMenu: "貼上磁力連結 / 種子…",
     switchRelease: "換版本…", skip: "略過這一集", unskip: "取消略過", deleteFile: "刪除檔案…", more: "更多動作",
     alternatives: "另有 {n} 個版本", noRelease: "還沒有資源", started: "第 {n} 集開始下載",
-    deleteTitle: "刪除第 {n} 集的檔案？", deleteDesc: "會刪除 {path}。這一集會標成「已移除」，之後不會自動重新下載，需要時再按「重新下載」。",
+    deleteTitle: "刪除第 {n} 集的檔案？", deleteDesc: "會刪除 {path}。這一集會標成「已移除」；下次檢查連結時，自動模式會重新下載，手動模式會列出資源讓你下載。",
     deleteConfirm: "刪除檔案", deleted: "已刪除第 {n} 集的檔案",
   },
   episodeState: {
@@ -561,7 +561,7 @@ const en = {
     download: "Download", downloadThis: "Download this episode", redownload: "Download again", override: "Paste link", overrideMenu: "Paste magnet / torrent…",
     switchRelease: "Switch release…", skip: "Skip episode", unskip: "Unskip", deleteFile: "Delete file…", more: "More",
     alternatives: "{n} other versions", noRelease: "No release yet", started: "Ep {n} started",
-    deleteTitle: "Delete the file of ep {n}?", deleteDesc: "Deletes {path}. The episode becomes Removed and is never downloaded again by itself.",
+    deleteTitle: "Delete the file of ep {n}?", deleteDesc: "Deletes {path}. The episode becomes Removed; at the next feed check an auto season downloads it again and a manual one offers it.",
     deleteConfirm: "Delete file", deleted: "Ep {n} file deleted",
   },
   episodeState: {
