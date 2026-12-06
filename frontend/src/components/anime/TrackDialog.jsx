@@ -1,55 +1,31 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router"
-import { AlertTriangle, Check, Hand, Loader2, Zap } from "lucide-react"
+import { Check, Hand, Loader2, Zap } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { addSeasonLink, matchScheduleEntry, trackAnime } from "@/api/client"
+import { addSeasonLink, trackAnime } from "@/api/client"
 import { useT } from "@/i18n"
-import { ErrorState, PosterArt, useToast } from "@/components/common"
+import { useToast } from "@/components/common"
 import { ReleaseFinder } from "./ReleaseFinder"
-import { formatDate } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-const STEPS = ["match", "releases", "mode"]
+const STEPS = ["releases", "mode"]
 
 /**
- * Track an anime season. From the wall (`entry`, a Bangumi row → TMDB match)
- * or from search (`tmdb`, already a TMDB show).
+ * Track one season of a show you added, from its page: the show is known already, so the dialog starts at finding
+ * releases. `anime` is the page's show; `seasonNumber` the Untracked season you pressed Track on.
  */
-export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, onTracked }) {
-  const { t, language, title } = useT()
+export function TrackDialog({ anime, seasonNumber, open, onOpenChange, onTracked }) {
+  const { t, title } = useT()
   const toast = useToast()
   const navigate = useNavigate()
   const [step, setStep] = useState(0)
-  const [match, setMatch] = useState(null)
-  const [matchError, setMatchError] = useState(null)
-  const [matching, setMatching] = useState(false)
-  const [candidateId, setCandidateId] = useState(null)
-  const [seasonNumber, setSeasonNumber] = useState(1)
   const [finder, setFinder] = useState({ primary: null, backup: null, filter: "", offset: 0 })
   const [mode, setMode] = useState("auto")
   const [backfill, setBackfill] = useState(true)
   const [saving, setSaving] = useState(false)
-
-  const loadMatch = async () => {
-    setMatching(true)
-    setMatchError(null)
-    try {
-      const r = await matchScheduleEntry(entry.bangumiId)
-      setMatch(r)
-      setCandidateId(r.candidates[0].tmdbId)
-      setSeasonNumber(r.candidates[0].suggestedSeason)
-    } catch (e) {
-      setMatchError(e)
-    } finally {
-      setMatching(false)
-    }
-  }
 
   useEffect(() => {
     if (!open) return
@@ -57,21 +33,22 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
     setFinder({ primary: null, backup: null, filter: "", offset: 0 })
     setMode("auto")
     setBackfill(true)
-    if (entry) {
-      setMatch(null)
-      loadMatch()
-    } else if (tmdb) {
-      setMatch({ entry: null, candidates: [{ ...tmdb, confidence: "high", suggestedSeason: initialSeason || tmdb.seasons[tmdb.seasons.length - 1].number }] })
-      setCandidateId(tmdb.tmdbId)
-      setSeasonNumber(initialSeason || tmdb.seasons[tmdb.seasons.length - 1].number)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, entry?.bangumiId, tmdb?.tmdbId])
+  }, [open, anime?.id, seasonNumber])
 
-  const candidate = match?.candidates.find((c) => c.tmdbId === candidateId)
+  const candidate = useMemo(
+    () =>
+      anime
+        ? {
+            tmdbId: anime.tmdbId, tvdbId: anime.tvdbId, tvdbName: anime.tvdbName, nameZh: anime.nameZh, nameOriginal: anime.nameOriginal,
+            firstAirYear: anime.year, hue: anime.hue, overview: anime.overview,
+            seasons: anime.seasons.map((s) => ({ number: s.number, episodeCount: s.episodeCount, airDate: s.premiere })),
+          }
+        : null,
+    [anime],
+  )
   const season = candidate?.seasons.find((s) => s.number === seasonNumber)
   const previousSeasonEpisodes = useMemo(
-    () => (candidate ? candidate.seasons.filter((s) => s.number < seasonNumber).reduce((n, s) => n + s.episodeCount, 0) : 0),
+    () => (candidate ? candidate.seasons.filter((s) => s.number > 0 && s.number < seasonNumber).reduce((n, s) => n + s.episodeCount, 0) : 0),
     [candidate, seasonNumber],
   )
   const query = useMemo(
@@ -86,13 +63,12 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
             episodeCount: season.episodeCount,
             premiere: season.airDate,
             previousSeasonEpisodes,
-            noAni: !!entry?.noAni,
           }
         : null,
-    [candidate, season, seasonNumber, previousSeasonEpisodes, entry],
+    [candidate, season, seasonNumber, previousSeasonEpisodes],
   )
 
-  const showName = title(entry || tmdb)
+  const showName = anime ? title(anime) : ""
 
   const submit = async () => {
     setSaving(true)
@@ -101,7 +77,7 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
       const r = await trackAnime({
         tmdbId: candidate.tmdbId, tvdbId: candidate.tvdbId, tvdbName: candidate.tvdbName, nameZh: candidate.nameZh, nameOriginal: candidate.nameOriginal, year: candidate.firstAirYear,
         hue: candidate.hue, overview: candidate.overview, seasonNumber, episodeCount: season.episodeCount, premiere: season.airDate,
-        link, offset: Number(finder.offset) || 0, mode, backfill, bangumiId: entry?.bangumiId,
+        link, offset: Number(finder.offset) || 0, mode, backfill,
       })
       if (finder.backup) await addSeasonLink(r.seasonId, { ...finder.backup.link })
       toast({
@@ -118,14 +94,13 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
     }
   }
 
-  const canNext = step === 0 ? !!season : step === 1 ? true : true
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-3xl" data-testid="track-dialog">
         <DialogHeader className="border-b px-6 pb-4 pt-5">
-          <DialogTitle className="pr-6 text-lg leading-snug">{t("track.title", { name: showName })}</DialogTitle>
-          <DialogDescription className="sr-only">{t("track.title", { name: showName })}</DialogDescription>
+          <DialogTitle className="pr-6 text-lg leading-snug">{t("track.titleSeason", { n: seasonNumber, name: showName })}</DialogTitle>
+          <DialogDescription className="sr-only">{t("track.titleSeason", { n: seasonNumber, name: showName })}</DialogDescription>
           <ol className="mt-3 flex items-center gap-2 text-xs">
             {STEPS.map((s, i) => (
               <li key={s} className="flex items-center gap-2">
@@ -147,86 +122,9 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
         </DialogHeader>
 
         <div className="min-h-[18rem] flex-1 overflow-y-auto px-6 py-5">
-          {step === 0 ? (
-            matching ? (
-              <div className="flex items-center gap-2 py-16 text-sm text-muted-foreground justify-center">
-                <Loader2 className="size-4 animate-spin" />
-                {t("track.matching")}
-              </div>
-            ) : matchError ? (
-              <ErrorState error={matchError} onRetry={loadMatch} compact />
-            ) : match ? (
-              <div className="space-y-4">
-                {match.entry ? (
-                  <p className="text-sm text-muted-foreground">{t("track.matchHint", { name: title(match.entry), ja: match.entry.nameJa })}</p>
-                ) : null}
-                <RadioGroup value={String(candidateId)} onValueChange={(v) => {
-                  const c = match.candidates.find((x) => String(x.tmdbId) === v)
-                  setCandidateId(c.tmdbId)
-                  setSeasonNumber(c.suggestedSeason)
-                }} className="gap-2">
-                  {match.candidates.map((c) => (
-                    <label
-                      key={c.tmdbId}
-                      htmlFor={`tm-${c.tmdbId}`}
-                      className={cn(
-                        "flex cursor-pointer items-center gap-4 rounded-lg border p-3 hover:bg-accent/40",
-                        candidateId === c.tmdbId && "border-primary ring-1 ring-primary",
-                      )}
-                    >
-                      <RadioGroupItem value={String(c.tmdbId)} id={`tm-${c.tmdbId}`} />
-                      <PosterArt hue={c.hue} src={c.posterUrl} title={title(c)} className="w-12 shrink-0 rounded" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold">{title(c)}</span>
-                          {c.confidence === "high" ? (
-                            <Badge className="h-5 bg-emerald-600 text-[10px] text-white">{t("track.bestMatch")}</Badge>
-                          ) : (
-                            <Badge variant="outline" className="h-5 text-[10px] text-muted-foreground">{t("track.lowMatch")}</Badge>
-                          )}
-                        </div>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {c.nameOriginal} · {c.firstAirYear} · TMDB {c.tmdbId}
-                        </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {c.seasons.map((s) => t("track.seasonShort", { n: s.number, eps: s.episodeCount })).join("　")}
-                        </p>
-                      </div>
-                    </label>
-                  ))}
-                </RadioGroup>
-                {candidate ? (
-                  <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/50 p-3">
-                    <Label className="text-sm">{t("track.whichSeason")}</Label>
-                    <Select value={String(seasonNumber)} onValueChange={(v) => setSeasonNumber(Number(v))}>
-                      <SelectTrigger className="h-8 w-56 bg-background">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {candidate.seasons.map((s) => (
-                          <SelectItem key={s.number} value={String(s.number)}>
-                            {t("track.seasonOption", { n: s.number, eps: s.episodeCount, date: formatDate(s.airDate, language) })}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {match.entry && seasonNumber !== candidate.suggestedSeason ? (
-                      <span className="flex items-center gap-1 text-xs text-amber-700">
-                        <AlertTriangle className="size-3.5" />
-                        {t("track.seasonWarn", { n: candidate.suggestedSeason })}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">{t("track.seasonWhy")}</span>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            ) : null
-          ) : null}
+          {step === 0 && query ? <ReleaseFinder query={query} value={finder} onChange={setFinder} /> : null}
 
-          {step === 1 && query ? <ReleaseFinder query={query} value={finder} onChange={setFinder} /> : null}
-
-          {step === 2 ? (
+          {step === 1 ? (
             <div className="space-y-5">
               <RadioGroup value={mode} onValueChange={setMode} className="grid gap-2 sm:grid-cols-2">
                 {[
@@ -275,9 +173,9 @@ export function TrackDialog({ entry, tmdb, initialSeason, open, onOpenChange, on
             </Button>
           ) : null}
           <div className="flex-1" />
-          {step < 2 ? (
-            <Button onClick={() => setStep(step + 1)} disabled={!canNext || matching} data-testid="track-next">
-              {step === 1 && !finder.primary ? t("track.nextWithoutLink") : t("common.next")}
+          {step < STEPS.length - 1 ? (
+            <Button onClick={() => setStep(step + 1)} data-testid="track-next">
+              {!finder.primary ? t("track.nextWithoutLink") : t("common.next")}
             </Button>
           ) : (
             <Button onClick={submit} disabled={saving} data-testid="track-submit">

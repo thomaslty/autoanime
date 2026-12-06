@@ -74,13 +74,14 @@ export const getScheduleWall = (key) => get(`/api/schedule/${key}`)
 export const syncSchedule = (key, site = null) => post(`/api/schedule/${key}/sync`, { site })
 export const syncSeasonSchedule = (seasonId, site = null) => post(`/api/seasons/${seasonId}/schedule-sync`, { site })
 export const testScheduleSource = (site) => post("/api/settings/test-schedule-source", { site })
-export const matchScheduleEntry = (bangumiId) => post(`/api/schedule/entries/${bangumiId}/match`)
+export const matchScheduleEntry = (bangumiId, q = null) => post(`/api/schedule/entries/${bangumiId}/match`, q ? { q } : undefined)
 
 /* TMDB search, finder, track ---------------------------------------- */
 
 export const searchTmdb = (q) => get("/api/tmdb/search", { q })
 export const findSeasonReleases = (query) => post("/api/seasons/find-releases", query)
 export const previewSeasonLink = (body) => post("/api/seasons/preview-link", body)
+export const addAnime = (body) => post("/api/anime/add", body)
 export const trackAnime = (body) => post("/api/anime", body)
 
 /* Library ----------------------------------------------------------- */
