@@ -184,6 +184,21 @@ async def test_moving_a_subgroup_up_changes_the_finder_recommendation(api, monke
     assert second["candidates"][0]["group"]["name"] == "LoliHouse"
 
 
+async def test_find_releases_says_jianfan_neifeng_is_inside_the_file(api, monkeypatch):
+    items = dmhy.parse_feed((FEEDS / "heise_wuyecao.xml").read_text())   # dmhy's 黑色五葉草 feed, 2026-12-06
+
+    async def search(words):
+        return {i.info_hash: finder.Hit(item=i, parsed=finder.titles.parse(i.title), keywords={words[0]}) for i in items}, {w: len(items) for w in words}
+
+    monkeypatch.setattr(finder, "search", search)
+    body = {"nameZh": "黑色五葉草", "nameOriginal": "ブラッククローバー", "seasonNumber": 2, "episodeCount": 13, "premiere": "2026-10-03",
+            "keywords": ["黑色五葉草"]}
+    found = (await api.post("/api/seasons/find-releases", json=body)).json()
+    card = next(c for c in found["candidates"] if c["group"]["name"] == "沸班亚马制作组")
+    assert (card["subtitleSource"], card["subtitleLanguages"], card["subtitleReadBy"], card["subtitleNote"]) == \
+        ("track", ["zh-Hans", "zh-Hant"], "code", None)
+
+
 async def test_settings_patch_is_kept(api):
     r = await api.patch("/api/settings", json={"language": "zh-TW", "seeding": {"ratio": 2.5, "days": 3}, "rss": {"intervalMinutes": 30}})
     assert r.status_code == 200
