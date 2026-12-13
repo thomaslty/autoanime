@@ -1,5 +1,6 @@
 """Sign-in through Authentik (OIDC): the settings, the round trip against a fake Authentik, the guard on every route."""
 import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -228,3 +229,24 @@ async def test_the_start_stops_when_the_client_secret_is_missing(oidc, monkeypat
     with pytest.raises(RuntimeError, match="OIDC_CLIENT_SECRET"):
         async with app.router.lifespan_context(app):
             pass
+
+
+async def test_a_user_s_event_stream_carries_only_the_request_and_episode_signals_and_the_admin_s_everything():
+    from types import SimpleNamespace
+
+    from app.api import system
+    from app.events import hub
+
+    async def first_event(role):
+        response = await system.events(SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(app_user_role_code=role))))
+        stream = response.body_iterator
+        assert await anext(stream) == ": connected\n\n"
+        hub.publish("settings.updated", {"llm": {"baseUrl": "http://10.0.0.5:11434/v1"}})
+        hub.publish("torrent.updated", {"name": "[ANi] 迷宮飯 - 01 [1080P].mp4"})
+        hub.publish("request.updated", {"id": 14})
+        event = json.loads((await anext(stream)).removeprefix("data: "))
+        await stream.aclose()
+        return event
+
+    assert await first_event("user") == {"type": "request.updated", "payload": {}}
+    assert await first_event("admin") == {"type": "settings.updated", "payload": {"llm": {"baseUrl": "http://10.0.0.5:11434/v1"}}}

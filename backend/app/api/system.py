@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth import current_user
 from app.api.shapes import ApiError, library_offline, migration_json
 from app.config import get_settings
 from app.db import get_session
@@ -70,9 +71,15 @@ async def drop_legacy_tables(session: AsyncSession = Depends(get_session)):
     return await migration_json(session)
 
 
+# What a user's screens listen to: their requests, and that an episode changed (the wall reloads); never what changed.
+USER_EVENTS = {"request.updated", "episode.updated"}
+
+
 @router.get("/events")
-async def events():
-    return StreamingResponse(hub.stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+async def events(request: Request):
+    user = current_user(request)
+    only = USER_EVENTS if user is not None and user.app_user_role_code != "admin" else None
+    return StreamingResponse(hub.stream(only), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/health")
