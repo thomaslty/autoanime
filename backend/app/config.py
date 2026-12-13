@@ -23,6 +23,14 @@ class Settings(BaseSettings):
     jellyfin_api_key: str = ""
     jellyfin_reload_gap_seconds: int = 30
 
+    # Sign-in through Authentik (OIDC): on when OIDC_ISSUER is set; then the other three must be set too.
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    public_url: str = ""
+    oidc_admin_group: str = "autoanime-admins"
+    oidc_user_group: str = "autoanime-users"
+
     # Log files under <data_dir>/log, one per day. The released image sets INFO (Dockerfile); running from source logs DEBUG.
     log_level: str = "DEBUG"
     log_retention_days: int = 30
@@ -56,6 +64,17 @@ class Settings(BaseSettings):
     @property
     def jellyfin_configured(self) -> bool:
         return bool(self.jellyfin_url and self.jellyfin_api_key)
+
+    @property
+    def signin_enabled(self) -> bool:
+        return bool(self.oidc_issuer)
+
+    def signin_missing(self) -> list[str]:
+        """With OIDC_ISSUER set, the names of the other sign-in values still empty."""
+        if not self.signin_enabled:
+            return []
+        values = {"OIDC_CLIENT_ID": self.oidc_client_id, "OIDC_CLIENT_SECRET": self.oidc_client_secret, "PUBLIC_URL": self.public_url}
+        return [name for name, value in values.items() if not value]
 
 
 @lru_cache
