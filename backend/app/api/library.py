@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import queue
+from app.api.auth import current_user
 from app.api.shapes import (
     ApiError,
     anime_fields,
@@ -39,7 +40,8 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    bangumi, catalog, collections, dmhy, finder, images, library, matcher, schedule, settings_row, subgroups, titles, tmdb, tvdb,
+    bangumi, catalog, collections, dmhy, finder, images, library, matcher, requests, schedule, settings_row, subgroups, titles, tmdb,
+    tvdb,
 )
 
 router = APIRouter(prefix="/api")
@@ -201,15 +203,18 @@ async def library_ids(session: AsyncSession) -> dict[int, int]:
 
 
 @router.get("/tmdb/search")
-async def search_tmdb(q: str, session: AsyncSession = Depends(get_session)):
+async def search_tmdb(q: str, request: Request, session: AsyncSession = Depends(get_session)):
     if not q.strip():
         return []
     try:
         shows = (await tmdb.search(q.strip()))[:8]
         ids = await library_ids(session)
-        return list(await asyncio.gather(*(_candidate(s, ids) for s in shows)))
+        found = list(await asyncio.gather(*(_candidate(s, ids) for s in shows)))
     except tmdb.TmdbError:
         raise ApiError("tmdb_unreachable", 502)
+    user = current_user(request)
+    asked = (await requests.waiting_shows(session, user.id))[1] if user else set()
+    return [{**c, "requested": c["tmdbId"] in asked} for c in found]
 
 
 class LinkIn(BaseModel):
@@ -324,6 +329,8 @@ async def add_anime(body: AddIn, session: AsyncSession = Depends(get_session)):
         await session.execute(update(AnimeTvdbSeason).where(AnimeTvdbSeason.bangumi_subject_id == body.bangumiId).values(bangumi_subject_id=None))
         row.bangumi_subject_id = body.bangumiId
     await session.commit()
+    for request_id in await requests.mark_added(session, anime):
+        hub.publish("request.updated", {"id": request_id})
     return {"animeId": anime.id, "seasonNumber": number}
 
 

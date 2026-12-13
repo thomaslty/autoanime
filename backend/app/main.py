@@ -16,6 +16,7 @@ from app.api import collections as collections_api
 from app.api import downloads as downloads_api
 from app.api import images as images_api
 from app.api import library as library_api
+from app.api import requests as requests_api
 from app.api import schedule, settings, system
 from app.bootstrap import upgrade_and_seed
 from app.config import get_settings
@@ -93,7 +94,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_api.router)
     for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router, images_api.router,
-                   collections_api.router):
+                   collections_api.router, requests_api.router):
         app.include_router(router, dependencies=[Depends(auth_api.guard)])
 
     dist: Path = get_settings().frontend_dir

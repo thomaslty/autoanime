@@ -4,16 +4,17 @@ import asyncio
 import re
 from datetime import date
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth import current_user
 from app.api.library import ScheduleSyncIn, _candidate, library_ids, sync_schedule_json
 from app.api.shapes import ApiError, hue_of, load_seasons, summary_json
 from app.db import get_session
 from app.models import Anime, AnimeSeason, AnimeTvdbSeason
-from app.services import bangumi, schedule, tmdb
+from app.services import bangumi, requests, schedule, settings_row, tmdb
 from app.services.finder import base_name
 from app.services.names import normalize
 from app.services.schedule import season_number_of
@@ -43,7 +44,7 @@ async def list_schedule_seasons():
 
 
 @router.get("/{key}")
-async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_session)):
+async def get_schedule_wall(key: str, request: Request, session: AsyncSession = Depends(get_session)):
     if not SEASON_KEY.fullmatch(key):
         raise ApiError("not_found", 404)
     entries = await shows_for(session, key)
@@ -72,6 +73,8 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
             added[e.bangumi_id] = (anime.id, number)
         out.append(e)
     data = await load_seasons(session, [s.id for _, s in matched.values()])
+    user = current_user(request)
+    asked = (await requests.waiting_shows(session, user.id))[0] if user else set()
     rows = []
     today = date.today()
     for e in out:
@@ -88,6 +91,7 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
             new = bool(last and last.anime_episode_state_code == "in_library" and last.air_date and (today - last.air_date).days < 7)
             status = {"tracked": True, "animeId": anime.id, "seasonNumber": season.season_number, "owned": s["owned"], "aired": s["aired"], "total": s["total"],
                       "downloading": s["downloading"], "attention": s["attention"], "newThisWeek": new}
+        status["requested"] = e.bangumi_id in asked
         rows.append({"bangumiId": e.bangumi_id, "animeId": status.get("animeId"), "nameZh": e.name_zh, "nameJa": e.name_ja,
                      "weekday": e.weekday, "time": None, "premiere": e.premiere, "tags": [], "total": None,
                      "hue": hue_of(e.bangumi_id), "posterUrl": e.poster_url, "score": e.score, "status": status})
@@ -95,7 +99,8 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
     if season_meta is None:
         y, m = (int(p) for p in key.split("-"))
         season_meta = {"key": key, "year": y, "month": m, "quarter": bangumi.QUARTER.get(m, "winter")}
-    return {"season": season_meta, "entries": rows,
+    setting = await settings_row.load(session)
+    return {"season": season_meta, "lateNight": "next_day" if setting.late_night_as_next_day else "same_night", "entries": rows,
             "counts": {"total": len(rows), "tracked": sum(1 for r in rows if r["status"]["tracked"])}}
 
 

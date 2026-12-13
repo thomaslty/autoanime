@@ -56,6 +56,11 @@ async def guard(request: Request) -> None:
     request.state.user = user
 
 
+def current_user(request: Request):
+    """The signed-in person the guard found; None with sign-in off."""
+    return getattr(request.state, "user", None)
+
+
 def me_json(setting, user) -> dict:
     return {
         "signinEnabled": get_settings().signin_enabled,
