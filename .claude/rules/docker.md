@@ -20,4 +20,4 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - The image logs at INFO (`ENV LOG_LEVEL=INFO` in `Dockerfile`) and this repo's compose at DEBUG (`LOG_LEVEL=${LOG_LEVEL:-DEBUG}`), so local runs are DEBUG and a deploy of the image is INFO, like `docker-compose.yml` — seen 1, human, 2026-12-01
 
 ## Test services
-- An outside app the tests need (Jellyfin, Sonarr) gets its own add-on file at the root, `docker-compose.<service>.yml`, committed and started with `docker compose -f docker-compose.yml -f docker-compose.<service>.yml up -d`; keys come from the shell or `.env`, never the file, like `docker-compose.jellyfin.yml` — seen 1, human, 2026-12-01
+- An outside app the tests need (Jellyfin, Sonarr) gets its own add-on file at the root, `docker-compose.<service>.yml`, committed and started with `docker compose -f docker-compose.yml -f docker-compose.<service>.yml up -d`; keys come from the shell or `.env`, never the file, like `docker-compose.jellyfin.yml` and `docker-compose.authentik.yml` (with its `authentik-blueprint.yaml`) — seen 2, human, 2026-12-13
