@@ -2,6 +2,7 @@
 // answers: a user requests from the Schedule and Search and sets their own language, the admin adds one request and
 // declines the other, the user sees both answers, a person in no group is refused, and sign out ends the session.
 // Needs AUTHENTIK_TEST_PASSWORD (the three accounts' password); the stack must run with the Authentik file.
+/* global process */
 import { expect, test } from "@playwright/test"
 
 const PASSWORD = process.env.AUTHENTIK_TEST_PASSWORD
