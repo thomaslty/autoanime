@@ -1,0 +1,72 @@
+# A test Authentik 2026.11.0 beside AutoAnime, with sign-in turned on:
+#   docker compose -f docker-compose.yml -f docker-compose.authentik.yml up -d
+# Then open http://localhost:3000 and sign in as anime-admin (admin), anime-user (user) or anime-guest (in no group,
+# refused). authentik-blueprint.yaml makes the groups, the three accounts, the OAuth2 provider and the application.
+# Authentik's own admin is akadmin at http://authentik.localhost:9000. Its data lives in ./data/authentik.
+# The secrets come from the shell or .env, never this file:
+#   AUTHENTIK_SECRET_KEY, AUTHENTIK_PG_PASS, AUTHENTIK_BOOTSTRAP_PASSWORD (akadmin), AUTHENTIK_TEST_PASSWORD (the three
+#   accounts) and OIDC_CLIENT_SECRET (shared by Authentik's provider and AutoAnime).
+# http://authentik.localhost:9000 is one address for both: Chrome sends *.localhost to this machine, and the AutoAnime
+# container reaches it through the host.
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.11.0
+  environment:
+    - AUTHENTIK_SECRET_KEY=${AUTHENTIK_SECRET_KEY:?set AUTHENTIK_SECRET_KEY}
+    - AUTHENTIK_WEB__BASE_URL=http://authentik.localhost:9000
+    - AUTHENTIK_POSTGRESQL__HOST=authentik-postgres
+    - AUTHENTIK_POSTGRESQL__NAME=authentik
+    - AUTHENTIK_POSTGRESQL__USER=authentik
+    - AUTHENTIK_POSTGRESQL__PASSWORD=${AUTHENTIK_PG_PASS:?set AUTHENTIK_PG_PASS}
+    - AUTHENTIK_BOOTSTRAP_PASSWORD=${AUTHENTIK_BOOTSTRAP_PASSWORD:?set AUTHENTIK_BOOTSTRAP_PASSWORD}
+    - AUTHENTIK_TEST_PASSWORD=${AUTHENTIK_TEST_PASSWORD:?set AUTHENTIK_TEST_PASSWORD}
+    - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET}
+  depends_on:
+    authentik-postgres:
+      condition: service_healthy
+  restart: unless-stopped
+  shm_size: 512mb
+
+services:
+  authentik-postgres:
+    image: postgres:16-alpine
+    container_name: autoanime-authentik-postgres
+    environment:
+      - POSTGRES_USER=authentik
+      - POSTGRES_PASSWORD=${AUTHENTIK_PG_PASS:?set AUTHENTIK_PG_PASS}
+      - POSTGRES_DB=authentik
+    volumes:
+      - ./data/authentik/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U authentik"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  authentik-server:
+    <<: *authentik
+    container_name: autoanime-authentik-server
+    command: server
+    ports:
+      - "9000:9000"
+    volumes:
+      - ./data/authentik/data:/data
+      - ./authentik-blueprint.yaml:/blueprints/custom/autoanime.yaml:ro
+
+  authentik-worker:
+    <<: *authentik
+    container_name: autoanime-authentik-worker
+    command: worker
+    user: root
+    volumes:
+      - ./data/authentik/data:/data
+      - ./authentik-blueprint.yaml:/blueprints/custom/autoanime.yaml:ro
+
+  autoanime:
+    environment:
+      - OIDC_ISSUER=http://authentik.localhost:9000/application/o/autoanime/
+      - OIDC_CLIENT_ID=autoanime
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET}
+      - PUBLIC_URL=${PUBLIC_URL:-http://localhost:3000}
+    extra_hosts:
+      - "authentik.localhost:host-gateway"
