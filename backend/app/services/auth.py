@@ -94,6 +94,14 @@ def _read_cookie(cookie: str | None) -> tuple[str, str, str]:
     return state, verifier, safe_next(next_path)
 
 
+def next_of(cookie: str | None) -> str:
+    """The page the sign-in started from, read back from its cookie; / when the cookie is missing."""
+    try:
+        return _read_cookie(cookie)[2]
+    except SigninFailed:
+        return "/"
+
+
 async def finish(session: AsyncSession, code: str, state: str, cookie: str | None) -> tuple[str, str]:
     """Authentik came back with a code: trade it for the person, make their session. Returns (session token, next)."""
     expected, verifier, next_path = _read_cookie(cookie)

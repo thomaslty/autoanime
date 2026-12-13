@@ -2,10 +2,14 @@
 import hashlib
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from sqlalchemy import select, update
 
+from app import queue
+
 from app.config import Settings, get_settings
+from app.main import create_app
 from app.models import AppUser, AppUserSession
 from app.services import auth
 from tests.oidc_server import ADMIN, CLIENT_ID, CLIENT_SECRET, GUEST, USER, OidcServer
@@ -116,3 +120,111 @@ async def test_service_forgets_a_session_after_7_days(session, oidc):
 def test_service_next_only_goes_to_a_path_on_this_site():
     assert [auth.safe_next(v) for v in ("/anime/12?season=2", "//evil.example", "https://evil.example", "/\\evil", None, "/signin")] == [
         "/anime/12?season=2", "/", "/", "/", "/", "/"]
+
+
+
+# ── the routes and the guard (api/auth.py, main.py) ─────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+async def api():
+    async with queue.proc_app.open_async():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://test",
+                                     headers={"Origin": "http://test"}) as client:
+            yield client
+
+
+async def sign_in(api, oidc, person, next_path="/"):
+    """The browser's round trip: AutoAnime → Authentik (the person signs in) → AutoAnime's callback."""
+    r = await api.get("/api/auth/signin", params={"next": next_path})
+    assert r.status_code == 302, r.text
+    return await api.get("/api/auth/callback", params=oidc.authorize(r.headers["location"], person))
+
+
+async def test_with_sign_in_off_every_route_answers_as_today(api):
+    assert (await api.get("/api/anime")).status_code == 200
+    assert (await api.get("/api/auth/me")).json() == {"signinEnabled": False, "user": None, "language": "en", "titleLanguage": "zh-TW"}
+    assert (await api.patch("/api/settings", json={"lateNight": "next_day"}, headers={"Origin": ""})).status_code == 200
+
+
+async def test_with_no_session_api_events_and_images_answer_401(api, oidc):
+    for path in ("/api/anime", "/api/events", "/api/images/bangumi/cover/l/52/fe/418229_gcFij.jpg", "/api/settings"):
+        r = await api.get(path)
+        assert (r.status_code, r.json()) == (401, {"code": "unauthorized", "detail": {}}), path
+    assert (await api.get("/api/auth/me")).json() == {"signinEnabled": True, "user": None, "language": "en", "titleLanguage": "zh-TW"}
+
+
+async def test_health_stays_open(api, oidc):
+    assert (await api.get("/api/health")).status_code == 200
+
+
+async def test_the_round_trip_sets_a_cookie_and_me_shows_the_admin(api, oidc):
+    r = await sign_in(api, oidc, ADMIN, "/anime/12")
+    assert (r.status_code, r.headers["location"]) == (302, "/anime/12")
+    cookie = [c for c in r.headers.get_list("set-cookie") if c.startswith("autoanime_session=")][0]
+    assert "HttpOnly" in cookie and "SameSite=lax" in cookie and "Path=/" in cookie and "Max-Age=604800" in cookie
+    assert "Secure" not in cookie
+    me = (await api.get("/api/auth/me")).json()
+    assert me["user"] == {"name": "Kenji Mori", "email": "kenji@example.com", "role": "admin"}
+    assert (await api.get("/api/anime")).status_code == 200
+
+
+async def test_authentik_s_error_and_a_person_in_no_group_go_back_to_the_sign_in_page(api, oidc):
+    r = await api.get("/api/auth/callback", params={"error": "access_denied", "state": "x"})
+    assert (r.status_code, r.headers["location"]) == (302, "/signin?error=signin_failed&next=%2F")
+    r = await sign_in(api, oidc, GUEST, "/anime/12")
+    assert (r.status_code, r.headers["location"]) == (302, "/signin?error=no_access&next=%2Fanime%2F12")
+    assert (await api.get("/api/anime")).status_code == 401
+
+
+async def test_a_user_reads_the_schedule_but_gets_403_on_the_library_and_settings(api, oidc):
+    await sign_in(api, oidc, USER)
+    assert (await api.get("/api/schedule/seasons")).status_code == 200
+    for method, path in (("GET", "/api/anime"), ("GET", "/api/settings"), ("GET", "/api/system/status"),
+                         ("POST", "/api/downloads/1/pause"), ("POST", "/api/anime/add")):
+        r = await api.request(method, path, json={})
+        assert (r.status_code, r.json()["code"]) == (403, "forbidden"), path
+
+
+async def test_a_user_sets_their_own_language_and_the_admin_s_stays(api, oidc):
+    await sign_in(api, oidc, USER)
+    r = await api.patch("/api/auth/me", json={"language": "zh-TW", "titleLanguage": "ja"})
+    assert (r.json()["language"], r.json()["titleLanguage"]) == ("zh-TW", "ja")
+    assert (await api.patch("/api/auth/me", json={"language": "xx"})).status_code == 400
+    api.cookies.clear()
+    await sign_in(api, oidc, ADMIN)
+    assert ((await api.get("/api/auth/me")).json()["language"]) == "en"
+
+
+async def test_a_change_from_another_origin_gets_403(api, oidc):
+    await sign_in(api, oidc, ADMIN)
+    for origin in ("https://evil.example", ""):
+        r = await api.patch("/api/settings", json={"lateNight": "next_day"}, headers={"Origin": origin})
+        assert r.status_code == 403, origin
+    assert (await api.patch("/api/settings", json={"lateNight": "next_day"})).status_code == 200
+
+
+async def test_sign_out_ends_the_session_for_a_copied_cookie(api, oidc):
+    await sign_in(api, oidc, ADMIN)
+    copied = api.cookies["autoanime_session"]
+    r = await api.post("/api/auth/signout")
+    assert r.status_code == 200 and 'autoanime_session=""' in r.headers["set-cookie"]
+    api.cookies.set("autoanime_session", copied)
+    assert (await api.get("/api/anime")).status_code == 401
+
+
+async def test_settings_send_the_signin_block_without_the_secret(api, oidc):
+    await sign_in(api, oidc, ADMIN)
+    r = await api.get("/api/settings")
+    assert r.json()["signin"] == {"enabled": True, "issuer": oidc.issuer, "clientId": CLIENT_ID, "clientSecretSet": True,
+                                  "adminGroup": "autoanime-admins", "userGroup": "autoanime-users",
+                                  "redirectUrl": "http://test/api/auth/callback"}
+    assert CLIENT_SECRET not in r.text
+
+
+async def test_the_start_stops_when_the_client_secret_is_missing(oidc, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "oidc_client_secret", "")
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path)
+    app = create_app()
+    with pytest.raises(RuntimeError, match="OIDC_CLIENT_SECRET"):
+        async with app.router.lifespan_context(app):
+            pass

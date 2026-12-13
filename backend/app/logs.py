@@ -79,7 +79,7 @@ class DailyFileHandler(logging.Handler):
 
 def _keys(settings) -> list[str]:
     return [settings.tmdb_api_key, settings.tvdb_api_key, settings.tvdb_pin, settings.llm_api_key,
-            settings.jellyfin_api_key, settings.migrate_sonarr_api_key]
+            settings.jellyfin_api_key, settings.migrate_sonarr_api_key, settings.oidc_client_secret]
 
 
 def setup(settings) -> None:
