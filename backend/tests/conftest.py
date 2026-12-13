@@ -18,6 +18,7 @@ DATA_TABLES = (
     "bangumi_season_subject, bangumi_season, bangumi_subject, "
     "bangumi_data_season_item, bangumi_data_season, bangumi_data_item, acgsecrets_season_anime, acgsecrets_season, acgsecrets_anime, "
     "syoboi_quarter_title, syoboi_quarter, syoboi_title, "
+    "anime_request_tmdb_show, anime_request_bangumi_subject, anime_request, app_user_session, app_user, "
     "subgroup, app_setting, data_migration_step, storage_outage, procrastinate_events, procrastinate_jobs"
 )
 
