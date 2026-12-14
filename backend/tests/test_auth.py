@@ -154,6 +154,22 @@ async def test_with_no_session_api_events_and_images_answer_401(api, oidc):
     assert (await api.get("/api/auth/me")).json() == {"signinEnabled": True, "user": None, "language": "en", "titleLanguage": "zh-TW"}
 
 
+async def test_the_home_network_address_opens_as_the_admin_with_no_sign_in(oidc):
+    """A phone at home (192.168.1.20) opens http://192.168.1.202:3000: the admin, no sign-in. The same phone on the public
+    address, someone on the internet typing the home address, or a request through a proxy still needs sign-in."""
+    async def call(client_ip, base_url, headers=None):
+        transport = httpx.ASGITransport(app=create_app(), client=(client_ip, 51000))
+        async with httpx.AsyncClient(transport=transport, base_url=base_url, headers=headers or {}) as client:
+            return (await client.get("/api/anime")).status_code, (await client.get("/api/auth/me")).json()["signinEnabled"], \
+                (await client.patch("/api/settings", json={"lateNight": "next_day"})).status_code
+
+    async with queue.proc_app.open_async():
+        assert await call("192.168.1.20", "http://192.168.1.202:3000") == (200, False, 200)
+        assert await call("192.168.1.20", "http://test") == (401, True, 401)
+        assert await call("1.2.3.4", "http://192.168.1.202:3000") == (401, True, 401)
+        assert await call("192.168.1.20", "http://192.168.1.202:3000", {"X-Forwarded-For": "1.2.3.4"}) == (401, True, 401)
+
+
 async def test_health_stays_open(api, oidc):
     assert (await api.get("/api/health")).status_code == 200
 

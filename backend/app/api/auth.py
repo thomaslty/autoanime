@@ -1,5 +1,6 @@
 """Sign-in routes (/api/auth/*) and `guard`, which every other router runs first: with sign-in on, no session is 401, a
 change from another site is 403, and a user may call only USER_ROUTES."""
+import ipaddress
 import logging
 from urllib.parse import quote, urlsplit
 
@@ -37,11 +38,22 @@ def same_origin(request: Request) -> bool:
     return request.headers.get("origin") == f"{public.scheme}://{public.netloc}"
 
 
+def home_network(request: Request) -> bool:
+    """The browser came straight from the home network by an address other than PUBLIC_URL, like
+    http://192.168.1.202:3000: the admin, with no sign-in. A request through a proxy (X-Forwarded-For) never is."""
+    try:
+        private = ipaddress.ip_address(request.client.host).is_private
+    except (AttributeError, ValueError):
+        return False
+    return (private and "x-forwarded-for" not in request.headers
+            and request.url.hostname != urlsplit(get_settings().public_url).hostname)
+
+
 async def guard(request: Request) -> None:
     """Runs before every route of the guarded routers. Opens its own short session, so a long answer like the event
     stream holds no database connection."""
     env = get_settings()
-    if not env.signin_enabled or request.url.path == "/api/health":
+    if not env.signin_enabled or request.url.path == "/api/health" or home_network(request):
         return
     async with SessionLocal() as session:
         user = await auth.user_of(session, request.cookies.get(SESSION_COOKIE))
@@ -61,9 +73,9 @@ def current_user(request: Request):
     return getattr(request.state, "user", None)
 
 
-def me_json(setting, user) -> dict:
+def me_json(setting, user, signin: bool = True) -> dict:
     return {
-        "signinEnabled": get_settings().signin_enabled,
+        "signinEnabled": get_settings().signin_enabled and signin,
         "user": {"name": user.name, "email": user.email, "role": user.app_user_role_code} if user else None,
         "language": (user and user.ui_language_code) or setting.ui_language_code,
         "titleLanguage": (user and user.title_language_code) or setting.title_language_code,
@@ -72,8 +84,9 @@ def me_json(setting, user) -> dict:
 
 @router.get("/me")
 async def me(request: Request, session: AsyncSession = Depends(get_session)):
-    user = await auth.user_of(session, request.cookies.get(SESSION_COOKIE)) if get_settings().signin_enabled else None
-    return me_json(await settings_row.load(session), user)
+    signin = get_settings().signin_enabled and not home_network(request)
+    user = await auth.user_of(session, request.cookies.get(SESSION_COOKIE)) if signin else None
+    return me_json(await settings_row.load(session), user, signin)
 
 
 @router.patch("/me")
