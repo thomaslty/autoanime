@@ -18,8 +18,11 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
     && apt-get update && apt-get install -y --no-install-recommends ffmpeg 7zip 7zip-rar fontconfig \
     && rm -f /usr/lib/x86_64-linux-gnu/libLLVM.so.* /usr/lib/x86_64-linux-gnu/libgallium-*.so /usr/lib/x86_64-linux-gnu/libz3.so.* \
     && ! ldd /usr/bin/ffmpeg /usr/bin/ffprobe | grep 'not found' \
+    && mkdir -p /app/fonts \
     && rm -rf /var/lib/apt/lists/*
-# The font every subtitle is burned in with (convert_mp4's force-font way), pinned to one commit and its checksum
+# The font every subtitle is burned in with (convert_mp4's force-font way), pinned to one commit and its checksum.
+# /app/fonts is made in the step above: ADD --chmod would give the folders it makes the file's 644, and the app user
+# could not enter /app
 ADD --chmod=644 --checksum=sha256:34ec5dbacd7f2b8dd14569cf4a41d0eeaf2bdaede45087bf51919857a26528a2 \
     https://github.com/thomaslty/convert_mp4/raw/4a1bc934b46ce7e3e8faf15adc77e20731ebe5b0/force_fonts/GenSenRounded2-R.ttc \
     /app/fonts/GenSenRounded2-R.ttc
