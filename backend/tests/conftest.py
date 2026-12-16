@@ -46,6 +46,17 @@ def clean_db():
     yield
 
 
+@pytest.fixture(autouse=True)
+def own_library(tmp_path_factory, monkeypatch):
+    """Every test has its own /media with one file in it, so a test that sets none is not read as a lost share."""
+    from app.config import get_settings
+
+    root = tmp_path_factory.mktemp("library")
+    (root / "library.txt").write_text("not a show")
+    monkeypatch.setattr(get_settings(), "library_dir", root)
+    return root
+
+
 @pytest.fixture
 def sites(monkeypatch):
     """The four Schedule sites on one local server; bgm.tv answers its "Can not connect to MySQL server" page until a
