@@ -63,3 +63,25 @@ async def test_the_ai_is_off_without_an_endpoint_or_with_the_setting_off(ai, ses
     monkeypatch.setattr(get_settings(), "llm_base_url", "")
     assert await llm.ai_on(session) is False
     assert await llm.frames_show_subtitles([b"x"]) is None and ai.calls == []
+
+
+RAW = "[DBD-Raws][超超超超超喜欢你的100个女孩子][01-12TV全集][1080P]"
+KIMI = {"name_ja": "君のことが大大大大大好きな100人の彼女", "name_en": "The 100 Girlfriends", "confidence": 0.98, "reason": "資料夾是這部的簡體中文名"}
+
+
+async def test_the_ai_names_the_show_of_a_folder_and_is_asked_once(ai):
+    ai.reply = KIMI
+    files = [f"[DBD-Raws][100][{n:02d}].mkv" for n in range(1, 13)]
+    v = await llm.folder_show(RAW + " a", files)
+    assert (v.name_ja, v.name_en, v.confidence, v.reason) == (KIMI["name_ja"], KIMI["name_en"], 0.98, KIMI["reason"])
+    prompt = ai.calls[0]["messages"][0]["content"]
+    assert RAW in prompt and files[4] in prompt and files[5] not in prompt  # five file names are enough
+    assert await llm.folder_show(RAW + " a", files) == v and len(ai.calls) == 1
+
+
+async def test_a_folder_the_ai_does_not_know_is_none_and_is_asked_again(ai):
+    ai.reply = {"name_ja": "", "name_en": "", "confidence": 0, "reason": "不知道"}
+    assert await llm.folder_show(RAW + " b", []) is None
+    ai.answer = 500
+    assert await llm.folder_show(RAW + " b", []) is None
+    assert len(ai.calls) == 2

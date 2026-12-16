@@ -163,6 +163,36 @@ async def subgroup_name(titles: list[str]) -> GroupGuess | None:
 
 
 @dataclass
+class FolderGuess:
+    name_ja: str
+    name_en: str
+    confidence: float
+    reason: str
+
+
+FOLDER_PROMPT = """You name the anime in a folder of an anime library. Code could not tell which show it is.
+Folder: {folder}
+Files in it: {files}
+Reply with JSON only. Give the show's official titles, not the words of the folder:
+{{"name_ja": "official Japanese title", "name_en": "official English title or empty", "confidence": 0.0 to 1.0, "reason": "one sentence in Traditional Chinese (Taiwan)"}}
+When you do not know the show, answer empty titles and confidence 0."""
+_folders: dict[str, FolderGuess] = {}  # an answer is kept while the app runs: one takes up to a minute
+
+
+async def folder_show(folder: str, files: list[str]) -> FolderGuess | None:
+    """The show in a folder code can't name. The AI answers a name, never an id: code looks the name up on TMDB. None when
+    the AI is not set up, does not answer or does not know."""
+    if folder in _folders:
+        return _folders[folder]
+    data = await _ask(FOLDER_PROMPT.format(folder=folder, files=", ".join(files[:5]) or "none"), what="folder show")
+    name_ja, name_en = (str((data or {}).get(k) or "").strip() for k in ("name_ja", "name_en"))
+    if not (name_ja or name_en):
+        return None
+    _folders[folder] = FolderGuess(name_ja, name_en, _confidence(data.get("confidence")), str(data.get("reason") or ""))
+    return _folders[folder]
+
+
+@dataclass
 class PackSeason:
     season: int | None     # None: not one whole season of this show
     confidence: float
