@@ -71,7 +71,7 @@ cd frontend && npx shadcn@latest add <component-name>
 ### Backend (`backend/app/`)
 
 - `api/` — one router per screen (`library.py`, `schedule.py`, `downloads.py`, `settings.py`, `system.py`), plus `images.py` (`GET /api/images/{bangumi|tmdb}/…`: covers and posters from `/data/images`); `shapes.py` builds the JSON the screens read (camelCase). Errors are `{code, detail}` via `ApiError`.
-- `services/` — `dmhy` (RSS fetch and parse), `titles` (release title parsing, the `:ep:` filter), `tmdb`, `tvdb`, `bangumi`, `images` (download a cover or poster once, keep it as WebP), `jellyfin` (library list, test, one-library reload), `catalog` (shows and episodes; `refresh_anime` brings one up to date), `finder` (builds a season's RSS link from your subgroup list), `matcher` (releases → the one chosen release per episode), `engine` (libtorrent in a thread), `downloads` (engine ↔ database), `library` (Sonarr naming, copy into `/media`), `migration` (first-start import), `llm` (optional checker).
+- `services/` — `dmhy` (RSS fetch and parse), `titles` (release title parsing, the `:ep:` filter), `tmdb`, `tvdb`, `bangumi`, `images` (download a cover or poster once, keep it as WebP), `jellyfin` (library list, test, one-library reload), `catalog` (shows and episodes; `refresh_anime` brings one up to date; `look_for_files` links what is already in `/media`, before anything downloads), `folders` (Unmatched folders: which show a folder is, by code, then the AI, then you), `finder` (builds a season's RSS link from your subgroup list), `matcher` (releases → the one chosen release per episode), `engine` (libtorrent in a thread), `downloads` (engine ↔ database), `library` (Sonarr naming, copy into `/media`), `migration` (first-start import), `llm` (optional checker).
 - `queue.py` — Procrastinate queues, jobs stored in Postgres:
 
 | Queue / task | Does |
@@ -80,7 +80,9 @@ cd frontend && npx shadcn@latest add <component-name>
 | match · `match_season(season_id)` | releases → one chosen release per episode |
 | download · `download_episode(episode_id)` | the chosen release → a torrent in the engine |
 | import · `import_episode(torrent_id)` | the finished file → `/media`, Sonarr name |
-| `tick_feeds` (1 min), `tick_aired` (10 min), `tick_seeding` (1 min), `tick_library` (15 min) | periodic |
+| `tick_feeds` (1 min), `tick_aired` (10 min), `tick_seeding` (1 min) | periodic |
+| `tick_library` (15 min) | reads `/media`: files you added, renamed or deleted, and folders no show has |
+| `tick_bangumi_data` (15 min) | once a day: every bangumi-data show with its TMDB id, so a Schedule tile is tied to a show you have |
 | import · `reload_jellyfin` | the picked Jellyfin library, at once after an import; later imports join one waiting job, sent when Jellyfin is idle and `JELLYFIN_RELOAD_GAP_SECONDS` (30) passed |
 | `tick_metadata` (1 h) | ≤ 20 shows not ended and fetched over 12 h ago: titles, dates, names again; a `TBA` file the app named gets its title |
 
@@ -89,7 +91,7 @@ cd frontend && npx shadcn@latest add <component-name>
 
 ### Frontend (`frontend/src/`)
 
-React SPA with React Router (`App.jsx`): `pages/` (Schedule wall, My anime, detail, Search, Backfill, Downloads, Job queues, Settings), `components/anime/` (release finder, episode dialogs), `i18n/` (English UI by default, Traditional Chinese titles), `api/client.js` (every backend call, plus `subscribeEvents`).
+React SPA with React Router (`App.jsx`): `pages/` (Schedule wall, My anime, detail, Search, Backfill, Unmatched folders, Downloads, Job queues, Settings), `components/anime/` (release finder, episode dialogs), `i18n/` (English UI by default, Traditional Chinese titles), `api/client.js` (every backend call, plus `subscribeEvents`).
 
 ### Database (PostgreSQL)
 

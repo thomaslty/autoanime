@@ -19,7 +19,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - Backfill opens only from the show page, on the season tab you are on ("Backfill season N"), never from Schedule or Search, like `frontend/src/pages/AnimeDetailPage.jsx`; the sidebar's Backfill item only lists the ones already made and opens their page — seen 2, human, 2026-12-16
 - Track saves the season at once and shows its page: it never asks for an RSS link, a release group or a download mode first, like `UntrackedPanel` in `frontend/src/pages/AnimeDetailPage.jsx` — seen 1, human, 2026-12-16
 - Switching what a screen lists, like the Schedule's season, shows skeleton boxes (`GridSkeleton`) until the new list arrives, never the old list, like `frontend/src/pages/SchedulePage.jsx` — seen 1, human, 2026-12-15
-- A pop-up that ties something to a show is laid out like Add show: one pick across Found by code (by id, then by title), The AI's pick, and your own TMDB search that overrides both, like `frontend/src/components/anime/AddShowDialog.jsx` (code and search) and `RecognizeSubgroupDialog.jsx` (the AI's mark and reason) — seen 1, human, 2026-12-16
+- A pop-up that ties something to a show is laid out like Add show: one pick across Found by code (by id, then by title), The AI's pick, and your own TMDB search that overrides both, like `frontend/src/components/anime/MatchFolderDialog.jsx` and `AddShowDialog.jsx` — seen 2, human, 2026-12-16
 
 ## Layout
 - A card in a shadcn grid (`RadioGroup`, lists) that holds a `truncate` line gets `min-w-0` on the card itself, or the grid column grows to the full title and pushes badges off screen, like `CandidateCard` in `frontend/src/components/anime/ReleaseFinder.jsx` — seen 1, code, 2026-11-30
