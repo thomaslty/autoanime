@@ -17,6 +17,11 @@ async def test_tmdb_search_in_chinese():
     assert results[0].tmdb_id == 209867
 
 
+async def test_a_tvdb_id_finds_its_tmdb_show():
+    assert await tmdb.find_by_tvdb(421583) == 204635  # Orb
+    assert await tmdb.find_by_tvdb(441738) is None    # Slime: Visions of Coleus: TMDB has no show with this id
+
+
 async def test_tvdb_seasons_match_sonarr():
     darling = await tvdb.series(401233)
     assert darling.name_en == "My Dress-Up Darling" and darling.status == "ended"

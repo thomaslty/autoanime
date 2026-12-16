@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app.config import get_settings
 from app.models import (Anime, AnimeEpisode, AnimeEpisodeMedia, AnimeSeason, AnimeSeasonRelease, AnimeTvdbSeason, StorageOutage)
-from app.services import catalog, library, storage, tvdb
+from app.services import catalog, storage, tvdb
 from tests.factories import taikong, weekly
 
 FOLDER = "Reborn as a Space Mercenary - I Woke Up Piloting the Strongest Starship! (2026) [tvdb-459942]"

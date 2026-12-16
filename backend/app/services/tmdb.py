@@ -58,6 +58,12 @@ async def search(query: str) -> list[TmdbShow]:
     return sorted(shows, key=lambda s: not s.animation)
 
 
+async def find_by_tvdb(tvdb_id: int) -> int | None:
+    """The TMDB show with this TheTVDB id; None when TMDB has none for it."""
+    found = (await _get(f"/find/{tvdb_id}", external_source="tvdb_id")).get("tv_results") or []
+    return found[0]["id"] if len(found) == 1 else None
+
+
 async def details(tmdb_id: int) -> TmdbShow:
     d = await _get(f"/tv/{tmdb_id}", language="zh-TW", append_to_response="external_ids,alternative_titles,translations")
     show = _show(d)
