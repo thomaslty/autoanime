@@ -387,7 +387,8 @@ async def test_wall_says_added_for_a_tile_added_as_a_show_with_no_tracked_season
     r = await api.post("/api/anime/add", json={"tmdbId": 324502, "bangumiId": 657656, "seasonNumber": 1})
     assert r.status_code == 200, r.text
     anime_id = r.json()["animeId"]
-    assert (await tile(api))["status"] == {"tracked": False, "added": True, "animeId": anime_id, "seasonNumber": 1}
+    assert (await tile(api))["status"] == {
+        "tracked": False, "added": True, "animeId": anime_id, "seasonNumber": 1, "seasonsInLibrary": []}
     assert (await api.post("/api/anime", json={"tmdbId": 324502, "seasonNumber": 1, "mode": "manual"})).status_code == 200
     status = (await tile(api))["status"]
     assert (status["tracked"], status["animeId"], status["seasonNumber"]) == (True, anime_id, 1)
@@ -400,3 +401,97 @@ async def test_the_anime_page_line_comes_from_the_tile_the_season_was_added_as(a
     assert (await api.post("/api/anime", json={"tmdbId": 283692, "seasonNumber": 1, "mode": "manual"})).status_code == 200
     line = (await api.get(f"/api/anime/{anime_id}")).json()["seasons"][0]["schedule"]
     assert (line["nameZh"], line["premiere"]) == ("裝備我最強", "2026-10-02")
+
+
+# --- a tile is your show by TMDB's id first, then by its title ---------------------------------------------------------
+
+REZERO = "Re：從零開始的異世界生活"
+
+
+def wall_entry(bangumi_id: int, name_zh: str, name_ja: str, premiere: str) -> bangumi.WallEntry:
+    return bangumi.WallEntry(bangumi_id=bangumi_id, name_zh=name_zh, name_ja=name_ja, weekday=3, premiere=premiere, cover_path=None, score=None)
+
+
+async def have(session, tmdb_id, name_zh, name_ja, seasons, owned=()):
+    """A show with {season: (first air date, episodes)}, all tracked; `owned` are (season, episode) with a file."""
+    from sqlalchemy import select
+
+    from app.models import AnimeEpisode, AnimeTvdbSeason
+    from app.services import catalog
+
+    anime = await catalog.ensure_anime(session, tmdb_id=tmdb_id, tvdb_id=None, name_zh=name_zh, name_original=name_ja, name_en=None,
+                                       year=2016, folder=f"/media/{name_zh}")
+    for n, (first, count_) in seasons.items():
+        session.add(AnimeTvdbSeason(anime_id=anime.id, season_number=n, episode_count=count_, first_air_date=first))
+        season = await catalog.ensure_season(session, anime, n, weekly(first, count_, season=n), mode="manual")
+        for ep in (await session.scalars(select(AnimeEpisode).where(AnimeEpisode.anime_season_id == season.id))).all():
+            if (n, ep.episode_number) in owned:
+                ep.anime_episode_state_code, ep.file_path = "in_library", f"/media/{name_zh}/S{n:02d}E{ep.episode_number:02d}.mkv"
+    await session.commit()
+    return anime
+
+
+def tmdb_row(db, bangumi_id, tmdb_id):
+    db.execute("INSERT INTO bangumi_data_item (bangumi_subject_id, name_ja, begin_time, tmdb_id) VALUES (%s, '', now(), %s)", (bangumi_id, tmdb_id))
+
+
+async def statuses(api, key) -> dict[int, dict]:
+    r = await api.get(f"/api/schedule/{key}")
+    assert r.status_code == 200, r.text
+    return {e["bangumiId"]: e["status"] for e in r.json()["entries"]}
+
+
+async def test_a_tile_is_your_show_by_its_tmdb_id_whatever_its_title_and_both_halves_are_one_season(api, fake, session, db):
+    anime = await have(session, 65942, "Re:從零開始的異世界生活", "Re:ゼロから始める異世界生活",
+                       {1: (date(2016, 4, 4), 25), 4: (date(2026, 4, 8), 19)}, owned={(4, 1), (4, 2)})
+    fake.entries = [wall_entry(547888, f"{REZERO} 第四季 喪失篇", "Re:ゼロから始める異世界生活 4th season 喪失編", "2026-04-08"),
+                    wall_entry(633836, "完全不同的名字", "奪還編", "2026-08-12")]
+    tmdb_row(db, 547888, 65942)
+    tmdb_row(db, 633836, 65942)
+    s = await statuses(api, "2026-04")
+    assert {k: s[547888][k] for k in ("tracked", "animeId", "seasonNumber", "owned", "total")} == {
+        "tracked": True, "animeId": anime.id, "seasonNumber": 4, "owned": 2, "total": 19}
+    assert (s[633836]["animeId"], s[633836]["seasonNumber"]) == (anime.id, 4)  # no season in its name: the date says it
+
+
+async def test_a_later_japanese_run_keeps_the_titles_season(api, fake, session, db):
+    await have(session, 98123, "仙王的日常生活", "仙王的日常生活", {1: (date(2020, 1, 18), 15), 2: (date(2021, 10, 30), 12)}, owned={(1, 1)})
+    fake.entries = [wall_entry(247977, "仙王的日常生活", "不死身な僕の日常", "2025-10-01"),
+                    wall_entry(320218, "仙王的日常生活 第二季", "不死身な僕の日常 シーズン2", "2026-01-14")]
+    tmdb_row(db, 247977, 98123)
+    tmdb_row(db, 320218, 98123)
+    s = await statuses(api, "2025-10")
+    assert (s[247977]["seasonNumber"], s[247977]["owned"], s[320218]["seasonNumber"]) == (1, 1, 2)
+
+
+async def test_a_tile_with_no_tmdb_id_is_found_by_title_with_the_season_in_the_middle(api, fake, session):
+    anime = await have(session, 65942, "Re:從零開始的異世界生活", "Re:ゼロから始める異世界生活", {4: (date(2026, 4, 8), 19)}, owned={(4, 1)})
+    fake.entries = [wall_entry(547888, f"{REZERO} 第四季 喪失篇", "Re:ゼロから始める異世界生活 4th season 喪失編", "2026-04-08"),
+                    wall_entry(1, "從零開始的另一部", "ゼロから", "2026-04-08")]
+    s = await statuses(api, "2026-04")
+    assert (s[547888]["animeId"], s[547888]["owned"]) == (anime.id, 1) and s[1] == {"tracked": False}
+
+
+async def test_a_tile_lists_the_other_seasons_you_have(api, fake, session, db):
+    anime = await have(session, 134667, "轉生就是劍", "転生したら剣でした", {1: (date(2022, 9, 28), 12), 2: (date(2026, 10, 7), 12)},
+                       owned={(1, n) for n in range(1, 13)})
+    fake.entries = [wall_entry(412008, "轉生就是劍 第二季", "転生したら剣でしたⅡ", "2026-10-07"), wall_entry(2, "轉生就是劍 第三季", "", "2027-04-07")]
+    tmdb_row(db, 412008, 134667)
+    s = await statuses(api, "2026-10")
+    assert (s[412008]["tracked"], s[412008]["owned"], s[412008]["seasonsInLibrary"]) == (True, 0, [1])
+    # a season nobody tracks: the tile still opens your show
+    assert s[2] == {"tracked": False, "animeId": anime.id, "seasonNumber": 3, "seasonsInLibrary": [1]}
+
+
+@pytest.mark.parametrize(("zh", "ja", "day", "season"), [
+    ("青之驅魔師 京都不淨王篇", "青の祓魔師 京都不浄王篇", "2017-01-07", 2),  # no number: by its premiere
+    ("青之驅魔師 第四季", "", "2017-01-07", 2),  # TheTVDB has no season 4, and lists this premiere as season 2
+    ("青之驅魔師 第四季", "", "2026-01-07", 4),  # nor one near this date: a season it doesn't list yet
+    ("青之驅魔師 第二季", "", "2024-01-07", 2),
+    ("青之驅魔師", "青の祓魔師", None, 1),
+])
+def test_which_season_a_tile_is(zh, ja, day, season):
+    from app.services import schedule
+
+    spans = {1: (date(2011, 4, 17), date(2011, 10, 2)), 2: (date(2017, 1, 7), date(2017, 3, 25)), 3: (date(2024, 1, 7), None)}
+    assert schedule.season_for(zh, ja, date.fromisoformat(day) if day else None, spans) == season

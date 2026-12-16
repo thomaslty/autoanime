@@ -51,35 +51,35 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
     tracked = {(s.anime_id, s.season_number): s for s in (await session.scalars(select(AnimeSeason))).all()}
     links = {t.bangumi_subject_id: t for t in (await session.scalars(
         select(AnimeTvdbSeason).where(AnimeTvdbSeason.bangumi_subject_id.is_not(None)))).all()}
-    names = {}
-    for a in animes.values():
-        for n in (a.name_zh, a.name_original):
-            if n:
-                names[normalize(base_name(n))] = a
-    out, matched, added = [], {}, {}
+    names = {normalize(base_name(n)): a for a in animes.values() for n in (a.name_zh, a.name_original) if n}
+    by_tmdb = {a.tmdb_id: a for a in animes.values()}
+    tmdb_ids = await schedule.tmdb_ids(session, [e.bangumi_id for e in entries])
+    spans, owned = await schedule.seasons_of_shows(session)
+    out, matched, others = [], {}, {}
     for e in entries:
         link = links.get(e.bangumi_id)
         if link:
             # the tile was added as this season: tracked when the season is, else only added
             anime, number = animes[link.anime_id], link.season_number
         else:
-            anime = names.get(normalize(base_name(e.name_zh))) or names.get(normalize(base_name(e.name_ja)))
-            number = season_number_of(e.name_zh) if season_number_of(e.name_zh) > 1 else season_number_of(e.name_ja)
+            # your show by TMDB's id, else by its title
+            anime = by_tmdb.get(tmdb_ids.get(e.bangumi_id)) or next(
+                (names[n] for n in schedule.names_of(e.name_zh) + schedule.names_of(e.name_ja) if n in names), None)
+            premiere = date.fromisoformat(e.premiere) if e.premiere else None
+            number = schedule.season_for(e.name_zh, e.name_ja, premiere, spans.get(anime.id, {})) if anime else None
         season = tracked.get((anime.id, number)) if anime else None
         if season:
             matched[e.bangumi_id] = (anime, season)
-        elif link:
-            added[e.bangumi_id] = (anime.id, number)
+        elif anime:
+            others[e.bangumi_id] = {"tracked": False, **({"added": True} if link else {}), "animeId": anime.id, "seasonNumber": number,
+                                    "seasonsInLibrary": [n for n in owned.get(anime.id, []) if n != number]}
         out.append(e)
     data = await load_seasons(session, [s.id for _, s in matched.values()])
     rows = []
     today = date.today()
     for e in out:
-        status = {"tracked": False}
-        if e.bangumi_id in added:
-            anime_id, number = added[e.bangumi_id]
-            status = {"tracked": False, "added": True, "animeId": anime_id, "seasonNumber": number}
-        elif e.bangumi_id in matched:
+        status = others.get(e.bangumi_id, {"tracked": False})
+        if e.bangumi_id in matched:
             anime, season = matched[e.bangumi_id]
             d = data[season.id]
             s = summary_json(d)
@@ -87,7 +87,8 @@ async def get_schedule_wall(key: str, session: AsyncSession = Depends(get_sessio
             last = aired[-1] if aired else None
             new = bool(last and last.anime_episode_state_code == "in_library" and last.air_date and (today - last.air_date).days < 7)
             status = {"tracked": True, "animeId": anime.id, "seasonNumber": season.season_number, "owned": s["owned"], "aired": s["aired"], "total": s["total"],
-                      "downloading": s["downloading"], "attention": s["attention"], "newThisWeek": new}
+                      "downloading": s["downloading"], "attention": s["attention"], "newThisWeek": new,
+                      "seasonsInLibrary": [n for n in owned.get(anime.id, []) if n != season.season_number]}
         rows.append({"bangumiId": e.bangumi_id, "animeId": status.get("animeId"), "nameZh": e.name_zh, "nameJa": e.name_ja,
                      "weekday": e.weekday, "time": None, "premiere": e.premiere, "tags": [], "total": None,
                      "hue": hue_of(e.bangumi_id), "posterUrl": e.poster_url, "score": e.score, "status": status})

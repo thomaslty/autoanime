@@ -11,9 +11,9 @@ from typing import NamedTuple
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import (AcgsecretsAnime, AcgsecretsSeason, AcgsecretsSeasonAnime, AnimeTvdbSeason, BangumiDataItem,
-                        BangumiDataSeason, BangumiDataSeasonItem, BangumiSeason, BangumiSeasonSubject, BangumiSubject, SyoboiQuarter,
-                        SyoboiQuarterTitle, SyoboiTitle)
+from app.models import (AcgsecretsAnime, AcgsecretsSeason, AcgsecretsSeasonAnime, AnimeEpisode, AnimeSeason, AnimeTvdbSeason,
+                        BangumiDataItem, BangumiDataSeason, BangumiDataSeasonItem, BangumiSeason, BangumiSeasonSubject, BangumiSubject,
+                        SyoboiQuarter, SyoboiQuarterTitle, SyoboiTitle)
 from app.services import acgsecrets, bangumi, bangumi_data, images, syoboi
 from app.services.bangumi import BangumiError
 from app.services.finder import base_name
@@ -25,6 +25,7 @@ SITES = ("bgm_tv", "bangumi_data", "acgsecrets", "syoboi")
 STALE = timedelta(hours=6)
 KANA = re.compile(r"[\u3040-\u30ff]")
 SEASON_NO = re.compile(r"第\s*([一二三四五六七八九十\d]+)\s*[季期]|Season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+Season", re.I)
+SEASON_WORD = re.compile(r"\s*(第\s*[一二三四五六七八九十\d]+\s*[季期]|Season\s*\d+|\d+(?:st|nd|rd|th)\s+Season|S\d{1,2}(?!\w))\s*", re.I)
 NEAR = timedelta(days=45)  # how far a saved show's premiere may be from a season's first episode to be that season
 # Each site's season table, order table and its season column, show table, and the show's Bangumi id.
 TABLES = {
@@ -75,6 +76,51 @@ def season_number_of(name: str) -> int:
     if not m:
         return 1
     return _cn(m.group(1)) if m.group(1) else int(m.group(2) or m.group(3))
+
+
+def names_of(title: str) -> list[str]:
+    """The show's name in a tile's title, normalized: without its season words, wherever they stand, and the part before
+    them, so `Re：從零開始的異世界生活 第四季 喪失篇` is found as `Re：從零開始的異世界生活`."""
+    m = SEASON_WORD.search(title or "")
+    found = [base_name(title), *([f"{title[:m.start()]} {title[m.end():]}", title[:m.start()]] if m else [])]
+    return [n for n in dict.fromkeys(normalize(x) for x in found) if n]
+
+
+def season_for(name_zh: str, name_ja: str, premiere: date | None, spans: dict[int, tuple[date | None, date | None]]) -> int:
+    """Which of the show's seasons a tile is. `spans`: TheTVDB's seasons, each with its first and last known air date. The
+    title's number when TheTVDB has that season; else the season the premiere falls in, give or take 45 days; else the
+    title's number."""
+    number = max(season_number_of(name_zh), season_number_of(name_ja))
+    if number > 1 and number in spans or premiere is None:
+        return number
+    near = [(abs((premiere - first).days), n) for n, (first, last) in spans.items()
+            if first and first - NEAR <= premiere <= max(last or first, first + NEAR)]
+    return min(near)[1] if near else number
+
+
+async def tmdb_ids(session: AsyncSession, bangumi_ids: list[int]) -> dict[int, int]:
+    """Bangumi id → TMDB id, from bangumi-data, whichever site listed the tile."""
+    return dict((await session.execute(select(BangumiDataItem.bangumi_subject_id, BangumiDataItem.tmdb_id).where(
+        BangumiDataItem.bangumi_subject_id.in_(bangumi_ids), BangumiDataItem.tmdb_id.is_not(None)))).all())
+
+
+async def seasons_of_shows(session: AsyncSession) -> tuple[dict[int, dict[int, tuple[date | None, date | None]]], dict[int, list[int]]]:
+    """For every show: its seasons' first and last known air dates, tracked or not, and its seasons with a file (specials
+    are left out of both)."""
+    spans: dict[int, dict[int, tuple[date | None, date | None]]] = {}
+    owned: dict[int, list[int]] = {}
+    for t in (await session.scalars(select(AnimeTvdbSeason))).all():
+        spans.setdefault(t.anime_id, {})[t.season_number] = (t.first_air_date, None)
+    files = func.count().filter(AnimeEpisode.anime_episode_state_code == "in_library")
+    for anime_id, n, first, last, have in await session.execute(
+            select(AnimeSeason.anime_id, AnimeSeason.season_number, func.min(AnimeEpisode.air_date), func.max(AnimeEpisode.air_date), files)
+            .join(AnimeEpisode).where(AnimeSeason.season_number > 0).group_by(AnimeSeason.anime_id, AnimeSeason.season_number)
+            .order_by(AnimeSeason.season_number)):
+        listed = spans.setdefault(anime_id, {}).get(n, (None, None))[0]
+        spans[anime_id][n] = (listed or first, last)
+        if have:
+            owned.setdefault(anime_id, []).append(n)
+    return spans, owned
 
 
 def season_end(year: int, month: int) -> datetime:
