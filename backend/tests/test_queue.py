@@ -140,8 +140,9 @@ async def test_the_resume_data_saved_at_shutdown_is_in_the_database_when_stop_re
         await session.commit()
         torrent_id = torrent.id
     # The engine hands over its last resume data from its own thread while it stops.
-    monkeypatch.setattr(engine, "stop", lambda: downloads.on_resume_data(torrent_id, b"saved at shutdown"))
-    await asyncio.to_thread(downloads.stop)
+    with monkeypatch.context() as m:  # only here: the fixture stops the real engine, or the next test's has two threads reading it
+        m.setattr(engine, "stop", lambda: downloads.on_resume_data(torrent_id, b"saved at shutdown"))
+        await asyncio.to_thread(downloads.stop)
     # Then the app's event loop closes, which cancels any save still running.
     for task in asyncio.all_tasks():
         if task.get_coro().__name__ == "_save_resume":
