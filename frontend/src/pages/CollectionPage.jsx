@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import {
   AlertCircle, ArrowLeft, AudioLines, Bot, CheckCircle2, ChevronDown, CircleDashed, ExternalLink, FileArchive, Film, FolderTree,
@@ -37,8 +37,15 @@ export function CollectionPage() {
   const { data: c, error, loading, reload, setData } = useApi(() => getCollection(id), [id])
   const [busy, setBusy] = useState(null)
   const [removing, setRemoving] = useState(false)
-  // Back to where Backfill was pressed (Schedule, Search, the show's page), or the show's page on a fresh load.
-  const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate(c?.anime.animeId ? `/anime/${c.anime.animeId}` : "/"))
+  // Back to the page before (the Backfill list, the show's page), or the show's page on a fresh load. Once: Remove here also
+  // comes in as collection.removed, and going back twice would skip that page.
+  const left = useRef(null)
+  const goBack = () => {
+    if (left.current === id) return
+    left.current = id
+    if (window.history.state?.idx > 0) navigate(-1)
+    else navigate(c?.anime.animeId ? `/anime/${c.anime.animeId}` : "/")
+  }
   useEvents((e) => {
     if (e.type === "collection.updated" && String(e.payload.id) === String(id)) setData(e.payload)
     if (e.type === "collection.removed" && String(e.payload.id) === String(id)) goBack()
