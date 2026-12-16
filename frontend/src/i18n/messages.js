@@ -1,7 +1,7 @@
 // UI strings. zh-TW is the default and the fallback; English is second.
 
 const zhTW = {
-  nav: { wall: "新番表", library: "我的動畫", search: "搜尋新增", backfill: "補齊", downloads: "下載", queue: "工作佇列", settings: "設定" },
+  nav: { wall: "新番表", library: "我的動畫", search: "搜尋新增", backfill: "補齊", folders: "未對應資料夾", downloads: "下載", queue: "工作佇列", settings: "設定" },
   common: {
     retry: "重試", cancel: "取消", save: "儲存", edit: "編輯", remove: "移除", test: "測試",
     seasonN: "第 {n} 季", episodeN: "第 {n} 集", showAll: "顯示全部 {n} 筆", showLess: "收起",
@@ -37,7 +37,7 @@ const zhTW = {
     searchPlaceholder: "篩選名稱…", noResults: "沒有符合的作品",
     today: "今天", countShows: "{n} 部", noDay: "播出日未定",
     premiere: "{date}首播", longRunning: "長篇連載",
-    tracked: "追蹤中", downloading: "下載中", newThisWeek: "本週新集", track: "追蹤", preTrack: "預約追蹤", added: "已加入",
+    tracked: "追蹤中", downloading: "下載中", newThisWeek: "本週新集", track: "追蹤", preTrack: "預約追蹤", added: "已加入", seasonsInLibrary: "{seasons} 已入庫",
     attribution: "新番資料來自 Bangumi 番組計劃，Bangumi 沒有回應時來自 bangumi-data（CC BY 4.0）、acgsecrets.hk 和しょぼいカレンダー；作品資料與海報來自 TMDB。本產品使用 TMDB API，但未經 TMDB 背書或認證。",
     tvdb: "集數資料由 TheTVDB 提供，歡迎補充缺少的資料或訂閱支持。", tvdbShort: "集數資料由 TheTVDB 提供",
   },
@@ -468,6 +468,19 @@ const zhTW = {
     note: "加入只儲存作品和各季資料，不會下載。要下載，在作品頁追蹤一季。",
     submit: "加入並打開", open: "打開", added: "已加入「{name}」",
   },
+  unmatched: {
+    desc: "/media 裡不屬於「我的動畫」任何一部的資料夾。把每個對應到一部動畫，它的集數就不會再下載一次。",
+    empty: "/media 裡的資料夾都已對應到我的動畫", emptyHint: "每 15 分鐘會再看一次。",
+    videos: "{n} 部影片", noSeason: "{n} 部的檔名沒有寫第幾季", unread: "{n} 部的檔名看不出第幾集", specials: "特別篇",
+    match: "對應", title: "這個資料夾是哪一部動畫？",
+    code: "程式找到的", codeLooking: "正在看資料夾名稱…", codeNone: "名稱裡沒有 TMDB 認得的 ID，用名稱在 TMDB 也找不到。",
+    by: { id: "依資料夾名稱裡的 ID", title: "依資料夾名稱裡的標題" },
+    ai: "AI 的選擇", aiAsk: "問 AI", aiAsking: "正在問 AI…最多一分鐘，這段時間可以先自己搜尋",
+    aiOff: "AI 在設定裡是關閉的。", aiSilent: "AI 說不出是哪一部。", aiUnknown: "AI 說是「{name}」，但 TMDB 找不到。",
+    seasonUnsaid: "這些檔案沒有寫第幾季", seasonOther: "檔案寫的季，這部動畫沒有",
+    note: "不會下載任何東西，也不會移動或改名任何檔案。",
+    matched: "「{name}」有 {n} 集已在媒體庫", matchedNone: "已對應到「{name}」，沒有新的集數", matchedUnread: "{n} 個檔案看不出是哪一集，沒有對應。",
+  },
   errors: {
     hint: "AutoAnime 會在背景自動重試，你也可以現在重試。",
     unknown: "發生未預期的錯誤", not_found: "找不到這個項目",
@@ -497,7 +510,7 @@ const zhTW = {
 }
 
 const en = {
-  nav: { wall: "Schedule", library: "My anime", search: "Search & add", backfill: "Backfill", downloads: "Downloads", queue: "Job queues", settings: "Settings" },
+  nav: { wall: "Schedule", library: "My anime", search: "Search & add", backfill: "Backfill", folders: "Unmatched folders", downloads: "Downloads", queue: "Job queues", settings: "Settings" },
   common: {
     retry: "Retry", cancel: "Cancel", save: "Save", edit: "Edit", remove: "Remove", test: "Test",
     seasonN: "Season {n}", episodeN: "Ep {n}", showAll: "Show all {n}", showLess: "Show less",
@@ -529,7 +542,7 @@ const en = {
     filter: { all: "All", tracked: "Tracked", untracked: "Not tracked", attention: "Needs you" },
     searchPlaceholder: "Filter by name…", noResults: "Nothing matches", today: "Today", countShows: "{n} shows", noDay: "Day not known yet",
     premiere: "Starts {date}", longRunning: "Long-running", tracked: "Tracked", downloading: "Downloading", newThisWeek: "New ep",
-    track: "Track", preTrack: "Track early", added: "Added",
+    track: "Track", preTrack: "Track early", added: "Added", seasonsInLibrary: "{seasons} in library",
     attribution: "Schedule data from Bangumi, and when Bangumi does not answer from bangumi-data (CC BY 4.0), acgsecrets.hk and しょぼいカレンダー; show data and posters from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",
     tvdb: "Metadata provided by TheTVDB. Please consider adding missing information or subscribing.", tvdbShort: "Metadata provided by TheTVDB",
   },
@@ -927,6 +940,19 @@ const en = {
     season: "Season", seasonWhy: "Picked from the premiere date", inLibrary: "In My anime",
     note: "Adding saves the show and its seasons only. Nothing downloads until you track a season on its page.",
     submit: "Add and open", open: "Open", added: "Added “{name}”",
+  },
+  unmatched: {
+    desc: "Folders in /media that no show in My anime has. Match each one, so its episodes never download again.",
+    empty: "Every folder in /media belongs to a show in My anime", emptyHint: "AutoAnime looks again every 15 minutes.",
+    videos: "{n} videos", noSeason: "{n} don't say their season", unread: "{n} don't say their episode", specials: "Specials",
+    match: "Match", title: "Which anime is this folder?",
+    code: "Found by code", codeLooking: "Reading the folder's name…", codeNone: "No id TMDB knows in the name, and TMDB has nothing under its title.",
+    by: { id: "By the id in the folder's name", title: "By the title in the folder's name" },
+    ai: "The AI's pick", aiAsk: "Ask the AI", aiAsking: "Asking the AI… up to a minute. You can search in the meantime.",
+    aiOff: "The AI is off in Settings.", aiSilent: "The AI could not name this show.", aiUnknown: "The AI said “{name}”, which TMDB does not have.",
+    seasonUnsaid: "These files don't say their season", seasonOther: "This show has no season with the files' number",
+    note: "Nothing downloads, and no file is moved or renamed.",
+    matched: "{n} episodes of “{name}” are in your library", matchedNone: "Matched to “{name}”; no new episode", matchedUnread: "{n} files don't say which episode they are and were left out.",
   },
   errors: {
     hint: "AutoAnime retries in the background; you can retry now too.", unknown: "Something unexpected went wrong", not_found: "Not found",

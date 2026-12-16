@@ -210,16 +210,17 @@ export function AddShowDialog({ entry, open, onOpenChange }) {
   )
 }
 
-function Candidate({ c, picked, showConfidence = false }) {
+/** One TMDB show to pick. `value` when the same show can be on the list twice; `mark` goes beside its name, `children` under it. */
+export function Candidate({ c, picked, value = String(c.tmdbId), showConfidence = false, mark, children }) {
   const { t, title } = useT()
-  const days = c.why.premiereDays
+  const days = c.why?.premiereDays
   return (
     <label
-      htmlFor={`add-${c.tmdbId}`}
+      htmlFor={`add-${value}`}
       className={cn("flex min-w-0 cursor-pointer items-center gap-4 rounded-lg border p-3 transition-colors hover:bg-accent/40", picked && "border-primary ring-1 ring-primary")}
-      data-testid={`add-candidate-${c.tmdbId}`}
+      data-testid={`add-candidate-${value}`}
     >
-      <RadioGroupItem value={String(c.tmdbId)} id={`add-${c.tmdbId}`} />
+      <RadioGroupItem value={value} id={`add-${value}`} />
       <PosterArt hue={c.hue} src={c.posterUrl} title={title(c)} className="w-12 shrink-0 rounded" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -232,17 +233,23 @@ function Candidate({ c, picked, showConfidence = false }) {
             )
           ) : null}
           {c.inLibrary ? <Badge variant="outline" className="h-5 border-emerald-300 text-[10px] text-emerald-700">{t("add.inLibrary")}</Badge> : null}
+          {mark}
         </div>
         <p className="truncate text-xs text-muted-foreground">
           {c.nameOriginal} · {c.firstAirYear} · TMDB {c.tmdbId}
         </p>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-          <Why ok={c.why.sameName}>{c.why.sameName ? t("add.why.sameName") : t("add.why.otherName")}</Why>
-          <Why ok={days !== null && days <= 21}>
-            {days === null ? t("add.why.noDate") : days === 0 ? t("add.why.sameDay") : days <= 21 ? t("add.why.daysApart", { n: days }) : t("add.why.farApart")}
-          </Why>
+          {c.why ? (
+            <>
+              <Why ok={c.why.sameName}>{c.why.sameName ? t("add.why.sameName") : t("add.why.otherName")}</Why>
+              <Why ok={days !== null && days <= 21}>
+                {days === null ? t("add.why.noDate") : days === 0 ? t("add.why.sameDay") : days <= 21 ? t("add.why.daysApart", { n: days }) : t("add.why.farApart")}
+              </Why>
+            </>
+          ) : null}
           <span className="text-muted-foreground">{c.seasons.map((s) => t("track.seasonShort", { n: s.number, eps: s.episodeCount })).join("　")}</span>
         </div>
+        {children}
       </div>
     </label>
   )

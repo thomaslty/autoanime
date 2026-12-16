@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
 import {
-  CalendarDays, Clapperboard, Database, Download, FlaskConical, HardDrive, ListChecks, PackagePlus, RotateCcw, Search, Settings, Zap,
+  CalendarDays, Clapperboard, Database, Download, FlaskConical, FolderSearch, HardDrive, ListChecks, PackagePlus, RotateCcw, Search, Settings, Zap,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset, SidebarMenu,
@@ -24,6 +24,7 @@ const NAV = [
   { key: "library", href: "/anime", icon: Clapperboard },
   { key: "search", href: "/search", icon: Search },
   { key: "backfill", href: "/collections", icon: PackagePlus },
+  { key: "folders", href: "/folders", icon: FolderSearch },
   { key: "downloads", href: "/downloads", icon: Download },
   { key: "queue", href: "/queue", icon: ListChecks },
   { key: "settings", href: "/settings", icon: Settings },
@@ -60,6 +61,9 @@ function AppSidebar({ status }) {
                       <span>{t(`nav.${item.key}`)}</span>
                     </Link>
                   </SidebarMenuButton>
+                  {item.key === "folders" && status?.unmatchedFolders ? (
+                    <SidebarMenuBadge className="tabular-nums">{status.unmatchedFolders}</SidebarMenuBadge>
+                  ) : null}
                   {item.key === "downloads" && status?.activeDownloads ? (
                     <SidebarMenuBadge className="tabular-nums">{status.activeDownloads}</SidebarMenuBadge>
                   ) : null}
@@ -162,6 +166,7 @@ export function Layout({ children }) {
   const { data: status, setData } = useApi(getSystemStatus, [])
   useEvents((e) => {
     if (e.type === "migration.updated") setData((s) => (s ? { ...s, migration: e.payload } : s))
+    if (e.type === "folders.updated") setData((s) => (s ? { ...s, unmatchedFolders: e.payload.count } : s))
     if (e.type === "torrent.updated" || e.type === "torrent.removed" || e.type === "job.updated") {
       getSystemStatus().then((s) => setData((prev) => (prev ? { ...prev, activeDownloads: s.activeDownloads, failedJobs: s.failedJobs } : s)))
     }

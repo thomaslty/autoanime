@@ -1,5 +1,26 @@
 // Formatting helpers shared by every screen.
 
+/** What is in an unmatched folder: "Season 1 · 25 videos", or that its files don't say their season. */
+export function folderLine(f, t) {
+  return [
+    ...f.seasons.map((s) => (s.number ? t("common.seasonN", { n: s.number }) : t("unmatched.specials"))),
+    t("unmatched.videos", { n: f.files }),
+    f.noSeason ? t("unmatched.noSeason", { n: f.noSeason }) : null,
+    f.unread ? t("unmatched.unread", { n: f.unread }) : null,
+  ].filter(Boolean).join(" · ")
+}
+
+/** [1, 2, 3, 5] → "S1–S3, S5": three or more in a row are a range. */
+export function formatSeasons(numbers) {
+  const runs = []
+  for (const n of numbers) {
+    const last = runs.at(-1)
+    if (last && last.at(-1) === n - 1) last.push(n)
+    else runs.push([n])
+  }
+  return runs.flatMap((r) => (r.length > 2 ? [`S${r[0]}–S${r.at(-1)}`] : r.map((n) => `S${n}`))).join(", ")
+}
+
 export function formatBytes(bytes, digits = 1) {
   if (bytes == null) return "—"
   const units = ["B", "KB", "MB", "GB", "TB"]

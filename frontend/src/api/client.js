@@ -147,6 +147,15 @@ export const retryCollectionFile = (id, fileId) => post(`/api/collections/${id}/
 export const repickCollectionFile = (id, fileId, subtitle) => post(`/api/collections/${id}/files/${fileId}/subtitle`, { subtitle })
 export const keepCollectionFile = (id, fileId) => post(`/api/collections/${id}/files/${fileId}/keep`)
 
+/* Unmatched folders ------------------------------------------------- */
+
+export const listFolders = () => get("/api/folders")
+export const findFolderByCode = (folder) => get("/api/folders/code", { folder })
+/** Up to a minute: the AI names the show, TMDB turns the name into one. */
+export const findFolderByAi = (folder) => post("/api/folders/ai", { folder })
+/** body: { folder, tmdbId, seasonNumber } — the season of the files that don't say theirs, or null */
+export const matchFolder = (body) => post("/api/folders/match", body)
+
 /* Downloads --------------------------------------------------------- */
 
 export const listDownloads = () => get("/api/downloads")
