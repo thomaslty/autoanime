@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app import queue
+from app.config import get_settings
 from app.db import SessionLocal
 from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonRelease, Collection, CollectionFile
 from app.services import catalog, collections, dmhy, media
@@ -89,6 +90,45 @@ async def seeded_pack(stack, root: Path, title: str, count: int) -> tuple[int, S
         await session.commit()
         assert await asyncio.wait_for(collections.read(session, c), 90) == "ready"
         return c.id, seeder
+
+
+def put_by_hand(*numbers):
+    for n in numbers:
+        path = get_settings().library_dir / "Test Anime (2026) [tmdb-999003]" / "Season 01" / f"Test Anime - S01E{n:02d}.mkv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"mine")
+
+
+async def test_backfill_skips_an_episode_whose_file_you_added_by_hand(stack, tmp_path):
+    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01-03]", "測試動畫", 3, seconds=4, tracks=[("繁體中文", "chi", TRADITIONAL)])
+    cid, _ = await seeded_pack(stack, root, "[Test] 測試動畫 [01-03][繁體內封]", 3)
+    put_by_hand(2)  # after the read: only Start can see it
+    async with SessionLocal() as session:
+        c = await session.get(Collection, cid)
+        await collections.start(session, c)
+        eps = {e.episode_number: e for e in (await session.scalars(select(AnimeEpisode))).all()}
+        assert {n: e.anime_episode_state_code for n, e in eps.items()} == {1: "queued", 2: "in_library", 3: "queued"}
+        assert Path(eps[2].file_path).read_bytes() == b"mine"
+
+
+async def test_backfill_does_not_start_while_media_is_away(stack, tmp_path, monkeypatch):
+    root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01-03]", "測試動畫", 3, seconds=4)
+    cid, _ = await seeded_pack(stack, root, "[Test] 測試動畫 [01-03]", 3)
+    monkeypatch.setattr(get_settings(), "library_dir", tmp_path / "unmounted")
+    async with SessionLocal() as session:
+        with pytest.raises(collections.CollectionError) as e:
+            await collections.start(session, await session.get(Collection, cid))
+        assert (e.value.code, e.value.status) == ("library_unreachable", 503)
+
+
+async def test_a_new_backfill_shows_the_episodes_you_already_have(session):
+    anime = await catalog.ensure_anime(session, tmdb_id=TMDB, tvdb_id=None, name_zh="測試動畫", name_original="テスト",
+                                       name_en="Test Anime", year=2026)
+    await catalog.ensure_season(session, anime, 1, [TvdbEpisode(1, e, f"Episode {e}", date(2026, 1, e)) for e in (1, 2)], mode="manual")
+    put_by_hand(2)
+    await collections.add(session, url="magnet:?xt=urn:btih:" + "cd" * 20 + "&dn=[Group] 測試動畫 [01-02]", tmdb_id=TMDB, season_number=1)
+    states = dict((await session.execute(select(AnimeEpisode.episode_number, AnimeEpisode.anime_episode_state_code))).all())
+    assert states == {1: "wanted", 2: "in_library"}
 
 
 async def plan(collection_id: int) -> dict[int, tuple[str, str | None, int | None, str]]:

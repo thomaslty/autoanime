@@ -130,9 +130,12 @@ async def test_start_is_refused_until_every_file_has_a_subtitle_and_an_episode_o
 
 async def test_removing_a_started_collection_keeps_a_replaced_episode_in_the_library(api, stack, tmp_path):
     await show(1)
+    old = tmp_path / "media" / "Test Anime" / "Season 01" / "Test Anime - S01E01.mkv"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x")
     async with SessionLocal() as session:
         ep = await session.scalar(select(AnimeEpisode))
-        ep.anime_episode_state_code, ep.file_path = "in_library", "/media/Test Anime/Season 01/Test Anime - S01E01.mkv"
+        ep.anime_episode_state_code, ep.file_path = "in_library", str(old)
         await session.commit()
     root = make_pack(tmp_path / "seed" / "[Test] 測試動畫 [01]", "測試動畫", 1, seconds=3, codec="h264", ten_bit=False,
                      tracks=[("繁體中文", "chi", TRADITIONAL)])
@@ -143,7 +146,7 @@ async def test_removing_a_started_collection_keeps_a_replaced_episode_in_the_lib
     assert (await api.delete(f"/api/collections/{c['id']}")).json() == {"ok": True}
     async with SessionLocal() as session:
         ep = await session.scalar(select(AnimeEpisode))
-    assert (ep.anime_episode_state_code, ep.file_path) == ("in_library", "/media/Test Anime/Season 01/Test Anime - S01E01.mkv")
+    assert (ep.anime_episode_state_code, ep.file_path) == ("in_library", str(old))
 
 
 async def test_another_release_on_a_collection_episode_takes_it_out_of_the_collection(api, stack, tmp_path):

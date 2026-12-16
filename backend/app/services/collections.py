@@ -33,7 +33,7 @@ from app.models import (
     CollectionFileSubtitle,
     Torrent,
 )
-from app.services import dmhy, llm, media, names, subgroups, titles, tvdb
+from app.services import catalog, dmhy, llm, media, names, storage, subgroups, titles, tvdb
 from app.services.engine import AddRequest, engine
 
 log = logging.getLogger("app.collection")
@@ -210,8 +210,12 @@ async def add(session: AsyncSession, *, url: str | None = None, release_id: int 
                                     .where(AnimeSeasonRelease.info_hash == src.info_hash))
     if existing is not None:
         raise CollectionError("collection_exists", 409, id=existing.id)
+    anime = await session.get(Anime, season.anime_id)
+    try:
+        await catalog.look_for_files(session, anime)  # so the page says what you have before you press Start
+    except storage.StorageUnreachable:
+        pass  # Start asks again
     if release is None:
-        anime = await session.get(Anime, season.anime_id)
         show = await show_names(session, anime)
         if not names_in(src.title, show) and await llm.ai_on(session):
             verdict = await llm.same_show(name_zh=anime.name_zh, name_ja=anime.name_original, name_en=anime.name_en, season=season.season_number,
@@ -603,6 +607,11 @@ async def start(session: AsyncSession, c: Collection) -> list[int]:
         raise CollectionError("collection_started", 409)
     await session.refresh(c, ["files"])
     release = await session.get(AnimeSeasonRelease, c.anime_season_release_id)
+    season = await session.get(AnimeSeason, release.anime_season_id)
+    try:
+        await catalog.look_for_files(session, await session.get(Anime, season.anime_id))
+    except storage.StorageUnreachable:
+        raise CollectionError("library_unreachable", 503)
     season_eps = {e.episode_number: e for e in (await session.scalars(select(AnimeEpisode).where(
         AnimeEpisode.anime_season_id == release.anime_season_id))).all()}
     picked = []
