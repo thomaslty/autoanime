@@ -23,9 +23,9 @@ const PIPELINE = ["keywords", "search", "parse", "check", "rank"]
  * episode numbers → rank by your subgroup list. Code does all of it; the LLM
  * is asked only about candidates code is unsure of, and says so.
  *
- * value: { primary, backup, filter, offset }
+ * value: { primary, filter, offset }
  */
-export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
+export function ReleaseFinder({ query, value, onChange }) {
   const { t, language } = useT()
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
@@ -48,7 +48,7 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
       setKeywords(r.keywords.map((k) => k.text))
       const primary = r.candidates.find((c) => c.id === r.recommendedId) || null
       setPreview(null)
-      onChange({ primary, backup: null, filter: primary?.filter ?? "", offset: r.offsetSuggested, subtitle: value?.subtitle })
+      onChange({ primary, filter: primary?.filter ?? "", offset: r.offsetSuggested, subtitle: value?.subtitle })
     } catch (e) {
       setError(e)
     } finally {
@@ -69,7 +69,7 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
   const choose = (id) => {
     const c = result.candidates.find((x) => x.id === id)
     setPreview(null)
-    onChange({ ...value, primary: c, backup: value.backup?.id === id ? null : value.backup, filter: c.filter })
+    onChange({ ...value, primary: c, filter: c.filter })
   }
 
   const rerunPreview = async () => {
@@ -180,10 +180,7 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
                 key={c.id}
                 c={c}
                 selected={selected?.id === c.id}
-                isBackup={value.backup?.id === c.id}
                 recommended={c.id === result.recommendedId}
-                allowBackup={allowBackup && selected?.id !== c.id}
-                onToggleBackup={() => onChange({ ...value, backup: value.backup?.id === c.id ? null : c })}
                 language={language}
               />
             ))}
@@ -217,7 +214,6 @@ export function ReleaseFinder({ query, value, onChange, allowBackup = true }) {
             <Link2 className="size-4" />
             {t("finder.linkTitle")}
             <Badge variant="outline" className="ml-1">#1 · {selected.group.name}</Badge>
-            {value.backup ? <Badge variant="outline">#2 · {value.backup.group.name}</Badge> : null}
           </p>
           <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
             <div className="space-y-1">
@@ -312,7 +308,7 @@ function CheckChip({ state, label }) {
   )
 }
 
-function CandidateCard({ c, selected, isBackup, recommended, allowBackup, onToggleBackup, language }) {
+function CandidateCard({ c, selected, recommended, language }) {
   const { t } = useT()
   const first = c.episodes[0]
   const last = c.episodes[c.episodes.length - 1]
@@ -323,7 +319,6 @@ function CandidateCard({ c, selected, isBackup, recommended, allowBackup, onTogg
       className={cn(
         "flex min-w-0 cursor-pointer gap-3 rounded-lg border bg-background p-3 transition-colors hover:bg-accent/40",
         selected && "border-primary ring-1 ring-primary",
-        isBackup && "border-dashed border-primary/60",
       )}
     >
       <RadioGroupItem value={c.id} id={c.id} className="mt-1" />
@@ -342,7 +337,6 @@ function CandidateCard({ c, selected, isBackup, recommended, allowBackup, onTogg
             </span>
           ) : null}
           {recommended ? <Badge className="h-5 bg-emerald-600 text-[10px] text-white">{t("finder.recommended")}</Badge> : null}
-          {isBackup ? <Badge variant="outline" className="h-5 text-[10px]">{t("finder.backup")}</Badge> : null}
           <span
             className={cn(
               "ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
@@ -402,18 +396,6 @@ function CandidateCard({ c, selected, isBackup, recommended, allowBackup, onTogg
         ) : null}
         {c.reposts.length ? (
           <p className="text-xs text-muted-foreground">{t("finder.repostNote", { ep: pad2(c.reposts[0].episode) })}</p>
-        ) : null}
-        {allowBackup ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault()
-              onToggleBackup()
-            }}
-            className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-          >
-            {isBackup ? t("finder.unsetBackup") : t("finder.setBackup")}
-          </button>
         ) : null}
       </div>
     </label>

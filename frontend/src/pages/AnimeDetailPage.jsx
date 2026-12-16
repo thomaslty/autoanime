@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import {
   addCollection, addSeasonLink, checkSeasonNow, deleteEpisodeFile, downloadEpisode, getAnime, getLinkSubgroup, keepEpisodeFile, now, redownloadEpisode, removeSeasonLink,
-  reorderSeasonLinks, retryEpisodeMedia, skipEpisode, syncSeasonSchedule, updateAnime, updateEpisode, updateSeason, updateSeasonLink,
+  reorderSeasonLinks, retryEpisodeMedia, skipEpisode, syncSeasonSchedule, trackAnime, updateAnime, updateEpisode, updateSeason, updateSeasonLink,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
@@ -30,7 +30,6 @@ import { ConfirmDialog, OverrideDialog, ReleasesDialog, SOURCE_ICON } from "@/co
 import { ReleaseFinder, subtitleKinds } from "@/components/anime/ReleaseFinder"
 import { MediaLine } from "@/components/anime/MediaLine"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
-import { TrackDialog } from "@/components/anime/TrackDialog"
 import { BackfillDialog } from "@/components/anime/BackfillDialog"
 import { RecognizeSubgroupDialog } from "@/components/anime/RecognizeSubgroupDialog"
 import { formatAgo, formatBytes, formatDate, formatMonthDay, formatRate, pad2 } from "@/lib/format"
@@ -43,7 +42,6 @@ export function AnimeDetailPage() {
   const [params, setParams] = useSearchParams()
   const { data: anime, error, loading, reload, setData } = useApi(() => getAnime(id), [id])
   const [renaming, setRenaming] = useState(false)
-  const [trackingSeason, setTrackingSeason] = useState(null)
   const [backfilling, setBackfilling] = useState(false)
   // the show and season the window opened on: live torrent events remake `anime` every second, which would restart it
   const [backfill, setBackfill] = useState(null)
@@ -152,7 +150,7 @@ export function AnimeDetailPage() {
       </div>
 
       {season && !season.tracked ? (
-        <UntrackedPanel anime={anime} season={season} language={language} onTrack={() => setTrackingSeason(season.number)} />
+        <UntrackedPanel key={season.number} anime={anime} season={season} language={language} onTracked={() => reload({ quiet: true })} />
       ) : season ? (
         <SeasonPanel
           key={season.id}
@@ -165,17 +163,6 @@ export function AnimeDetailPage() {
         />
       ) : null}
 
-      <TrackDialog
-        anime={anime}
-        seasonNumber={trackingSeason}
-        open={trackingSeason !== null}
-        onOpenChange={(o) => !o && setTrackingSeason(null)}
-        onTracked={() => {
-          setParams({ season: String(trackingSeason) }, { replace: true })
-          setTrackingSeason(null)
-          reload({ quiet: true })
-        }}
-      />
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -549,9 +536,23 @@ function SeasonPanel({ anime, season, onSeason, onEpisode, toast, language }) {
   )
 }
 
-/** A season TheTVDB lists that nobody tracks: what it is, where its files would go, and Track. */
-function UntrackedPanel({ anime, season, language, onTrack }) {
+/** A season TheTVDB lists that nobody tracks: what it is, where its files would go, and Track, which tracks it at once
+ * with no link; Add link and Backfill are on the page it then shows. */
+function UntrackedPanel({ anime, season, language, onTracked }) {
   const { t } = useT()
+  const toast = useToast()
+  const [saving, setSaving] = useState(false)
+  const track = async () => {
+    setSaving(true)
+    try {
+      await trackAnime({ tmdbId: anime.tmdbId, tvdbId: anime.tvdbId, seasonNumber: season.number })
+      await onTracked()
+    } catch (e) {
+      toast({ variant: "error", title: t(`errors.${e.code || "unknown"}`, e.detail || {}) })
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <div className="px-6 pt-5" data-testid="untracked-panel">
       <div className="flex flex-col items-center rounded-xl border border-dashed bg-muted/20 px-6 py-10 text-center">
@@ -575,8 +576,8 @@ function UntrackedPanel({ anime, season, language, onTrack }) {
             <span className="break-all font-mono">{anime.folder}/Season {pad2(season.number)}</span>
           </span>
         </div>
-        <Button className="mt-5" onClick={onTrack} data-testid="track-season">
-          <Plus />
+        <Button className="mt-5" onClick={track} disabled={saving} data-testid="track-season">
+          {saving ? <Loader2 className="animate-spin" /> : <Plus />}
           {t("anime.trackSeason", { n: season.number })}
         </Button>
       </div>
@@ -767,7 +768,7 @@ function EpisodeRow({ ep, season, busy, language, onDownload, onRetry, onRetryMe
 
 function AddLinkDialog({ open, onOpenChange, anime, season, onAdded }) {
   const { t, title } = useT()
-  const [value, setValue] = useState({ primary: null, backup: null, filter: "", offset: season.offset, subtitle: season.subtitle })
+  const [value, setValue] = useState({ primary: null, filter: "", offset: season.offset, subtitle: season.subtitle })
   const [saving, setSaving] = useState(false)
   const previous = anime.seasons.filter((s) => s.number < season.number).reduce((n, s) => n + s.episodeCount, 0)
   const query = useMemo(
@@ -803,7 +804,7 @@ function AddLinkDialog({ open, onOpenChange, anime, season, onAdded }) {
           <DialogDescription>{season.links.length ? t("links.addDescMore", { n: season.links.length + 1 }) : t("links.addDesc")}</DialogDescription>
         </DialogHeader>
         <div className="-mx-6 flex-1 overflow-y-auto px-6">
-          {open ? <ReleaseFinder query={query} value={value} onChange={setValue} allowBackup={false} /> : null}
+          {open ? <ReleaseFinder query={query} value={value} onChange={setValue} /> : null}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>

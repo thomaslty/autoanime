@@ -3,7 +3,7 @@
 const zhTW = {
   nav: { wall: "新番表", library: "我的動畫", search: "搜尋新增", downloads: "下載", queue: "工作佇列", settings: "設定" },
   common: {
-    retry: "重試", cancel: "取消", save: "儲存", edit: "編輯", remove: "移除", back: "上一步", next: "下一步", test: "測試",
+    retry: "重試", cancel: "取消", save: "儲存", edit: "編輯", remove: "移除", test: "測試",
     seasonN: "第 {n} 季", episodeN: "第 {n} 集", showAll: "顯示全部 {n} 筆", showLess: "收起",
   },
   time: {
@@ -57,7 +57,7 @@ const zhTW = {
     needs_review: "第 {episode} 集沒有中文字幕", convert_failed: "第 {episode} 集轉檔失敗", check_failed: "第 {episode} 集檢查沒過",
   },
   attentionHelp: {
-    no_link: "沒有連結就不會自動下載。用「新增連結」讓 AutoAnime 幫你找資源。",
+    no_link: "要抓新集數就新增連結；要整季就按「補齊」。",
     no_match: "已經播出超過 2 天，但你的連結都還沒有這一集。可能字幕組改了標題格式或停更，試試新增第二條連結。",
     feed_error: "AutoAnime 會自動重試；你也可以按「立即檢查」或到工作佇列查看。",
     download_failed: "看看下面集數的錯誤訊息，按「重試」再下載一次。",
@@ -66,16 +66,12 @@ const zhTW = {
     check_failed: "轉好的檔案沒過檢查，還沒放進媒體庫。到合集頁換一個字幕重做，或照原樣放進去。",
   },
   track: {
-    title: "追蹤：{name}", titleSeason: "追蹤第 {n} 季：{name}", step: { match: "確認作品", releases: "找資源", mode: "下載方式" },
+    title: "追蹤：{name}",
     matching: "正在 TMDB 尋找這部作品…",
     matchHint: "新番表上的「{name}」（{ja}）對應到 TMDB 的哪一部？季數會決定檔案放在哪個 Season 資料夾。",
     bestMatch: "最佳配對", lowMatch: "可能性低", seasonShort: "S{n} · {eps} 集",
     whichSeason: "追蹤哪一季", seasonOption: "第 {n} 季 · {eps} 集 · {date}",
     seasonWhy: "依首播日期判斷", seasonWarn: "依首播日期，應該是第 {n} 季",
-    nextWithoutLink: "先不加連結", backfill: "立即下載已播出的 {n} 集",
-    summary: "確認", sumAnime: "作品", sumLinks: "RSS 連結", sumNoLink: "暫無（開播後再找）", sumFolder: "存放位置", sumSubs: "字幕", sumSubsValue: "{kind}（每一集）",
-    submit: "開始追蹤", done: "已追蹤「{name}」", doneQueued: "已排入 {n} 集下載", doneWaiting: "有新集數就會自動下載",
-    doneNoLink: "還沒有連結，記得之後新增", doneManual: "手動：要哪一集就在那一集按「下載」", open: "前往動畫管理",
   },
   finder: {
     searching: "正在幫「{name}」找資源…",
@@ -85,7 +81,7 @@ const zhTW = {
     },
     keywords: "搜尋關鍵字", keywordsHint: "從名稱挑出好認的一段，跟你手動搜尋一樣", addKeyword: "加關鍵字", searchAgain: "重新搜尋",
     candidates: "找到 {n} 組資源", rankedBy: "依「設定 › 字幕組優先順序」排序",
-    notInList: "不在清單", priority: "順位 {n}", recommended: "推薦", backup: "備援",
+    notInList: "不在清單", priority: "順位 {n}", recommended: "推薦",
     byCode: "程式判斷", byLlm: "AI 判斷", byYou: "需要你確認", yourPick: "你選的", youNote: "AI 助手已關閉。程式不能確定這是同一部作品，請看標題自己判斷再選。",
     epRange: "第 {from}–{to} 集",
     check: {
@@ -95,7 +91,6 @@ const zhTW = {
     repostNote: "第 {ep} 集只有轉載版本 [搬運]，比對時一樣算數。",
     subs: { track: "字幕在檔案內：{langs}，不在畫面上。", file: "字幕是另外的檔案：{langs}。", burned_in: "字幕已在畫面上：{langs}。", and: "{a}和{b}", lang: { "zh-Hans": "簡體", "zh-Hant": "繁體" } },
     subtitle: "每一集的字幕", subtitleHint: "這是本季的字幕設定，每一集都照它。之後可以在動畫頁的「字幕」欄單獨改某一集。",
-    setBackup: "設為第 2 條連結（備援）", unsetBackup: "取消備援",
     rejected: "已排除 {n} 筆（點開看原因）",
     reject: {
       season_mismatch: "季度不符：這是第 {found} 季的資源", name_mismatch: "名稱不符，且發佈日期 {date} 不在本季", is_pack: "這是合集，不會用來自動下載",
@@ -117,10 +112,10 @@ const zhTW = {
     rename: "修改中文名稱", renamed: "已更新名稱",
     renameDesc: "只改 AutoAnime 顯示的名稱，不會改媒體庫的資料夾。",
     untracked: "未追蹤", untrackedTitle: "第 {n} 季還沒追蹤",
-    untrackedDesc: "TheTVDB 列出 {eps} 集，{date}首播。追蹤後 AutoAnime 才會找資源、下載集數。",
-    untrackedDescNoDate: "TheTVDB 列出 {eps} 集，首播日期未定。追蹤後 AutoAnime 才會找資源、下載集數。",
+    untrackedDesc: "TheTVDB 列出 {eps} 集，{date}首播。先追蹤，再新增連結抓新集數，或按「補齊」抓整季。",
+    untrackedDescNoDate: "TheTVDB 列出 {eps} 集，首播日期未定。先追蹤，再新增連結抓新集數，或按「補齊」抓整季。",
     trackSeason: "追蹤第 {n} 季", episodes: "{n} 集", starts: "{date}首播", noDate: "首播日期未定", goesTo: "放到",
-    noSeasonTracked: "還沒追蹤任何一季：選一季按「追蹤」，AutoAnime 才會開始找資源。", folderLater: "第一集入庫時才建立",
+    noSeasonTracked: "還沒追蹤任何一季：選一季按「追蹤」。", folderLater: "第一集入庫時才建立",
   },
   links: {
     recognize: {
@@ -503,7 +498,7 @@ const zhTW = {
 const en = {
   nav: { wall: "Schedule", library: "My anime", search: "Search & add", downloads: "Downloads", queue: "Job queues", settings: "Settings" },
   common: {
-    retry: "Retry", cancel: "Cancel", save: "Save", edit: "Edit", remove: "Remove", back: "Back", next: "Next", test: "Test",
+    retry: "Retry", cancel: "Cancel", save: "Save", edit: "Edit", remove: "Remove", test: "Test",
     seasonN: "Season {n}", episodeN: "Ep {n}", showAll: "Show all {n}", showLess: "Show less",
   },
   time: {
@@ -550,7 +545,7 @@ const en = {
   },
   attention: { no_link: "No RSS link yet", no_match: "Ep {episode} not found", feed_error: "RSS fetch failed", download_failed: "Download failed", needs_review: "Ep {episode} has no Chinese subtitles", convert_failed: "Converting ep {episode} failed", check_failed: "Ep {episode} failed its check" },
   attentionHelp: {
-    no_link: "Nothing downloads without a link. Use Add link and AutoAnime finds releases for you.",
+    no_link: "Add a link for new episodes, or press Backfill for the whole season.",
     no_match: "It aired over 2 days ago and none of your links has it. The group may have changed its title format or stopped; try a second link.",
     feed_error: "AutoAnime retries on its own; you can also press Check now or look at Job queues.",
     download_failed: "Check the error on the episode below and press Retry.",
@@ -559,16 +554,12 @@ const en = {
     check_failed: "The converted file failed its check and isn't in the library yet. On the collection page, redo it with another subtitle, or keep it as it is.",
   },
   track: {
-    title: "Track: {name}", titleSeason: "Track Season {n}: {name}", step: { match: "Confirm show", releases: "Find releases", mode: "Download mode" },
+    title: "Track: {name}",
     matching: "Looking for this show on TMDB…",
     matchHint: "Which TMDB show is “{name}” ({ja})? The season decides which Season folder the files go to.",
     bestMatch: "Best match", lowMatch: "Unlikely", seasonShort: "S{n} · {eps} eps",
     whichSeason: "Season to track", seasonOption: "Season {n} · {eps} eps · {date}",
     seasonWhy: "Picked from the premiere date", seasonWarn: "By premiere date this should be season {n}",
-    nextWithoutLink: "Skip for now", backfill: "Download the {n} aired episodes now",
-    summary: "Summary", sumAnime: "Show", sumLinks: "RSS links", sumNoLink: "None yet (search after it airs)", sumFolder: "Folder", sumSubs: "Subtitles", sumSubsValue: "{kind}, every episode",
-    submit: "Start tracking", done: "Tracking “{name}”", doneQueued: "{n} episodes queued", doneWaiting: "New episodes download on their own",
-    doneNoLink: "No link yet — add one later", doneManual: "Manual: press Download on the episodes you want", open: "Open",
   },
   finder: {
     searching: "Finding releases for “{name}”…",
@@ -579,13 +570,12 @@ const en = {
     },
     keywords: "Keywords", keywordsHint: "a distinctive part of the name, like you search by hand", addKeyword: "Add keyword", searchAgain: "Search again",
     candidates: "{n} release groups found", rankedBy: "Ranked by Settings › Subgroup priority",
-    notInList: "Not listed", priority: "Priority {n}", recommended: "Recommended", backup: "Backup", byCode: "Code", byLlm: "AI", byYou: "You decide", yourPick: "Your pick", youNote: "The AI helper is off. Code can't tell if this is the same show; check the title before picking it.",
+    notInList: "Not listed", priority: "Priority {n}", recommended: "Recommended", byCode: "Code", byLlm: "AI", byYou: "You decide", yourPick: "Your pick", youNote: "The AI helper is off. Code can't tell if this is the same show; check the title before picking it.",
     epRange: "Ep {from}–{to}",
     check: { name_ok: "Name matches", name_ok_simplified: "Name matches (Simplified)", name_ok_original: "Name matches (Japanese title)", name_romaji_only: "Romaji only", season: "Season matches", dates: "Dates in season", episodes: "Episodes in order" },
     repostNote: "Ep {ep} only exists as a repost [搬運]; it still counts.",
     subs: { track: "Subtitles inside the file: {langs}. Not on the picture.", file: "Subtitles in a separate file: {langs}.", burned_in: "Subtitles on the picture: {langs}.", and: "{a} and {b}", lang: { "zh-Hans": "Simplified", "zh-Hant": "Traditional" } },
     subtitle: "Subtitles for every episode", subtitleHint: "This is the season's subtitle setting, and every episode follows it. Change any one episode later in the Subtitles column on the show page.",
-    setBackup: "Use as link #2 (backup)", unsetBackup: "Not a backup",
     rejected: "{n} rejected (show why)",
     reject: {
       season_mismatch: "Wrong season: this is season {found}", name_mismatch: "Different name, and posted {date}, outside this season", is_pack: "Season pack — never used for auto download",
@@ -606,10 +596,10 @@ const en = {
   anime: {
     rename: "Edit Chinese name", renamed: "Name updated", renameDesc: "Changes the name shown in AutoAnime only, not the library folder.",
     untracked: "Untracked", untrackedTitle: "Season {n} isn't tracked",
-    untrackedDesc: "TheTVDB lists {eps} episodes, starting {date}. Track it and AutoAnime finds releases and downloads the episodes.",
-    untrackedDescNoDate: "TheTVDB lists {eps} episodes, with no start date yet. Track it and AutoAnime finds releases and downloads the episodes.",
+    untrackedDesc: "TheTVDB lists {eps} episodes, starting {date}. Track it first, then add a link for new episodes or press Backfill for the whole season.",
+    untrackedDescNoDate: "TheTVDB lists {eps} episodes, with no start date yet. Track it first, then add a link for new episodes or press Backfill for the whole season.",
     trackSeason: "Track Season {n}", episodes: "{n} episodes", starts: "Starts {date}", noDate: "No start date yet", goesTo: "Goes to",
-    noSeasonTracked: "No season tracked yet: pick a season and press Track, and AutoAnime starts finding releases.", folderLater: "made when the first episode is imported",
+    noSeasonTracked: "No season tracked yet: pick a season and press Track.", folderLater: "made when the first episode is imported",
   },
   links: {
     recognize: {

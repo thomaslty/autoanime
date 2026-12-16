@@ -1,6 +1,6 @@
 // Untracked seasons and Add show, against the running app with real TMDB and TheTVDB (docker compose up): a Schedule tile
-// nobody added opens Add show, the page lists every TheTVDB season with Untracked ones, Track Season N tracks one, and a
-// Search result adds the show and opens it.
+// nobody added opens Add show, the page lists every TheTVDB season with Untracked ones, Track Season N tracks one at once, with no
+// pop-up, and a Search result adds the show and opens it.
 import { expect, test } from "@playwright/test"
 
 const SHOTS = "test/screenshots/untracked-seasons"
@@ -50,20 +50,27 @@ test("a Schedule tile nobody added goes through Add show, then its page, then Tr
 
   await page.getByTestId(`tile-${TEMPAL}`).click()
   await expect(page.getByTestId("untracked-panel")).toBeVisible({ timeout: 30000 })
+
+  // a Track that fails says so and leaves the season as it was
+  await page.route("**/api/anime", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 502, json: { code: "tmdb_unreachable", detail: {} } }) : route.fallback())
   await page.getByTestId("track-season").click()
-  await expect(page.getByTestId("track-dialog")).toBeVisible()
-  await expect(page.getByTestId("track-dialog")).toContainText("Season 1")
-  await shot(page, "07-track-finding")
-  await expect(page.getByTestId("track-next")).toBeEnabled({ timeout: 90000 })
-  await page.waitForTimeout(1500)
-  await shot(page, "08-track-releases")
-  await page.getByTestId("track-next").click()
-  await shot(page, "09-track-mode")
-  await page.getByTestId("track-submit").click()
-  await expect(page.getByTestId("track-dialog")).toBeHidden({ timeout: 60000 })
-  await expect(page.getByTestId("untracked-panel")).toBeHidden()
-  await expect(page.getByTestId("season-tab-1")).not.toContainText("Untracked")
+  await expect(page.getByText("Couldn't reach TMDB").first()).toBeVisible()
+  await expect(page.getByTestId("untracked-panel")).toBeVisible()
+  await expect(page.getByTestId("track-season")).toBeEnabled()
+  await shot(page, "07-track-failed")
+  await page.unroute("**/api/anime")
+
+  // Track tracks the season at once: no pop-up, nothing queued, the Traditional burn-in, and Backfill is there
+  const tracked = page.waitForResponse((r) => r.url().endsWith("/api/anime") && r.request().method() === "POST")
+  await page.getByTestId("track-season").click()
+  expect((await (await tracked).json()).queued).toBe(0)
+  await expect(page.getByTestId("untracked-panel")).toBeHidden({ timeout: 60000 })
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page.getByTestId("season-tab-1")).toContainText(/0\/\d+/)
   await expect(page.getByTestId("backfill-season")).toContainText("Backfill season 1")
+  await expect(page.getByTestId("season-subtitle")).toHaveText("Burn in the Traditional track")
+  await expect(page.getByTestId("attention")).toContainText("press Backfill for the whole season")
   await shot(page, "10-page-tracked")
 
   await page.getByRole("link", { name: "Schedule", exact: true }).first().click()
@@ -91,10 +98,7 @@ test("a Search result adds the show and opens its page, where an older season sh
   // the 245 bug: Season 2 tracked, Season 1 shows as Untracked beside it
   await page.getByTestId("season-tab-2").click()
   await page.getByTestId("track-season").click()
-  await expect(page.getByTestId("track-next")).toBeEnabled({ timeout: 90000 })
-  await page.getByTestId("track-next").click()
-  await page.getByTestId("track-submit").click()
-  await expect(page.getByTestId("track-dialog")).toBeHidden({ timeout: 60000 })
+  await expect(page.getByTestId("untracked-panel")).toBeHidden({ timeout: 60000 })
   await expect(page.getByTestId("season-tab-2")).not.toContainText("Untracked")
   await shot(page, "14-season2-tracked")
   await page.getByTestId("season-tab-1").click()
