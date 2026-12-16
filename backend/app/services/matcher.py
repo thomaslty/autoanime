@@ -4,15 +4,20 @@ Rules (brief, ## Decided):
 - links are in order; the first link with a release for an episode wins;
 - an episode that has a release keeps it, and one you skipped is never changed by a fetch;
 - a removed episode waits again like a new one: auto downloads it, manual offers it;
-- a new or reordered link only fills episodes nobody has a release for.
+- a new or reordered link only fills episodes nobody has a release for;
+- an episode whose file is already in /media is In library and gets no release.
 """
+import logging
+
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, CollectionFile, Subgroup
-from app.services import subgroups, titles
+from app.models import Anime, AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, CollectionFile, Subgroup
+from app.services import catalog, storage, subgroups, titles
 from app.services.dmhy import FeedItem
+
+log = logging.getLogger(__name__)
 
 FILLABLE = ("not_aired", "wanted", "removed")
 
@@ -76,7 +81,13 @@ async def rematch_season(session: AsyncSession, season: AnimeSeason) -> None:
 
 
 async def choose_releases(session: AsyncSession, season: AnimeSeason) -> list[int]:
-    """Give each episode without a release the first link's release. Returns the episodes now queued (auto mode)."""
+    """Give each episode without a release or a file the first link's release. Returns the episodes now queued (auto mode).
+    While /media is away nothing is chosen, since what you have can't be seen: the next feed check does it."""
+    try:
+        await catalog.look_for_files(session, await session.get(Anime, season.anime_id))
+    except storage.StorageUnreachable as e:
+        log.warning("season %s: no release chosen, what you have can't be seen: %s", season.id, e)
+        return []
     auto = season.download_mode_code == "auto"
     queued, refilled = [], []
     # a removed episode that kept its release: auto downloads it again, manual offers it

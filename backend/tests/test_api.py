@@ -87,6 +87,50 @@ async def test_track_then_list_then_detail(api, feeds):
     assert missing.status_code == 404 and missing.json() == {"code": "not_found", "detail": {}}
 
 
+def put(media, *numbers):
+    """Files you copied in yourself, in a folder with another title but the show's id."""
+    for n in numbers:
+        path = media / "Space Mercenary [tvdb-459942]" / "Season 01" / f"Mercenary - S01E{n:02d}.mkv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+
+
+async def downloads_waiting():
+    async with SessionLocal() as s:
+        return await s.scalar(text("SELECT count(*) FROM procrastinate_jobs WHERE task_name = 'download_episode'"))
+
+
+async def test_track_shows_the_files_you_already_have(api, feeds, media):
+    put(media, 1, 2, 3)
+    r = await api.post("/api/anime", json={
+        "tmdbId": 283692, "seasonNumber": 1, "mode": "auto", "backfill": True,
+        "link": {"url": feeds.url("/ani.xml"), "keyword": "ANi 太空船", "group": "ANi", "teamId": None, "filter": ANI_FILTER}})
+    assert r.status_code == 200 and r.json()["queued"] == 6
+    detail = (await api.get(f"/api/anime/{r.json()['animeId']}")).json()
+    eps = {e["number"]: e for e in detail["seasons"][0]["episodes"]}
+    assert [eps[n]["state"] for n in (1, 2, 3, 4)] == ["in_library"] * 3 + ["queued"] and eps[1]["release"] is None
+    assert detail["folder"].endswith("/Space Mercenary [tvdb-459942]")
+
+
+async def test_switching_to_auto_does_not_queue_an_episode_whose_file_is_there(api, feeds, media):
+    tracked = await track(api, feeds)  # manual: 9 episodes are Available
+    put(media, 1, 2, 3)
+    season = (await api.patch(f"/api/seasons/{tracked['seasonId']}", json={"mode": "auto"})).json()
+    states = {e["number"]: e["state"] for e in season["episodes"]}
+    assert [states[n] for n in (1, 2, 3, 4, 9)] == ["in_library"] * 3 + ["queued"] * 2
+    assert await downloads_waiting() == 6
+
+
+async def test_switching_to_auto_is_refused_while_media_is_away(api, feeds, media, monkeypatch):
+    tracked = await track(api, feeds)
+    monkeypatch.setattr(get_settings(), "library_dir", media.parent / "unmounted")
+    r = await api.patch(f"/api/seasons/{tracked['seasonId']}", json={"mode": "auto"})
+    assert r.status_code == 503 and r.json()["code"] == "library_unreachable"
+    async with SessionLocal() as s:
+        assert (await s.get(AnimeSeason, tracked["seasonId"])).download_mode_code == "manual"
+    assert await downloads_waiting() == 0
+
+
 async def test_a_show_with_no_english_name_anywhere_gets_a_romaji_folder(api, feeds, monkeypatch):
     async def details(tmdb_id):
         return tmdb.TmdbShow(tmdb_id=tmdb_id, name_zh="勇者隊伍的會計師", name_original="勇者パーティーの会計士", name_en=None,

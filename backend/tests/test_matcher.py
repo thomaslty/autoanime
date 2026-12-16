@@ -3,6 +3,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.models import AnimeEpisode, AnimeSeasonLink, AnimeSeasonRelease, Collection, CollectionFile, Subgroup
 from app.services import dmhy, matcher, subgroups, titles
 from tests.factories import ANI_SUFFIX, TAIKONG, taikong
@@ -143,3 +144,30 @@ async def test_a_group_not_on_the_list_is_learned_once(session):
     groups = await subgroups.ordered(session)
     assert subgroups.find(groups, title).name == "Yuuki"
     assert subgroups.find(groups, "[搬運][ANi] x - 02 [1080P]").name == "ANi"
+
+
+def put(season_folder, *names):
+    for name in names:
+        path = get_settings().library_dir / "Reborn as a Space Mercenary (2026) [tvdb-459942]" / season_folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+
+
+async def test_an_episode_whose_file_is_in_media_is_never_queued(session):
+    season, _, _ = await two_links(session)
+    put("Season 01", *(f"Mercenary - S01E{n:02d} - x.mkv" for n in range(1, 7)))
+    queued = await matcher.choose_releases(session, season)
+    eps = await episodes(session, season)
+    assert sorted(queued) == sorted(eps[n].id for n in (7, 8, 9))
+    assert {eps[n].anime_episode_state_code for n in range(1, 7)} == {"in_library"}
+    assert all(eps[n].anime_season_release_id is None for n in range(1, 7))
+
+
+async def test_nothing_is_queued_while_media_is_away_and_the_next_check_does_it(session, monkeypatch, tmp_path):
+    season, _, _ = await two_links(session)
+    put("Season 01", "Mercenary - S01E01 - x.mkv")
+    with monkeypatch.context() as away:
+        away.setattr(get_settings(), "library_dir", tmp_path / "unmounted")
+        assert await matcher.choose_releases(session, season) == []
+        assert {e.anime_episode_state_code for e in (await episodes(session, season)).values()} == {"wanted", "not_aired"}
+    assert len(await matcher.choose_releases(session, season)) == 8

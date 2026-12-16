@@ -39,7 +39,8 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    bangumi, catalog, collections, dmhy, finder, images, library, matcher, schedule, settings_row, subgroups, titles, tmdb, tvdb,
+    bangumi, catalog, collections, dmhy, finder, images, library, matcher, schedule, settings_row, storage, subgroups, titles, tmdb,
+    tvdb,
 )
 
 router = APIRouter(prefix="/api")
@@ -441,6 +442,11 @@ class SeasonPatch(BaseModel):
 async def update_season(season_id: int, body: SeasonPatch, session: AsyncSession = Depends(get_session)):
     season = await _season(session, season_id)
     queued = []
+    if body.mode == "auto" and season.download_mode_code != "auto":
+        try:  # auto queues every Available episode at once, so the ones you already have are found first
+            await catalog.look_for_files(session, await session.get(Anime, season.anime_id))
+        except storage.StorageUnreachable:
+            raise ApiError("library_unreachable", 503)
     if body.subtitle is not None:
         season.subtitle_choice_code = await _subtitle_choice(session, body.subtitle)
     if body.offset is not None and body.offset != season.episode_offset:
