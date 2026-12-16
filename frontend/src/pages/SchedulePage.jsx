@@ -275,13 +275,13 @@ function WallTile({ entry, onOpen, language }) {
               </div>
             </div>
           ) : s.added ? (
-            <span className="mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800" data-testid={`tile-added-${entry.bangumiId}`}>
+            <span className="mr-1 mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800" data-testid={`tile-added-${entry.bangumiId}`}>
               {t("wall.added")}
             </span>
           ) : null}
           {/* nothing of this season yet, but you have others: a new season of a show you own never looks like a new show */}
           {s.seasonsInLibrary?.length && !s.owned ? (
-            <span className={cn("mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800", s.added && "ml-1")} data-testid={`tile-seasons-${entry.bangumiId}`}>
+            <span className="mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800" data-testid={`tile-seasons-${entry.bangumiId}`}>
               {t("wall.seasonsInLibrary", { seasons: formatSeasons(s.seasonsInLibrary) })}
             </span>
           ) : null}

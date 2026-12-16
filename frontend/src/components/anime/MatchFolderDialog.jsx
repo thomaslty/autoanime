@@ -130,7 +130,7 @@ export function MatchFolderDialog({ folder, open, onOpenChange, onMatched }) {
               ) : ai.error ? (
                 <ErrorState error={ai.error} onRetry={askAi} compact />
               ) : !ai.data ? (
-                <Button variant="outline" size="sm" onClick={askAi} disabled={!code.data} data-testid="folder-ask-ai">
+                <Button variant="outline" size="sm" onClick={askAi} disabled={code.loading} data-testid="folder-ask-ai">
                   <Sparkles />
                   {t("unmatched.aiAsk")}
                 </Button>

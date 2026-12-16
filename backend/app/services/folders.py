@@ -79,11 +79,15 @@ def title_of(name: str) -> str:
     return AFTER_TITLE.split(title)[0].strip(" -_.")
 
 
-async def _search(*titles: str) -> list[tmdb.TmdbShow]:
-    """The anime TMDB finds under the first title it has any for, three at most, with all their names."""
+async def _search(folder: str, *titles: str) -> list[tmdb.TmdbShow]:
+    """The anime TMDB finds under the first title it has any for, three at most, with all their names. Never one with another
+    TheTVDB id than the folder's name says: that is another show, like the main series for a spin-off TMDB does not have."""
+    site, number = library.folder_id(folder) or (None, None)
     for title in titles:
         if title and (found := [s for s in await tmdb.search(title) if s.animation][:3]):
-            return list(await asyncio.gather(*(tmdb.details(s.tmdb_id) for s in found)))
+            shows = await asyncio.gather(*(tmdb.details(s.tmdb_id) for s in found))
+            if shows := [s for s in shows if site != "tvdb" or s.tvdb_id in (None, number)]:
+                return shows
     return []
 
 
@@ -96,7 +100,7 @@ async def by_code(name: str) -> tuple[str | None, bool, list[tmdb.TmdbShow]]:
         if tmdb_id:
             return "id", True, [await tmdb.details(tmdb_id)]
     title, year = title_of(name), library.name_and_year(name)[1]
-    shows = await _search(title)
+    shows = await _search(name, title)
     exact = [s for s in shows if normalize(title) in {normalize(n) for n in (s.name_zh, s.name_original, s.name_en, *s.alt_titles) if n}
              and year in (None, s.first_air_year)]
     return ("title" if shows else None), len(exact) == 1, exact if len(exact) == 1 else shows
@@ -107,7 +111,7 @@ async def by_ai(session: AsyncSession, folder: UnmatchedFolder) -> tuple[str, ll
     if not await llm.ai_on(session):
         return "off", None, []
     guess = await llm.folder_show(folder.path.name, [f.path.name for f in folder.files])
-    shows = await _search(guess.name_ja, guess.name_en) if guess else []
+    shows = await _search(folder.path.name, guess.name_ja, guess.name_en) if guess else []
     return ("answered" if shows else "silent"), guess, shows
 
 

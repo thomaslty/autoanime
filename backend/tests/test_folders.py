@@ -161,6 +161,18 @@ async def test_the_ai_names_the_folder_and_tmdb_gives_the_show(api, ai):
     assert (r["state"], r["confidence"], r["reason"], [c["tmdbId"] for c in r["candidates"]]) == ("answered", 0.98, "簡體中文名", [223564])
 
 
+async def test_a_show_with_another_id_than_the_folders_is_never_offered(api, ai):
+    """TMDB deleted Visions of Coleus: its title finds only the main show, whose Season 1 its 3 episodes would become."""
+    folder = "Frieren - Visions (2023) [tvdb-441738]"
+    put(folder, "Season 01", "Frieren - Visions - S01E01 - x.mkv")
+    SEARCHES["Frieren - Visions"] = [209867]
+    r = (await api.get("/api/folders/code", params={"folder": folder})).json()
+    assert (r["by"], r["sure"], r["candidates"]) == (None, False, [])
+    ai.reply = {"name_ja": "葬送のフリーレン 幻影", "name_en": "Frieren", "confidence": 0.95, "reason": "x"}
+    r = (await api.post("/api/folders/ai", json={"folder": folder})).json()
+    assert (r["state"], r["name"], r["candidates"]) == ("silent", "葬送のフリーレン 幻影", [])
+
+
 async def test_the_ai_off_silent_or_naming_a_show_tmdb_does_not_have(api, ai, session):
     raw()
     ask = lambda: api.post("/api/folders/ai", json={"folder": RAW})  # noqa: E731
