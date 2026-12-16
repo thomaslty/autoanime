@@ -4,17 +4,19 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import logs, queue
+from app.api import auth as auth_api
 from app.api import collections as collections_api
 from app.api import downloads as downloads_api
 from app.api import images as images_api
 from app.api import library as library_api
+from app.api import requests as requests_api
 from app.api import schedule, settings, system
 from app.bootstrap import upgrade_and_seed
 from app.config import get_settings
@@ -39,6 +41,10 @@ def _log_answer(request: Request, status: int, body: dict, exc: Exception) -> No
 async def lifespan(app: FastAPI):
     env = get_settings()
     logs.setup(env)
+    if missing := env.signin_missing():
+        log.error("Sign-in is on (OIDC_ISSUER is set) but %s %s empty: AutoAnime does not start half open",
+                  ", ".join(missing), "is" if len(missing) == 1 else "are")
+        raise RuntimeError(f"set {', '.join(missing)} or unset OIDC_ISSUER")
     hub.loop = asyncio.get_running_loop()
     await asyncio.to_thread(upgrade_and_seed)
     worker = None
@@ -86,9 +92,10 @@ def create_app() -> FastAPI:
         _log_answer(request, 422, body, exc)
         return JSONResponse(body, status_code=422)
 
+    app.include_router(auth_api.router)
     for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router, images_api.router,
-                   collections_api.router):
-        app.include_router(router)
+                   collections_api.router, requests_api.router):
+        app.include_router(router, dependencies=[Depends(auth_api.guard)])
 
     dist: Path = get_settings().frontend_dir
     if (dist / "index.html").is_file():

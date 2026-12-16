@@ -7,7 +7,7 @@ REFERENCE = {
     "error_reason": 18, "storage": 2, "data_migration_source": 2, "data_migration_state": 5,
     "collection_state": 7, "collection_step": 4, "collection_file_role": 7, "collection_file_state": 11,
     "subtitle_source": 3, "subtitle_language": 3, "decision_maker": 3, "media_plan": 5, "convert_step": 4,
-    "media_check_type": 3, "media_check_skip_reason": 2,
+    "media_check_type": 3, "media_check_skip_reason": 2, "app_user_role": 2, "anime_request_state": 3,
 }
 
 
@@ -165,3 +165,20 @@ def test_an_outage_needs_a_known_storage(db):
     assert row == (False, True)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         db.execute("INSERT INTO storage_outage (storage_code, error_message) VALUES ('nas', 'no answer in 10 s')")
+
+
+def test_a_request_keeps_its_show_and_goes_with_the_person_who_asked(db):
+    db.execute("INSERT INTO bangumi_subject (id, name_zh, name_ja) VALUES (511936, '羅梅莉亞戰記', 'ロメリア戦記')")
+    user = db.execute("INSERT INTO app_user (subject, name, email, app_user_role_code, ui_language_code) "
+                      "VALUES ('41ab9c07', 'Ling Chen', NULL, 'user', 'zh-TW') RETURNING id").fetchone()[0]
+    db.execute("INSERT INTO app_user_session (app_user_id, token_hash, expires_time) VALUES (%s, 'b07e4d', now() + interval '7 days')", (user,))
+    first = db.execute("INSERT INTO anime_request (app_user_id, anime_request_state_code) VALUES (%s, 'waiting') RETURNING id", (user,)).fetchone()[0]
+    db.execute("INSERT INTO anime_request_bangumi_subject (anime_request_id, bangumi_subject_id) VALUES (%s, 511936)", (first,))
+    second = db.execute("INSERT INTO anime_request (app_user_id, anime_request_state_code) VALUES (%s, 'waiting') RETURNING id", (user,)).fetchone()[0]
+    db.execute("INSERT INTO anime_request_tmdb_show (anime_request_id, tmdb_id, name_zh, name_original, first_air_year, poster_path) "
+               "VALUES (%s, 207784, '迷宮飯', 'ダンジョン飯', 2024, NULL)", (second,))
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        db.execute("INSERT INTO anime_request (app_user_id, anime_request_state_code) VALUES (%s, 'cancelled')", (user,))
+    db.execute("DELETE FROM app_user WHERE id = %s", (user,))
+    for table in ("app_user_session", "anime_request", "anime_request_bangumi_subject", "anime_request_tmdb_show"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table

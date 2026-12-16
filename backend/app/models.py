@@ -142,6 +142,14 @@ class MediaCheckSkipReason(_Reference, Base):
     __tablename__ = "media_check_skip_reason"
 
 
+class AppUserRole(_Reference, Base):
+    __tablename__ = "app_user_role"
+
+
+class AnimeRequestState(_Reference, Base):
+    __tablename__ = "anime_request_state"
+
+
 class Anime(Base):
     __tablename__ = "anime"
     id: Mapped[int] = pk()
@@ -675,3 +683,58 @@ class AnimeEpisodeMediaCheck(Base):
     created_time: Mapped[datetime] = created()
 
     media: Mapped[AnimeEpisodeMedia] = relationship(back_populates="checks")
+
+
+class AppUser(Base):
+    """One person who signed in through Authentik; `subject` is Authentik's `sub`, the role is read again on each sign-in."""
+    __tablename__ = "app_user"
+    id: Mapped[int] = pk()
+    subject: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    email: Mapped[str | None] = mapped_column(Text)
+    app_user_role_code: Mapped[str] = mapped_column(ForeignKey("app_user_role.code"))
+    ui_language_code: Mapped[str | None] = mapped_column(ForeignKey("language.code"))  # NULL: the app's
+    title_language_code: Mapped[str | None] = mapped_column(ForeignKey("language.code"))  # NULL: the app's
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class AppUserSession(Base):
+    """One signed-in browser: only the sha256 of its cookie is kept."""
+    __tablename__ = "app_user_session"
+    id: Mapped[int] = pk()
+    app_user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    expires_time: Mapped[datetime] = mapped_column(TZ)
+    created_time: Mapped[datetime] = created()
+
+
+class AnimeRequest(Base):
+    """A user asked for a show; exactly one of anime_request_bangumi_subject / anime_request_tmdb_show says which."""
+    __tablename__ = "anime_request"
+    id: Mapped[int] = pk()
+    app_user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    anime_request_state_code: Mapped[str] = mapped_column(ForeignKey("anime_request_state.code"))
+    anime_id: Mapped[int | None] = mapped_column(ForeignKey("anime.id", ondelete="SET NULL"))  # the show once added
+    created_time: Mapped[datetime] = created()
+    updated_time: Mapped[datetime] = updated()
+
+
+class AnimeRequestBangumiSubject(Base):
+    """A request made on a Schedule tile."""
+    __tablename__ = "anime_request_bangumi_subject"
+    anime_request_id: Mapped[int] = mapped_column(ForeignKey("anime_request.id", ondelete="CASCADE"), primary_key=True)
+    bangumi_subject_id: Mapped[int] = mapped_column(ForeignKey("bangumi_subject.id"))
+    created_time: Mapped[datetime] = created()
+
+
+class AnimeRequestTmdbShow(Base):
+    """A request made in Search: the TMDB show as TMDB named it when asked (no TMDB table here)."""
+    __tablename__ = "anime_request_tmdb_show"
+    anime_request_id: Mapped[int] = mapped_column(ForeignKey("anime_request.id", ondelete="CASCADE"), primary_key=True)
+    tmdb_id: Mapped[int] = mapped_column(Integer)
+    name_zh: Mapped[str] = mapped_column(Text)
+    name_original: Mapped[str] = mapped_column(Text)
+    first_air_year: Mapped[int | None] = mapped_column(Integer)
+    poster_path: Mapped[str | None] = mapped_column(Text)
+    created_time: Mapped[datetime] = created()

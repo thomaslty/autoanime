@@ -8,12 +8,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth import current_user
 from app.api.shapes import ApiError, library_offline, migration_json
 from app.config import get_settings
 from app.db import get_session
 from app.events import hub
 from app.models import Collection, Torrent
-from app.services import storage
+from app.services import requests, storage
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -47,7 +48,8 @@ async def get_system_status(request: Request, session: AsyncSession = Depends(ge
             "engine": {"state": "ok" if engine.running else "down", "version": engine.version, "listenPort": engine.listen_port},
             "library": lib, "downloads": {"path": str(env.downloads_dir), "state": "ok" if dl_usage else "unreachable", **(dl_usage or {})},
             "tmdb": "ok" if env.tmdb_api_key else "missing_key", "bangumi": "ok",
-            "migration": await migration_json(session), "activeDownloads": active, "failedJobs": failed}
+            "migration": await migration_json(session), "activeDownloads": active, "failedJobs": failed,
+            "waitingRequests": await requests.waiting_count(session)}
 
 
 @router.post("/system/migration/retry")
@@ -69,9 +71,15 @@ async def drop_legacy_tables(session: AsyncSession = Depends(get_session)):
     return await migration_json(session)
 
 
+# What a user's screens listen to: their requests, and that an episode changed (the wall reloads); never what changed.
+USER_EVENTS = {"request.updated", "episode.updated"}
+
+
 @router.get("/events")
-async def events():
-    return StreamingResponse(hub.stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+async def events(request: Request):
+    user = current_user(request)
+    only = USER_EVENTS if user is not None and user.app_user_role_code != "admin" else None
+    return StreamingResponse(hub.stream(only), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/health")

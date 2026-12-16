@@ -27,6 +27,10 @@ def settings_json(s) -> dict:
     return {
         "language": s.ui_language_code, "titleLanguage": s.title_language_code,
         "lateNight": "next_day" if s.late_night_as_next_day else "same_night",
+        "signin": {"enabled": env.signin_enabled, "issuer": env.oidc_issuer, "clientId": env.oidc_client_id,
+                   "clientSecretSet": bool(env.oidc_client_secret), "adminGroup": env.oidc_admin_group,
+                   "userGroup": env.oidc_user_group,
+                   "redirectUrl": env.public_url.rstrip("/") + "/api/auth/callback" if env.public_url else ""},
         "paths": {"downloads": str(env.downloads_dir), "library": str(env.library_dir)},
         "engine": {"listenPort": s.listen_port, "maxActiveDownloads": s.max_active_downloads,
                    "downloadLimitKbps": s.download_limit_kbps, "uploadLimitKbps": s.upload_limit_kbps},

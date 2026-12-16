@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react"
+import { AlertTriangle, ArrowDownToLine, ChevronLeft, ChevronRight, Clock, HandHeart, Loader2, Search, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { getScheduleWall, getSettings, listScheduleSeasons, now, syncSchedule } from "@/api/client"
+import { createRequest, getScheduleWall, listScheduleSeasons, now, syncSchedule } from "@/api/client"
+import { useAuth } from "@/auth"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
-import { ErrorState, GridSkeleton, PageHeader, PosterArt, TvdbAttribution, WeekdayBadge } from "@/components/common"
+import { ErrorState, GridSkeleton, PageHeader, PosterArt, TvdbAttribution, WeekdayBadge, useToast } from "@/components/common"
 import { AddShowDialog } from "@/components/anime/AddShowDialog"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
 import { airSlot, formatMonthDay } from "@/lib/format"
@@ -17,7 +18,9 @@ import { cn } from "@/lib/utils"
 const CURRENT = "2026-10"
 
 export function SchedulePage() {
-  const { t, language } = useT()
+  const { t, language, title } = useT()
+  const { isAdmin } = useAuth()
+  const toast = useToast()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const seasonKey = params.get("season") || CURRENT
@@ -26,16 +29,16 @@ export function SchedulePage() {
   const [query, setQuery] = useState("")
   const [lateNight, setLateNight] = useState(null)
   const [adding, setAdding] = useState(null)
+  const [requesting, setRequesting] = useState(null)
 
   const seasons = useApi(listScheduleSeasons, [])
-  const settings = useApi(getSettings, [])
   const wall = useApi(() => getScheduleWall(seasonKey), [seasonKey])
   // the last season's list stays in wall.data while the next one loads: the page shows only the season in the URL
   const shown = wall.data?.season?.key === seasonKey ? wall.data : null
   useEvents((e) => {
     if (e.type === "episode.updated") wall.reload({ quiet: true })
   })
-  const late = lateNight || settings.data?.lateNight || "same_night"
+  const late = lateNight || wall.data?.lateNight || "same_night"
 
   const index = seasons.data || []
   const pos = index.findIndex((s) => s.key === seasonKey)
@@ -84,6 +87,20 @@ export function SchedulePage() {
     else setAdding(e)
   }
 
+  // A user asks for a show; the admin sees it in Requests and does the rest.
+  const request = async (e) => {
+    setRequesting(e.bangumiId)
+    try {
+      await createRequest({ bangumiId: e.bangumiId })
+      wall.setData((w) => ({ ...w, entries: w.entries.map((x) => (x.bangumiId === e.bangumiId ? { ...x, status: { ...x.status, requested: true } } : x)) }))
+      toast({ variant: "success", title: t("request.sent", { name: title(e) }), description: t("request.sentDesc") })
+    } catch (err) {
+      toast({ variant: "error", title: t(`errors.${err.code || "unknown"}`, err.detail || {}) })
+    } finally {
+      setRequesting(null)
+    }
+  }
+
   return (
     <div>
       <PageHeader
@@ -114,9 +131,11 @@ export function SchedulePage() {
             <Button variant="outline" size="icon-sm" disabled={pos <= 0} onClick={() => goSeason(index[pos - 1].key)} aria-label={t("wall.newer")}>
               <ChevronRight />
             </Button>
-            <div className="ml-2">
-              <ScheduleSyncButton sync={(site) => syncSchedule(seasonKey, site)} onSynced={() => wall.reload({ quiet: true })} />
-            </div>
+            {isAdmin ? (
+              <div className="ml-2">
+                <ScheduleSyncButton sync={(site) => syncSchedule(seasonKey, site)} onSynced={() => wall.reload({ quiet: true })} />
+              </div>
+            ) : null}
           </div>
         }
       >
@@ -141,7 +160,7 @@ export function SchedulePage() {
             </Tabs>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {["all", "tracked", "untracked", "attention"].map((f) => (
+            {(isAdmin ? ["all", "tracked", "untracked", "attention"] : ["all", "tracked", "untracked"]).map((f) => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}
@@ -192,7 +211,9 @@ export function SchedulePage() {
                     <WallTile
                       key={e.bangumiId}
                       entry={e}
-                      onOpen={() => openEntry(e)}
+                      onOpen={isAdmin ? () => openEntry(e) : null}
+                      onRequest={isAdmin ? null : () => request(e)}
+                      requesting={requesting === e.bangumiId}
                       language={language}
                     />
                   ))}
@@ -209,25 +230,27 @@ export function SchedulePage() {
   )
 }
 
-function WallTile({ entry, onOpen, language }) {
+function WallTile({ entry, onOpen, onRequest, requesting, language }) {
   const { t, title } = useT()
   const s = entry.status
-  const attention = s.attention
+  // a user can't act on what needs the admin, so the tile shows only Tracked to them
+  const attention = onOpen ? s.attention : null
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
+      role={onOpen ? "button" : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      onClick={onOpen || undefined}
       onKeyDown={(ev) => {
-        if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
+        if (onOpen && ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
           ev.preventDefault()
           onOpen()
         }
       }}
       data-testid={`tile-${entry.bangumiId}`}
       className={cn(
-        "group relative cursor-pointer overflow-hidden rounded-md text-left outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50",
-        s.tracked ? "ring-2 ring-emerald-500/80" : "hover:shadow-lg",
+        "group relative overflow-hidden rounded-md text-left outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        onOpen && "cursor-pointer",
+        s.tracked ? "ring-2 ring-emerald-500/80" : onOpen && "hover:shadow-lg",
         attention && "ring-2 ring-amber-500",
       )}
     >
@@ -278,6 +301,22 @@ function WallTile({ entry, onOpen, language }) {
             <span className="mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800" data-testid={`tile-added-${entry.bangumiId}`}>
               {t("wall.added")}
             </span>
+          ) : onRequest && s.requested ? (
+            <span className="mt-1.5 inline-flex items-center gap-1 rounded bg-sky-500 px-1.5 py-px text-[11px] font-semibold text-white" data-testid={`tile-requested-${entry.bangumiId}`}>
+              <Clock className="size-3" />
+              {t("request.requested")}
+            </span>
+          ) : onRequest ? (
+            <Button
+              size="xs"
+              className="mt-1.5 bg-white/95 text-neutral-900 shadow-sm hover:bg-white"
+              disabled={requesting}
+              onClick={onRequest}
+              data-testid={`request-${entry.bangumiId}`}
+            >
+              {requesting ? <Loader2 className="animate-spin" /> : <HandHeart />}
+              {t("request.button")}
+            </Button>
           ) : null}
         </div>
       </PosterArt>

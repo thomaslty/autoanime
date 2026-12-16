@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import {
-  AlertTriangle, ArrowDown, ArrowUp, Bot, CalendarDays, Check, CheckCircle2, Cpu, Database, FlaskConical, Folder, Globe, Languages, ListOrdered, Loader2,
+  AlertTriangle, ArrowDown, ArrowUp, Bot, CalendarDays, Check, CheckCircle2, Copy, Cpu, Database, FlaskConical, Folder, Globe, KeyRound, Languages,
+  ListOrdered, Loader2,
   Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, Tv, WandSparkles, XCircle, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -15,8 +16,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   checkPath, deleteSubgroup, dropLegacyTables, getJellyfinLibraries, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups,
-  retryMigration, testJellyfin, testLlm, testMediaTools, testScheduleSource, testTmdbKey, updateSettings,
+  retryMigration, testJellyfin, testLlm, testMediaTools, testScheduleSource, testTmdbKey, updateMe, updateSettings,
 } from "@/api/client"
+import { useAuth } from "@/auth"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { messages } from "@/i18n/messages"
@@ -28,6 +30,7 @@ import { cn } from "@/lib/utils"
 
 const SECTIONS = [
   { id: "general", icon: Languages },
+  { id: "signin", icon: KeyRound },
   { id: "subgroups", icon: ListOrdered },
   { id: "releases", icon: SlidersHorizontal },
   { id: "llm", icon: Bot },
@@ -41,6 +44,11 @@ const SECTIONS = [
 ]
 
 export function SettingsPage() {
+  const { isAdmin } = useAuth()
+  return isAdmin ? <AppSettingsPage /> : <PersonalSettingsPage />
+}
+
+function AppSettingsPage() {
   const { t, setLanguage } = useT()
   const toast = useToast()
   const { data: settings, error, loading, reload, setData } = useApi(getSettings, [])
@@ -75,6 +83,7 @@ export function SettingsPage() {
           </nav>
           <div className="min-w-0 max-w-3xl flex-1 space-y-5">
             <GeneralCard settings={settings} onSave={save} onLanguage={setLanguage} />
+            <SigninCard settings={settings} />
             <SubgroupsCard />
             <ReleasePrefsCard settings={settings} onSave={save} />
             <LlmCard settings={settings} onSave={save} />
@@ -114,6 +123,135 @@ function Row({ label, hint, children }) {
       </div>
       <div className="shrink-0">{children}</div>
     </div>
+  )
+}
+
+/* ---------------- A user's own settings ---------------- */
+
+function PersonalSettingsPage() {
+  const { t, language, titleLanguage, setLanguage, setTitleLanguage } = useT()
+  const toast = useToast()
+  const save = async (patch, msg = t("settings.saved")) => {
+    try {
+      await updateMe(patch)
+      toast({ variant: "success", title: msg })
+    } catch (e) {
+      toast({ variant: "error", title: t(`errors.${e.code || "unknown"}`) })
+    }
+  }
+  return (
+    <div>
+      <PageHeader title={t("nav.settings")} description={t("settings.personalSubtitle")} />
+      <div className="max-w-3xl space-y-5 px-6 py-5">
+        <Section id="general" icon={Languages} title={t("settings.section.general")}>
+          <Row label={t("settings.language")} hint={t("settings.languageHint")}>
+            <Select
+              value={language}
+              onValueChange={async (v) => {
+                setLanguage(v)
+                await save({ language: v }, messages[v].settings.saved)
+              }}
+            >
+              <SelectTrigger className="w-44" data-testid="language-select"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="zh-TW">繁體中文（台灣）</SelectItem>
+                <SelectItem value="en">English</SelectItem>
+              </SelectContent>
+            </Select>
+          </Row>
+          <Row label={t("settings.titleLanguage")} hint={t("settings.titleLanguageHint")}>
+            <Select
+              value={titleLanguage}
+              onValueChange={async (v) => {
+                setTitleLanguage(v)
+                await save({ titleLanguage: v })
+              }}
+            >
+              <SelectTrigger className="w-52" data-testid="title-language-select"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="zh-TW">繁體中文（台灣譯名）</SelectItem>
+                <SelectItem value="ja">日本語（原名）</SelectItem>
+                <SelectItem value="en">English</SelectItem>
+              </SelectContent>
+            </Select>
+          </Row>
+        </Section>
+      </div>
+    </div>
+  )
+}
+
+/* ---------------- Sign-in ---------------- */
+
+function SigninCard({ settings }) {
+  const { t } = useT()
+  const s = settings.signin
+  const [copied, setCopied] = useState(false)
+  const notSet = t("llm.apiKeyMissing")
+  return (
+    <Section
+      id="signin"
+      icon={KeyRound}
+      title={t("settings.section.signin")}
+      description={t("signinCard.desc")}
+      action={
+        <Badge
+          variant="outline"
+          className={cn(s.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" : "border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200")}
+          data-testid="signin-state"
+        >
+          {s.enabled ? t("signinCard.on") : t("signinCard.off")}
+        </Badge>
+      }
+    >
+      {!s.enabled ? (
+        <p className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          {t("signinCard.offBody")}
+        </p>
+      ) : null}
+      <Row label={t("signinCard.issuer")} hint={t("settings.envVar", { name: "OIDC_ISSUER" })}>
+        <Mono>{s.issuer || notSet}</Mono>
+      </Row>
+      <Row label={t("signinCard.clientId")} hint={t("settings.envVar", { name: "OIDC_CLIENT_ID" })}>
+        <Mono>{s.clientId || notSet}</Mono>
+      </Row>
+      <Row label={t("signinCard.clientSecret")} hint={t("settings.envVar", { name: "OIDC_CLIENT_SECRET" })}>
+        <Mono>{s.clientSecretSet ? "••••••••••••" : notSet}</Mono>
+      </Row>
+      <Row label={t("signinCard.adminGroup")} hint={t("settings.envVar", { name: "OIDC_ADMIN_GROUP" })}>
+        <Mono>{s.adminGroup}</Mono>
+      </Row>
+      <Row label={t("signinCard.userGroup")} hint={t("settings.envVar", { name: "OIDC_USER_GROUP" })}>
+        <Mono>{s.userGroup}</Mono>
+      </Row>
+      <Row label={t("signinCard.redirect")} hint={t("signinCard.redirectHint")}>
+        {s.redirectUrl ? (
+          <div className="flex items-center gap-2">
+            <Mono>{s.redirectUrl}</Mono>
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="copy-redirect"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(s.redirectUrl)
+                } catch {
+                  // no clipboard in this browser: the address is on screen to copy by hand
+                }
+                setCopied(true)
+                setTimeout(() => setCopied(false), 1500)
+              }}
+            >
+              {copied ? <Check /> : <Copy />}
+              {copied ? t("signinCard.copied") : t("signinCard.copy")}
+            </Button>
+          </div>
+        ) : (
+          <Mono>{notSet}</Mono>
+        )}
+      </Row>
+    </Section>
   )
 }
 

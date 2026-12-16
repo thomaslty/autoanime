@@ -1,30 +1,34 @@
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
 import {
-  CalendarDays, Clapperboard, Database, Download, FlaskConical, HardDrive, ListChecks, RotateCcw, Search, Settings, Zap,
+  CalendarDays, ChevronsUpDown, Clapperboard, Database, Download, FlaskConical, HandHeart, HardDrive, ListChecks, Loader2, LogOut, RotateCcw, Search, Settings, Zap,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset, SidebarMenu,
   SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarSeparator, SidebarTrigger,
 } from "@/components/ui/sidebar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { getSystemStatus, now, retryMigration } from "@/api/client"
+import { getSystemStatus, now, retryMigration, signOut } from "@/api/client"
+import { useAuth } from "@/auth"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
 import { StatusDot, TvdbAttribution } from "@/components/common"
 import { formatAgo, formatBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
+// `admin`: only an admin sees it; `userKey`: the label a user sees instead.
 const NAV = [
   { key: "wall", href: "/", icon: CalendarDays },
-  { key: "library", href: "/anime", icon: Clapperboard },
-  { key: "search", href: "/search", icon: Search },
-  { key: "downloads", href: "/downloads", icon: Download },
-  { key: "queue", href: "/queue", icon: ListChecks },
+  { key: "library", href: "/anime", icon: Clapperboard, admin: true },
+  { key: "search", href: "/search", icon: Search, userKey: "searchUser" },
+  { key: "requests", href: "/requests", icon: HandHeart, userKey: "myRequests" },
+  { key: "downloads", href: "/downloads", icon: Download, admin: true },
+  { key: "queue", href: "/queue", icon: ListChecks, admin: true },
   { key: "settings", href: "/settings", icon: Settings },
 ]
 
@@ -36,6 +40,7 @@ function isActive(pathname, href) {
 function AppSidebar({ status }) {
   const { t } = useT()
   const { pathname } = useLocation()
+  const { isAdmin } = useAuth()
   const libraryOk = status?.library?.state === "ok"
   return (
     <Sidebar collapsible="icon" className="overflow-hidden">
@@ -51,14 +56,17 @@ function AppSidebar({ status }) {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {NAV.map((item) => (
+              {NAV.filter((item) => isAdmin || !item.admin).map((item) => (
                 <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton asChild tooltip={t(`nav.${item.key}`)} isActive={isActive(pathname, item.href)}>
+                  <SidebarMenuButton asChild tooltip={t(`nav.${(!isAdmin && item.userKey) || item.key}`)} isActive={isActive(pathname, item.href)}>
                     <Link to={item.href}>
                       <item.icon className="size-4" />
-                      <span>{t(`nav.${item.key}`)}</span>
+                      <span>{t(`nav.${(!isAdmin && item.userKey) || item.key}`)}</span>
                     </Link>
                   </SidebarMenuButton>
+                  {item.key === "requests" && isAdmin && status?.waitingRequests ? (
+                    <SidebarMenuBadge className="rounded-full bg-sky-500 px-1.5 text-white">{status.waitingRequests}</SidebarMenuBadge>
+                  ) : null}
                   {item.key === "downloads" && status?.activeDownloads ? (
                     <SidebarMenuBadge className="tabular-nums">{status.activeDownloads}</SidebarMenuBadge>
                   ) : null}
@@ -71,23 +79,81 @@ function AppSidebar({ status }) {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="p-4 group-data-[collapsible=icon]:hidden">
+      <SidebarFooter className="gap-0 p-0">
         <TooltipProvider>
-          <div className="space-y-2 text-xs text-muted-foreground">
-            <FooterRow icon={Database} ok label={t("health.database")} tip={t("health.ok")} />
-            <FooterRow icon={Zap} ok={status?.engine?.state === "ok"} label={t("health.engine")} tip={status?.engine?.version} />
-            <FooterRow
-              icon={HardDrive}
-              ok={libraryOk}
-              warn={!libraryOk}
-              label={t("health.library", { path: status?.library?.path || "/media" })}
-              tip={libraryOk ? t("health.free", { size: formatBytes(status?.library?.freeBytes) }) : t("health.unreachable")}
-            />
+          <div className="space-y-2 p-4 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+            {isAdmin ? (
+              <>
+                <FooterRow icon={Database} ok label={t("health.database")} tip={t("health.ok")} />
+                <FooterRow icon={Zap} ok={status?.engine?.state === "ok"} label={t("health.engine")} tip={status?.engine?.version} />
+                <FooterRow
+                  icon={HardDrive}
+                  ok={libraryOk}
+                  warn={!libraryOk}
+                  label={t("health.library", { path: status?.library?.path || "/media" })}
+                  tip={libraryOk ? t("health.free", { size: formatBytes(status?.library?.freeBytes) }) : t("health.unreachable")}
+                />
+              </>
+            ) : null}
             <TvdbAttribution short className="block pt-1 text-[11px]" />
           </div>
         </TooltipProvider>
+        <UserMenu />
       </SidebarFooter>
     </Sidebar>
+  )
+}
+
+/** Who is signed in, with Sign out. Nothing while sign-in is off. */
+function UserMenu() {
+  const { t } = useT()
+  const { user } = useAuth()
+  const [leaving, setLeaving] = useState(false)
+  if (!user) return null
+  const initials = user.name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()
+  return (
+    <>
+      <SidebarSeparator className="mx-0" />
+      <SidebarMenu className="p-2">
+        <SidebarMenuItem>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <SidebarMenuButton size="lg" tooltip={user.name} className="data-[state=open]:bg-sidebar-accent" data-testid="user-menu">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">{initials}</span>
+                <span className="grid min-w-0 flex-1 text-left leading-tight">
+                  <span className="truncate font-medium">{user.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">{t(`role.${user.role}`)}</span>
+                </span>
+                <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
+              </SidebarMenuButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-72">
+              <DropdownMenuLabel className="flex items-center gap-2.5 py-2 font-normal">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">{initials}</span>
+                <span className="grid min-w-0 flex-1 leading-tight">
+                  <span className="truncate text-sm font-medium">{user.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">{user.email || t("user.noEmail")}</span>
+                </span>
+                <Badge variant={user.role === "admin" ? "default" : "secondary"} className="shrink-0">{t(`role.${user.role}`)}</Badge>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={leaving}
+                data-testid="sign-out"
+                onSelect={async (e) => {
+                  e.preventDefault()
+                  setLeaving(true)
+                  await signOut()
+                }}
+              >
+                {leaving ? <Loader2 className="animate-spin" /> : <LogOut />}
+                {leaving ? t("user.signingOut") : t("user.signOut")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </>
   )
 }
 
@@ -156,13 +222,17 @@ function MigrationBanner({ migration, onChange }) {
   )
 }
 
+// A user's screens never read the engine, library or import state.
+const noStatus = async () => null
+
 export function Layout({ children }) {
   const { t } = useT()
-  const { data: status, setData } = useApi(getSystemStatus, [])
+  const { isAdmin } = useAuth()
+  const { data: status, setData } = useApi(isAdmin ? getSystemStatus : noStatus, [isAdmin])
   useEvents((e) => {
     if (e.type === "migration.updated") setData((s) => (s ? { ...s, migration: e.payload } : s))
-    if (e.type === "torrent.updated" || e.type === "torrent.removed" || e.type === "job.updated") {
-      getSystemStatus().then((s) => setData((prev) => (prev ? { ...prev, activeDownloads: s.activeDownloads, failedJobs: s.failedJobs } : s)))
+    if (isAdmin && (e.type === "torrent.updated" || e.type === "torrent.removed" || e.type === "job.updated" || e.type === "request.updated")) {
+      getSystemStatus().then((s) => setData((prev) => (prev ? { ...prev, activeDownloads: s.activeDownloads, failedJobs: s.failedJobs, waitingRequests: s.waitingRequests } : s)))
     }
   })
   const libraryDown = status?.library?.state === "unreachable"

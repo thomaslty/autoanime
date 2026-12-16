@@ -196,6 +196,17 @@ INSERT INTO media_check_skip_reason (code, label_en, label_zh_tw) VALUES
   ('ai_off', 'The AI helper is off', 'AI 助手已關閉')
 ON CONFLICT (code) DO NOTHING;
 
+INSERT INTO app_user_role (code, label_en, label_zh_tw) VALUES
+  ('admin', 'Admin', '管理員'),
+  ('user', 'User', '使用者')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO anime_request_state (code, label_en, label_zh_tw) VALUES
+  ('waiting', 'Waiting', '等待中'),
+  ('added', 'Added', '已加入'),
+  ('declined', 'Declined', '已婉拒')
+ON CONFLICT (code) DO NOTHING;
+
 INSERT INTO subgroup (position, name, name_pattern, dmhy_team_id, subgroup_source_code, language_label, sample_title)
 SELECT * FROM (VALUES
   (1, 'ANi', '^\[ANi\]', 816, 'preset', '繁體', '[ANi]  轉生哥布林有問題嗎？ - 08 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]'),

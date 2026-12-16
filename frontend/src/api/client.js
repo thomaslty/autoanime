@@ -29,8 +29,16 @@ async function request(method, path, { body, query, form } = {}) {
     throw new ApiError("network_error")
   }
   const data = await res.json().catch(() => null)
+  if (res.status === 401) sessionEnded()
   if (!res.ok) throw new ApiError(data?.code || "unknown", data?.detail || {})
   return data
+}
+
+/** Signed out underneath (7 days passed, or signed out in another tab): to the sign-in page, then back to this page. */
+function sessionEnded() {
+  if (window.location.pathname === "/signin") return
+  const here = window.location.pathname + window.location.search
+  window.location.assign(`/signin?error=session_ended&next=${encodeURIComponent(here)}`)
 }
 const get = (path, query) => request("GET", path, { query })
 const post = (path, body) => request("POST", path, { body })
@@ -56,9 +64,40 @@ export function subscribeEvents(listener) {
       }
       for (const l of listeners) l(event)
     }
+    // A 401 closes the stream for good (a dropped connection only reconnects): signed out → the sign-in page.
+    source.onerror = () => {
+      if (source?.readyState !== EventSource.CLOSED) return
+      source = null
+      getMe().then((me) => me.signinEnabled && !me.user && sessionEnded()).catch(() => {})
+    }
   }
   return () => listeners.delete(listener)
 }
+
+/* Sign-in ----------------------------------------------------------- */
+
+/** Who is signed in, whether sign-in is on, and the languages this person sees; answers signed out too. */
+export const getMe = () => get("/api/auth/me")
+/** body: { language } and/or { titleLanguage } — this person's own; null goes back to the app's. */
+export const updateMe = (body) => patch("/api/auth/me", body)
+/** Off to Authentik, back on `next` signed in. Never resolves: the page is leaving. */
+export function startSignIn(next = "/") {
+  window.location.assign(`/api/auth/signin?next=${encodeURIComponent(next)}`)
+  return new Promise(() => {})
+}
+export async function signOut() {
+  await post("/api/auth/signout")
+  window.location.assign("/signin?signed_out=1")
+  return new Promise(() => {})
+}
+
+/* Requests ---------------------------------------------------------- */
+
+/** An admin gets everyone's, a user their own; newest first. */
+export const listRequests = () => get("/api/requests")
+/** body: { bangumiId } or { tmdbId }; the same waiting request comes back when you ask twice. */
+export const createRequest = (body) => post("/api/requests", body)
+export const declineRequest = (id) => post(`/api/requests/${id}/decline`)
 
 /* System ------------------------------------------------------------ */
 
@@ -184,17 +223,3 @@ export const reorderSubgroups = (ids) => put("/api/subgroups/order", { ids })
 export const saveSubgroup = (body) => (body.id ? patch(`/api/subgroups/${body.id}`, body) : post("/api/subgroups", body))
 export const deleteSubgroup = (id) => del(`/api/subgroups/${id}`)
 export const testSubgroupPattern = (pattern) => post("/api/subgroups/test-pattern", { pattern })
-
-/* Languages, read before the first screen renders ------------------ */
-
-let initial = { language: "en", titleLanguage: "zh-TW" }
-export async function loadInitialSettings() {
-  try {
-    const s = await getSettings()
-    initial = { language: s.language, titleLanguage: s.titleLanguage }
-  } catch {
-    // the screens show their own errors; start in the defaults
-  }
-}
-export const getInitialLanguage = () => initial.language
-export const getInitialTitleLanguage = () => initial.titleLanguage

@@ -1,7 +1,28 @@
 // UI strings. zh-TW is the default and the fallback; English is second.
 
 const zhTW = {
-  nav: { wall: "新番表", library: "我的動畫", search: "搜尋新增", downloads: "下載", queue: "工作佇列", settings: "設定" },
+  nav: { wall: "新番表", library: "我的動畫", search: "搜尋新增", searchUser: "搜尋", requests: "求番", myRequests: "我的求番", downloads: "下載", queue: "工作佇列", settings: "設定" },
+  request: { button: "求番", requested: "已求番", sent: "已送出求番：{name}", sentDesc: "管理員會在「求番」看到。" },
+  requests: {
+    subtitle: "大家想看的動畫。按「加入」選對 TMDB 作品，再到作品頁追蹤一季；求番會變成已加入。", subtitleUser: "你請管理員加入的動畫。",
+    tab: { waiting: "等待中", handled: "已處理" }, col: { show: "動畫", from: "來源", by: "求番的人", when: "求番時間", state: "狀態" },
+    from: { schedule: "新番表", search: "搜尋" }, state: { waiting: "等待中", added: "已加入", declined: "已婉拒" },
+    add: "加入", decline: "婉拒", declined: "已婉拒「{name}」",
+    empty: { waiting: "沒有等待中的求番", handled: "還沒有處理過的求番" }, emptyUser: "還沒有求番。到新番表或搜尋找一部吧。",
+  },
+  signin: {
+    title: "登入 AutoAnime", body: "新番表、片庫與下載都要登入才能看。", button: "登入", going: "正在前往登入頁面…",
+    hint: "你會在登入頁面輸入帳號，完成後回到這裡。", signedOut: "你已登出。",
+  },
+  user: { signOut: "登出", signingOut: "正在登出…", noEmail: "沒有電子郵件" },
+  role: { admin: "管理員", user: "使用者" },
+  signinCard: {
+    desc: "誰可以打開 AutoAnime。大家透過 OIDC（Authentik）登入，所在的群組決定角色。",
+    on: "已開啟", off: "已關閉", issuer: "Issuer", clientId: "Client ID", clientSecret: "Client secret",
+    adminGroup: "管理員群組", userGroup: "使用者群組", redirect: "Redirect URL",
+    redirectHint: "由 .env 的 PUBLIC_URL 組成，貼到 Authentik 的 provider", copy: "複製", copied: "已複製",
+    offBody: "登入已關閉：任何連得到 AutoAnime 的人都能使用。在 .env 設定 OIDC_ISSUER、OIDC_CLIENT_ID、OIDC_CLIENT_SECRET 與 PUBLIC_URL，重新啟動後開啟。",
+  },
   common: {
     retry: "重試", cancel: "取消", save: "儲存", edit: "編輯", remove: "移除", back: "上一步", next: "下一步", test: "測試",
     seasonN: "第 {n} 季", episodeN: "第 {n} 集", showAll: "顯示全部 {n} 筆", showLess: "收起",
@@ -195,7 +216,7 @@ const zhTW = {
     emptyTitle: "還沒有任何動畫", emptyDesc: "從新番表挑這一季想看的，或用 TMDB 搜尋舊作品。", goWall: "去新番表", goSearch: "搜尋 TMDB",
   },
   search: {
-    subtitle: "用 TMDB 找任何動畫，包括舊作品。點一下就加入我的動畫，並打開它的頁面。", placeholder: "輸入中文、日文或英文名稱", button: "搜尋",
+    subtitle: "用 TMDB 找任何動畫，包括舊作品。點一下就加入我的動畫，並打開它的頁面。", subtitleUser: "用 TMDB 找任何動畫，包括舊作品。求番後由管理員加入。", placeholder: "輸入中文、日文或英文名稱", button: "搜尋",
     adding: "加入中…", opening: "開啟中…", addFailed: "沒辦法加入「{name}」",
     emptyTitle: "找一部動畫", emptyDesc: "結果用繁體中文名稱顯示。", none: "找不到「{q}」",
     inLibrary: "已在媒體庫", open: "開啟", track: "追蹤", addSeason: "追蹤其他季",
@@ -234,9 +255,9 @@ const zhTW = {
     footnote: "工作記錄在資料庫裡，所以 AutoAnime 重開後會從中斷的地方繼續；同一集同時只會有一個下載工作。",
   },
   settings: {
-    subtitle: "大部分設定改了就生效。", saved: "已儲存", envVar: "在 .env 的 {name} 設定",
+    subtitle: "大部分設定改了就生效。", personalSubtitle: "這些設定只套用在你身上。", saved: "已儲存", envVar: "在 .env 的 {name} 設定",
     section: {
-      general: "一般", subgroups: "字幕組優先順序", releases: "資源偏好", llm: "AI 助手（LLM）", engine: "下載引擎與做種",
+      general: "一般", signin: "登入", subgroups: "字幕組優先順序", releases: "資源偏好", llm: "AI 助手（LLM）", engine: "下載引擎與做種",
       folders: "資料夾", media: "影音處理", jellyfin: "Jellyfin", metadata: "作品資料", schedule: "新番表來源", migration: "舊資料匯入",
     },
     language: "介面語言", languageHint: "按鈕、選單和訊息用的語言。",
@@ -475,6 +496,8 @@ const zhTW = {
   errors: {
     hint: "AutoAnime 會在背景自動重試，你也可以現在重試。",
     unknown: "發生未預期的錯誤", not_found: "找不到這個項目",
+    unauthorized: "請先登入", forbidden: "只有管理員可以這樣做", signin_failed: "登入沒有完成，請再試一次",
+    no_access: "你的帳號不能使用 AutoAnime，請管理員把你加入 AutoAnime 的群組", session_ended: "登入已過期，請重新登入",
     bangumi_unreachable: "無法取得新番表資料（Bangumi 沒有回應）", tmdb_unreachable: "無法連線 TMDB（逾時）",
     schedule_unreachable: "無法取得新番表資料（bgm.tv、bangumi-data、acgsecrets、syoboi 都沒有回應）",
     bangumi_data_unreachable: "bangumi-data 沒有回應", acgsecrets_unreachable: "acgsecrets 沒有回應", syoboi_unreachable: "syoboi 沒有回應",
@@ -501,7 +524,28 @@ const zhTW = {
 }
 
 const en = {
-  nav: { wall: "Schedule", library: "My anime", search: "Search & add", downloads: "Downloads", queue: "Job queues", settings: "Settings" },
+  nav: { wall: "Schedule", library: "My anime", search: "Search & add", searchUser: "Search", requests: "Requests", myRequests: "My requests", downloads: "Downloads", queue: "Job queues", settings: "Settings" },
+  request: { button: "Request", requested: "Requested", sent: "Request sent: {name}", sentDesc: "The admin sees it in Requests." },
+  requests: {
+    subtitle: "Shows people asked for. Add picks the TMDB show, then you track a season on its page; the request turns Added.", subtitleUser: "Shows you asked the admin to add.",
+    tab: { waiting: "Waiting", handled: "Handled" }, col: { show: "Show", from: "From", by: "Requested by", when: "Requested", state: "State" },
+    from: { schedule: "Schedule", search: "Search" }, state: { waiting: "Waiting", added: "Added", declined: "Declined" },
+    add: "Add", decline: "Decline", declined: "Declined “{name}”",
+    empty: { waiting: "No requests waiting", handled: "Nothing handled yet" }, emptyUser: "Nothing requested yet. Find a show on the Schedule or in Search.",
+  },
+  signin: {
+    title: "Sign in to AutoAnime", body: "Your schedule, library and downloads are behind a sign-in.", button: "Sign in", going: "Going to the sign-in page…",
+    hint: "You sign in on your sign-in page, then come back here.", signedOut: "You signed out.",
+  },
+  user: { signOut: "Sign out", signingOut: "Signing out…", noEmail: "No email" },
+  role: { admin: "Admin", user: "User" },
+  signinCard: {
+    desc: "Who can open AutoAnime. People sign in through OIDC (Authentik); their group decides their role.",
+    on: "On", off: "Off", issuer: "Issuer", clientId: "Client ID", clientSecret: "Client secret",
+    adminGroup: "Admin group", userGroup: "User group", redirect: "Redirect URL",
+    redirectHint: "PUBLIC_URL in .env plus the callback; paste it into the provider in Authentik", copy: "Copy", copied: "Copied",
+    offBody: "Sign-in is off: anyone who can reach AutoAnime can use it. Set OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and PUBLIC_URL in .env and restart to turn it on.",
+  },
   common: {
     retry: "Retry", cancel: "Cancel", save: "Save", edit: "Edit", remove: "Remove", back: "Back", next: "Next", test: "Test",
     seasonN: "Season {n}", episodeN: "Ep {n}", showAll: "Show all {n}", showLess: "Show less",
@@ -680,7 +724,7 @@ const en = {
     emptyTitle: "No anime yet", emptyDesc: "Pick this season's shows on the schedule, or search TMDB for older ones.", goWall: "Open schedule", goSearch: "Search TMDB",
   },
   search: {
-    subtitle: "Find any anime on TMDB, old ones too. Click one to add it to My anime and open its page.", placeholder: "Chinese, Japanese or English name", button: "Search",
+    subtitle: "Find any anime on TMDB, old ones too. Click one to add it to My anime and open its page.", subtitleUser: "Find any anime on TMDB, old ones too. Request one and the admin adds it.", placeholder: "Chinese, Japanese or English name", button: "Search",
     adding: "Adding…", opening: "Opening…", addFailed: "Couldn't add “{name}”",
     emptyTitle: "Find an anime", emptyDesc: "Results show Traditional Chinese names.", none: "Nothing for “{q}”",
     inLibrary: "In library", open: "Open", track: "Track", addSeason: "Track another season",
@@ -715,8 +759,8 @@ const en = {
     footnote: "Jobs live in the database, so AutoAnime resumes after a restart; an episode never has two download jobs at once.",
   },
   settings: {
-    subtitle: "Most settings apply right away.", saved: "Saved", envVar: "Set by {name} in .env",
-    section: { general: "General", subgroups: "Subgroup priority", releases: "Release preferences", llm: "AI helper (LLM)", engine: "Engine & seeding", folders: "Folders", media: "Media", jellyfin: "Jellyfin", metadata: "Show data", schedule: "Schedule sources", migration: "Import old data" },
+    subtitle: "Most settings apply right away.", personalSubtitle: "These apply only to you.", saved: "Saved", envVar: "Set by {name} in .env",
+    section: { general: "General", signin: "Sign-in", subgroups: "Subgroup priority", releases: "Release preferences", llm: "AI helper (LLM)", engine: "Engine & seeding", folders: "Folders", media: "Media", jellyfin: "Jellyfin", metadata: "Show data", schedule: "Schedule sources", migration: "Import old data" },
     language: "Language", languageHint: "Buttons, menus and messages.",
     titleLanguage: "Show title language", titleLanguageHint: "How show names appear on the schedule, My anime and elsewhere. If a show has no name in that language, its Traditional Chinese name is used.",
     lateNight: "Late-night slots", lateNightHint: "Is Saturday 24:30 shown as Saturday (same night) or Sunday 00:30 (next day)?",
@@ -938,6 +982,8 @@ const en = {
   },
   errors: {
     hint: "AutoAnime retries in the background; you can retry now too.", unknown: "Something unexpected went wrong", not_found: "Not found",
+    unauthorized: "Sign in first", forbidden: "Only an admin can do this", signin_failed: "Sign-in didn't finish. Try again.",
+    no_access: "Your account isn't allowed in AutoAnime. Ask the admin to add you to its group.", session_ended: "Your sign-in ended. Sign in again.",
     bangumi_unreachable: "Couldn't load the schedule (Bangumi did not answer)", tmdb_unreachable: "Couldn't reach TMDB (timeout)",
     schedule_unreachable: "Couldn't load the schedule (bgm.tv, bangumi-data, acgsecrets and syoboi did not answer)",
     bangumi_data_unreachable: "bangumi-data did not answer", acgsecrets_unreachable: "acgsecrets did not answer", syoboi_unreachable: "syoboi did not answer",

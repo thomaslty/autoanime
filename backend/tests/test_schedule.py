@@ -383,11 +383,11 @@ async def test_match_finds_the_show_by_the_japanese_name_too_and_your_own_search
 
 
 async def test_wall_says_added_for_a_tile_added_as_a_show_with_no_tracked_season(api, tempal):
-    assert (await tile(api))["status"] == {"tracked": False}
+    assert (await tile(api))["status"] == {"tracked": False, "requested": False}
     r = await api.post("/api/anime/add", json={"tmdbId": 324502, "bangumiId": 657656, "seasonNumber": 1})
     assert r.status_code == 200, r.text
     anime_id = r.json()["animeId"]
-    assert (await tile(api))["status"] == {"tracked": False, "added": True, "animeId": anime_id, "seasonNumber": 1}
+    assert (await tile(api))["status"] == {"tracked": False, "added": True, "animeId": anime_id, "seasonNumber": 1, "requested": False}
     assert (await api.post("/api/anime", json={"tmdbId": 324502, "seasonNumber": 1, "mode": "manual"})).status_code == 200
     status = (await tile(api))["status"]
     assert (status["tracked"], status["animeId"], status["seasonNumber"]) == (True, anime_id, 1)
