@@ -21,3 +21,6 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 
 ## Layout
 - A card in a shadcn grid (`RadioGroup`, lists) that holds a `truncate` line gets `min-w-0` on the card itself, or the grid column grows to the full title and pushes badges off screen, like `CandidateCard` in `frontend/src/components/anime/ReleaseFinder.jsx` — seen 1, code, 2026-11-30
+
+## Testing
+- A spec runs against the real app and makes a state it can't reach on demand (an unreachable `/media`, a burned-in group, the moment a season is loading) with `page.route` on that one endpoint, answered or held, never a mock in the app code, like `frontend/test/schedule-season-switch.spec.js` and `media-status.spec.js` — seen 3, code, 2026-12-16
