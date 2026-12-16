@@ -233,6 +233,8 @@ class BangumiDataItem(Base):
     name_ja: Mapped[str] = mapped_column(Text)
     name_zh: Mapped[str | None] = mapped_column(Text)
     begin_time: Mapped[datetime] = mapped_column(TZ)
+    # TMDB's id for the show, kept without a foreign key; NULL when bangumi-data has none, or names a film or a special.
+    tmdb_id: Mapped[int | None] = mapped_column(Integer)
     created_time: Mapped[datetime] = created()
     updated_time: Mapped[datetime] = updated()
 

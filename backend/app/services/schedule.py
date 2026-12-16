@@ -107,7 +107,10 @@ async def known_names(session: AsyncSession) -> dict[str, int]:
     known = {}
     for site in reversed(SITES):
         show, bid = TABLES[site][3:]
-        for name, i in await session.execute(select(show.name_ja, bid).where(bid.is_not(None))):
+        names = select(show.name_ja, bid).where(bid.is_not(None))
+        if site == "bangumi_data":  # it holds every show ever made: only the seasons you opened, so an old one never lends its id
+            names = names.where(show.id.in_(select(BangumiDataSeasonItem.bangumi_data_item_id)))
+        for name, i in await session.execute(names):
             if normalize(name):
                 known[normalize(name)] = i
     return known

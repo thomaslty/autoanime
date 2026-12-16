@@ -39,7 +39,7 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, media, pipeline, settings_row, storage, subgroups, tmdb,
+    bangumi_data, catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, media, pipeline, settings_row, storage, subgroups, tmdb,
     tvdb, zhconvert,
 )
 from app.services.engine import engine
@@ -650,6 +650,25 @@ async def refresh_due_shows(limit: int = 20) -> int:
                 await publish_episode(session, episode_id)
             done += 1
     return done
+
+
+@proc_app.periodic(cron="*/15 * * * *", periodic_id="bangumi_data")
+@proc_app.task(name="tick_bangumi_data", queue="fetch", queueing_lock="tick_bangumi_data")
+async def tick_bangumi_data(timestamp: int) -> int:
+    """Once a day: every bangumi-data show with its TMDB id, so a Schedule tile finds the show you have. A site that did
+    not answer is asked again 15 minutes later, and what is saved stays."""
+    return await refresh_bangumi_data()
+
+
+async def refresh_bangumi_data() -> int:
+    async with SessionLocal() as session:
+        last = await bangumi_data.saved_all_time(session)
+        if last and now() - last < timedelta(hours=24):
+            return 0
+        try:
+            return await bangumi_data.save_all(session)
+        except bangumi_data.BangumiDataError:
+            return 0  # fetch() logged why
 
 
 @proc_app.periodic(cron="*/15 * * * *", periodic_id="library")
