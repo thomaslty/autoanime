@@ -29,7 +29,7 @@ test.afterEach(async ({ request }) => {
 
 test("a season nothing is known about shows its pick and offers every kind", async ({ page, request }) => {
   const { show, season } = await findShow(request)
-  await page.goto(`/anime/${show.id}`)
+  await page.goto(`/anime/${show.id}?season=${season.number}`)
   const pick = page.getByTestId("season-subtitle")
   await expect(pick).toHaveText(LABEL[season.subtitle])
   await pick.click()
@@ -39,10 +39,10 @@ test("a season nothing is known about shows its pick and offers every kind", asy
 
 test("the season sets every episode, and one episode picks its own until you go back", async ({ page, request }) => {
   found = await findShow(request)
-  const { show, ep } = found
+  const { show, season, ep } = found
   const row = page.getByTestId(`ep-sub-${ep.number}`)
   const reset = page.getByTestId(`ep-sub-reset-${ep.number}`)
-  await page.goto(`/anime/${show.id}`)
+  await page.goto(`/anime/${show.id}?season=${season.number}`)
   await page.getByTestId("season-subtitle").click()
   await page.getByRole("option", { name: KEEP, exact: true }).click()
   await expect(page.getByTestId("season-subtitle")).toHaveText(KEEP)
