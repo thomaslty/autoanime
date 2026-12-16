@@ -80,12 +80,12 @@ async def test_a_folder_with_another_title_but_the_same_id_is_the_shows_folder(s
     assert anime.library_folder == str(path.parent.parent)  # so the next download lands beside it, not in a second folder
 
 
-async def test_its_own_folder_is_kept_when_another_one_has_the_same_id(session):
+async def test_its_own_folder_is_kept_and_a_second_one_with_the_same_id_is_read_too(session):
     anime, season = await taikong(session)
     own = put(FOLDER, "Season 01", "Mercenary - S01E01.mkv").parent.parent
-    put("A second copy [tvdb-459942]", "Season 01", "Mercenary - S01E02.mkv")
-    assert len(await catalog.look_for_files(session, anime)) == 1
-    assert anime.library_folder == str(own)
+    second = put("Another place [tvdb-459942]", "Season 01", "Mercenary - S01E02.mkv")
+    assert len(await catalog.look_for_files(session, anime)) == 2
+    assert anime.library_folder == str(own) and (await by_number(session, season))[2].file_path == str(second)
 
 
 @pytest.mark.parametrize(("name", "taken"), [

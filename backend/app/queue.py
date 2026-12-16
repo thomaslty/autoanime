@@ -39,7 +39,7 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    bangumi_data, catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, media, pipeline, settings_row, storage, subgroups, tmdb,
+    bangumi_data, catalog, checks, collections, convert, dmhy, folders, jellyfin, library, matcher, media, pipeline, settings_row, storage, subgroups, tmdb,
     tvdb, zhconvert,
 )
 from app.services.engine import engine
@@ -674,38 +674,59 @@ async def refresh_bangumi_data() -> int:
 @proc_app.periodic(cron="*/15 * * * *", periodic_id="library")
 @proc_app.task(name="tick_library", queue="import", queueing_lock="tick_library")
 async def tick_library(timestamp: int) -> int:
-    """A file you deleted on disk marks its episode 已移除. With /media away, nothing changes."""
+    """/media and the database, both ways: a file you added is In library, one you renamed is followed, one you deleted
+    marks its episode 已移除, and a folder no show has is counted for Unmatched folders. With /media away, nothing changes."""
     return await reconcile_library()
 
 
 async def reconcile_library() -> int:
-    """The file checks run in a thread, so a slow share never holds the app; a share error stops the scan and nothing
-    changes."""
+    """Every show folder is listed once, in a thread, so a slow share never holds the app (14 to 26 s for 249 folders over
+    SMB). A share error stops the scan; until the listing is done nothing is changed. Returns how many turned 已移除."""
+    removed = 0
     async with SessionLocal() as session:
-        rows = (await session.scalars(select(AnimeEpisode).where(
-            AnimeEpisode.anime_episode_state_code == "in_library", AnimeEpisode.file_path.is_not(None)))).all()
-        if not rows:
-            return 0
-        if reason := await storage.probe("media", expect_files=True):
-            await storage.report("media", reason)
-            return 0
-        paths = [ep.file_path for ep in rows]
         try:
-            present = await asyncio.to_thread(lambda: [library.file_present(p) for p in paths])
+            await storage.need_media(session)
+            listed = await asyncio.to_thread(lambda: {f: library.show_files(f) for f in library.show_folders()})
+            for anime_id in (await session.scalars(select(Anime.id).order_by(Anime.id))).all():
+                changed, gone = await _reconcile_show(session, await session.get(Anime, anime_id), listed)
+                await session.commit()
+                removed += gone
+                for season_id in changed:
+                    hub.publish("season.updated", {"seasonId": season_id})
+            await folders.unmatched(session, listed)
+        except storage.StorageUnreachable:
+            return removed
         except OSError as e:
+            await session.rollback()
             if storage.is_share_error(e):
                 await storage.report("media", storage.describe(e))
-            log.warning("library scan stopped, no episode marked removed: %s on %s", storage.describe(e), e.filename)
-            return 0
-        removed = 0
-        for ep, here in zip(rows, present):
-            if not here:
-                session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="file_deleted",
-                                              description=ep.file_path))
-                ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "removed", None, None
-                removed += 1
-        await session.commit()
+            log.warning("library scan stopped, the rest stays as it is: %s on %s", storage.describe(e), e.filename)
     return removed
+
+
+async def _reconcile_show(session, anime: Anime, listed: dict[Path, list[library.FoundFile]]) -> tuple[set[int], int]:
+    """One show: the seasons that changed, and how many of its episodes turned 已移除."""
+    found = [f for folder in await catalog.folders_for(session, anime, list(listed)) for f in listed[folder]]
+    there = {str(f.path) for f in found}
+    known = (await session.scalars(select(AnimeEpisode).join(AnimeSeason).where(
+        AnimeSeason.anime_id == anime.id, AnimeEpisode.anime_episode_state_code == "in_library", AnimeEpisode.file_path.is_not(None))
+        .execution_options(populate_existing=True))).all()
+    missing = [ep for ep in known if ep.file_path not in there]
+    # asked once more, one by one: imported while the folders were listed, or kept in a folder of its own
+    sizes = await asyncio.to_thread(lambda paths: [library.size_of(p) for p in paths], [Path(ep.file_path) for ep in missing])
+    gone = [ep for ep, size in zip(missing, sizes) if size is None]
+    if not gone and there <= {ep.file_path for ep in known}:
+        return set(), 0
+    for ep in gone:
+        ep.anime_episode_state_code = "removed"  # with its old path and size, so take_files knows the same file under a new name
+    await session.flush()
+    taken = set(await catalog.take_files(session, anime, found))
+    lost = [ep for ep in gone if ep.id not in taken]
+    for ep in lost:
+        session.add(AnimeEpisodeEvent(anime_episode_id=ep.id, anime_episode_event_type_code="file_deleted", description=ep.file_path))
+        ep.file_path, ep.file_size_bytes = None, None
+    seasons = set((await session.scalars(select(AnimeEpisode.anime_season_id).where(AnimeEpisode.id.in_(taken)))).all())
+    return seasons | {ep.anime_season_id for ep in lost}, len(lost)
 
 
 @proc_app.periodic(cron="* * * * *", periodic_id="storage")

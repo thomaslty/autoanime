@@ -175,8 +175,8 @@ async def update_anime(anime_id: int, body: AnimePatch, session: AsyncSession = 
 
 # --- TMDB search and track ----------------------------------------------------------
 
-async def _candidate(show: tmdb.TmdbShow, library_ids: dict[int, int]) -> dict:
-    full = await tmdb.details(show.tmdb_id)
+async def _candidate(show: tmdb.TmdbShow, library_ids: dict[int, int], full: tmdb.TmdbShow | None = None) -> dict:
+    full = full or await tmdb.details(show.tmdb_id)
     seasons, status = [], "continuing"
     name_en, other_names = full.name_en, full.alt_titles
     if full.tvdb_id:
@@ -279,8 +279,9 @@ async def _fetch_now(session: AsyncSession, link: AnimeSeasonLink) -> None:
     link.last_fetched_time = queue.now()
 
 
-async def _show(session: AsyncSession, tmdb_id: int, tvdb_id: int | None = None, name_zh: str | None = None):
-    """The show from TMDB and TheTVDB, saved when it is new. Returns the anime, TMDB's show and TheTVDB's series."""
+async def _show(session: AsyncSession, tmdb_id: int, tvdb_id: int | None = None, name_zh: str | None = None, folder: str | None = None):
+    """The show from TMDB and TheTVDB, saved when it is new, with `folder` as its folder or one named the Sonarr way. Returns
+    the anime, TMDB's show and TheTVDB's series."""
     try:
         show = await tmdb.details(tmdb_id)
         tvdb_id = tvdb_id or show.tvdb_id
@@ -292,7 +293,7 @@ async def _show(session: AsyncSession, tmdb_id: int, tvdb_id: int | None = None,
     anime = await catalog.ensure_anime(
         session, tmdb_id=show.tmdb_id, tvdb_id=tvdb_id, name_zh=name_zh or show.name_zh, name_original=show.name_original,
         name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
-        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing",
+        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing", folder=folder,
         other_names=(series.aliases if series else []) + show.alt_titles)
     if name_zh and name_zh.strip() != show.name_zh and anime.name_zh == name_zh:
         anime.name_zh_set_by_user = True

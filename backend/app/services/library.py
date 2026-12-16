@@ -165,6 +165,13 @@ def show_files(folder: Path) -> list[FoundFile]:
     return found
 
 
+def folder_in_media(path: str) -> Path | None:
+    """The folder of /media a file is in, whatever is below it; None for a file outside /media."""
+    root = get_settings().library_dir
+    p = Path(path)
+    return root / p.relative_to(root).parts[0] if p.is_relative_to(root) else None
+
+
 def show_folders() -> list[Path]:
     """Every folder in /media, by name."""
     root = get_settings().library_dir
@@ -274,7 +281,3 @@ def size_of(path: Path) -> int | None:
     except (FileNotFoundError, NotADirectoryError):
         return None
     return st.st_size if stat.S_ISREG(st.st_mode) else None
-
-
-def file_present(path: str) -> bool:
-    return size_of(Path(path)) is not None

@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import hub
 from app.models import Collection, Torrent
-from app.services import storage
+from app.services import folders, storage
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -47,7 +47,8 @@ async def get_system_status(request: Request, session: AsyncSession = Depends(ge
             "engine": {"state": "ok" if engine.running else "down", "version": engine.version, "listenPort": engine.listen_port},
             "library": lib, "downloads": {"path": str(env.downloads_dir), "state": "ok" if dl_usage else "unreachable", **(dl_usage or {})},
             "tmdb": "ok" if env.tmdb_api_key else "missing_key", "bangumi": "ok",
-            "migration": await migration_json(session), "activeDownloads": active, "failedJobs": failed}
+            "migration": await migration_json(session), "activeDownloads": active, "failedJobs": failed,
+            "unmatchedFolders": folders.waiting}
 
 
 @router.post("/system/migration/retry")

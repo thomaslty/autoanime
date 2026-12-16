@@ -35,6 +35,9 @@ async def ensure_anime(session: AsyncSession, *, tmdb_id: int, tvdb_id: int | No
     if folder is None:
         name = await asyncio.to_thread(library.folder_title, name_en, list(other_names), name_original or name_zh)
         folder = str(get_settings().library_dir / library.folder_name(name, year, tvdb_id, tmdb_id))
+        if await session.scalar(select(Anime.id).where(Anime.library_folder == folder)):
+            # you matched the folder with this name to another show: this one gets its own, with TMDB's id
+            folder = str(get_settings().library_dir / library.folder_name(name, year, None, tmdb_id))
     anime = Anime(tmdb_id=tmdb_id, tvdb_id=tvdb_id, name_zh=name_zh, name_original=name_original, name_en=name_en,
                   first_air_year=year or today().year, overview=overview, poster_url=poster_url,
                   anime_status_code=status, library_folder=folder)
@@ -120,13 +123,16 @@ async def refresh_anime(session: AsyncSession, anime: Anime, show: TmdbShow, ser
 TAKEABLE = ("not_aired", "wanted", "available", "removed", "skipped", "failed")
 
 
+def has_id(folder: Path, anime: Anime) -> bool:
+    return library.folder_id(folder.name) in (("tvdb", anime.tvdb_id), ("tmdb", anime.tmdb_id))
+
+
 def folder_of(anime: Anime, names: list[str], folders: list[Path]) -> Path | None:
     """The show's folder in /media: its own, else the one with its id, else one with no id named exactly like the show."""
     own = Path(anime.library_folder)
     if own in folders:
         return own
-    ids = {("tvdb", anime.tvdb_id), ("tmdb", anime.tmdb_id)}
-    if same_id := next((f for f in folders if library.folder_id(f.name) in ids), None):
+    if same_id := next((f for f in folders if has_id(f, anime)), None):
         return same_id
     exact = {library.sonarr_clean(n).casefold() for n in names if n}
     for f in folders:
@@ -138,16 +144,22 @@ def folder_of(anime: Anime, names: list[str], folders: list[Path]) -> Path | Non
 
 async def folders_for(session: AsyncSession, anime: Anime, folders: list[Path]) -> list[Path]:
     """The folders to read for a show: its own, which `library_folder` follows so a download lands beside your files, and
-    any other one a known file of it is in."""
+    any other one with its id or a known file of it."""
     aliases = (await session.scalars(select(AnimeAlias.name).where(AnimeAlias.anime_id == anime.id))).all()
     others = set((await session.scalars(select(Anime.library_folder).where(Anime.id != anime.id))).all())
-    folder = folder_of(anime, [anime.name_zh, anime.name_original, anime.name_en, *aliases], [f for f in folders if str(f) not in others])
+    free = [f for f in folders if str(f) not in others]
+    for f in [f for f in free if has_id(f, anime) and str(f) != anime.library_folder]:
+        # you matched a folder with this id to another show: your pick stands
+        if await session.scalar(select(AnimeEpisode.id).join(AnimeSeason).where(
+                AnimeSeason.anime_id != anime.id, AnimeEpisode.file_path.startswith(f"{f}/", autoescape=True)).limit(1)):
+            free.remove(f)
+    folder = folder_of(anime, [anime.name_zh, anime.name_original, anime.name_en, *aliases], free)
     if folder and str(folder) != anime.library_folder:
         log.info("show %s: its folder is %s, not %s", anime.id, folder, anime.library_folder)
         anime.library_folder = str(folder)
-    known = (await session.scalars(select(AnimeEpisode.file_path).join(AnimeSeason).where(
-        AnimeSeason.anime_id == anime.id, AnimeEpisode.file_path.is_not(None)))).all()
-    return [f for f in folders if f == folder or any(Path(p).is_relative_to(f) for p in known)]
+    known = {library.folder_in_media(p) for p in (await session.scalars(select(AnimeEpisode.file_path).join(AnimeSeason).where(
+        AnimeSeason.anime_id == anime.id, AnimeEpisode.file_path.is_not(None)))).all()}
+    return [f for f in folders if f == folder or f in known or (has_id(f, anime) and f in free)]
 
 
 def _number(f: library.FoundFile, n: int, listed: set[int], previous: int) -> int | None:
@@ -155,11 +167,10 @@ def _number(f: library.FoundFile, n: int, listed: set[int], previous: int) -> in
     return n if n in listed else n - previous if not f.coded and n - previous in listed else None
 
 
-async def take_files(session: AsyncSession, anime: Anime, found: list[library.FoundFile], *, series: TvdbSeries | None = None,
-                     season_number: int | None = None) -> list[int]:
-    """Every episode without a file that has one in `found` is In library. Returns those episodes. A season with files that
-    nobody tracks is tracked in manual mode. `season_number`: the season of the files that don't say theirs; without it they
-    follow the known files beside them. The files are only read."""
+async def place_files(session: AsyncSession, anime: Anime, found: list[library.FoundFile], *,
+                      series: TvdbSeries | None = None) -> dict[Path, list[AnimeEpisode]]:
+    """Each file's episodes. A season with files that nobody tracks is tracked in manual mode. A file that doesn't say its
+    season follows the known files beside it; one that can't be placed is left out."""
     seasons = {s.season_number: s for s in (await session.scalars(select(AnimeSeason).where(AnimeSeason.anime_id == anime.id))).all()}
     known = (await session.execute(select(AnimeEpisode.file_path, AnimeSeason.season_number).join(AnimeSeason).where(
         AnimeSeason.anime_id == anime.id, AnimeEpisode.file_path.is_not(None)))).all()
@@ -171,7 +182,7 @@ async def take_files(session: AsyncSession, anime: Anime, found: list[library.Fo
     by_season: dict[int, list[library.FoundFile]] = {}
     for f in found:
         near = beside.get(f.path.parent, set())
-        number = f.season if f.season is not None else season_number if season_number is not None else next(iter(near)) if len(near) == 1 else None
+        number = f.season if f.season is not None else next(iter(near)) if len(near) == 1 else None
         # a known file named another way was placed before, maybe by you: it is never read as a second episode
         if number is not None and f.episodes and (f.coded or str(f.path) not in known_paths):
             by_season.setdefault(number, []).append(f)
@@ -189,47 +200,59 @@ async def take_files(session: AsyncSession, anime: Anime, found: list[library.Fo
                 season = seasons[number] = await ensure_season(session, anime, number, series.season(number), mode="manual")
                 season.previous_episode_count = previous
 
-    placed: dict[int, Path] = {}
+    placed: dict[Path, list[AnimeEpisode]] = {}
     for number, files in by_season.items():
         if number not in seasons:
             continue
         rows = dict((await session.execute(select(AnimeEpisode.episode_number, AnimeEpisode).where(
-            AnimeEpisode.anime_season_id == seasons[number].id))).all())
+            AnimeEpisode.anime_season_id == seasons[number].id).execution_options(populate_existing=True))).all())
         for f in sorted(files, key=lambda f: not f.coded):
-            for n in f.episodes:
-                ep = rows.get(_number(f, n, set(rows), seasons[number].previous_episode_count))
-                if ep is not None and ep.anime_episode_state_code in TAKEABLE:
-                    placed.setdefault(ep.id, f.path)
-    if not placed:
+            eps = [ep for n in f.episodes if (ep := rows.get(_number(f, n, set(rows), seasons[number].previous_episode_count)))]
+            if eps:
+                placed[f.path] = eps
+    return placed
+
+
+async def take_files(session: AsyncSession, anime: Anime, found: list[library.FoundFile], *, series: TvdbSeries | None = None) -> list[int]:
+    """Every episode without a file that has one in `found` is In library. Returns those episodes. The files are only read. The
+    file is yours, not the release the episode was offered, unless it is the episode's old file under a new name: an
+    episode the scan just found gone still holds its size."""
+    paths: dict[int, Path] = {}
+    for path, eps in (await place_files(session, anime, found, series=series)).items():
+        for ep in eps:
+            if ep.anime_episode_state_code in TAKEABLE:
+                paths.setdefault(ep.id, path)
+    if not paths:
         return []
-    sizes = await asyncio.to_thread(lambda: {i: library.size_of(p) for i, p in placed.items()})
+    sizes = await asyncio.to_thread(lambda: {i: library.size_of(p) for i, p in paths.items()})
     # read again under a lock: a download may have started while the files were looked at
     taken = (await session.scalars(select(AnimeEpisode).where(
         AnimeEpisode.id.in_([i for i, size in sizes.items() if size is not None]), AnimeEpisode.anime_episode_state_code.in_(TAKEABLE))
         .with_for_update().execution_options(populate_existing=True))).all()
+    yours = []
     for ep in taken:
-        ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(placed[ep.id]), sizes[ep.id]
-        ep.anime_season_release_id = None  # the file is yours, not the release it was offered
-        log.info("ep %s: in library, its file was already there: %s", ep.id, ep.file_path)
-    ids = [ep.id for ep in taken]
-    await session.execute(delete(AnimeEpisodeMedia).where(AnimeEpisodeMedia.anime_episode_id.in_(ids)))
-    await session.execute(update(CollectionFile).where(CollectionFile.anime_episode_id.in_(ids)).values(anime_episode_id=None))
+        renamed = ep.anime_episode_state_code == "removed" and ep.file_path and ep.file_size_bytes == sizes[ep.id]
+        log.info("ep %s: in library, %s: %s", ep.id, "its file has a new name" if renamed else "its file was already there", paths[ep.id])
+        ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "in_library", str(paths[ep.id]), sizes[ep.id]
+        if not renamed:
+            ep.anime_season_release_id = None
+            yours.append(ep.id)
+    await session.execute(delete(AnimeEpisodeMedia).where(AnimeEpisodeMedia.anime_episode_id.in_(yours)))
+    await session.execute(update(CollectionFile).where(CollectionFile.anime_episode_id.in_(yours)).values(anime_episode_id=None))
     await session.flush()
-    return ids
+    return [ep.id for ep in taken]
 
 
 async def look_for_files(session: AsyncSession, anime: Anime, *, series: TvdbSeries | None = None) -> list[int]:
     """Look in the show's folder in /media and link what is there. Raises StorageUnreachable while /media is away: what you
     have is then unknown, never "nothing"."""
-    if reason := await storage.probe_media(session):
-        await storage.report("media", reason)
-        raise storage.StorageUnreachable("media", reason)
+    await storage.need_media(session)
     try:
         folders = await folders_for(session, anime, await asyncio.to_thread(library.show_folders))
         found = await asyncio.to_thread(lambda: [f for folder in folders for f in library.show_files(folder)])
         return await take_files(session, anime, found, series=series)
     except OSError as e:
-        raise await storage.lost(e) or storage.StorageUnreachable("media", storage.describe(e)) from e
+        raise await storage.unreadable(e) from e
 
 
 async def rename_tba_files(session: AsyncSession, anime_id: int) -> list[int]:

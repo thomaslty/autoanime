@@ -139,6 +139,18 @@ async def lost(e: BaseException) -> StorageUnreachable | None:
     return StorageUnreachable(code, reason)
 
 
+async def need_media(session) -> None:
+    """Raises StorageUnreachable, saved as an outage, unless /media answers and is the library."""
+    if reason := await probe_media(session):
+        await report("media", reason)
+        raise StorageUnreachable("media", reason)
+
+
+async def unreadable(e: OSError) -> StorageUnreachable:
+    """An error while /media was read: what is there is then unknown, whatever the error was."""
+    return await lost(e) or StorageUnreachable("media", describe(e))
+
+
 async def unreachable(storage_code: str) -> StorageUnreachable | None:
     """The share as a StorageUnreachable when it does not answer now, saved as an outage; None when it answers."""
     if reason := await probe(storage_code):

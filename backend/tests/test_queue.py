@@ -14,7 +14,8 @@ from app import queue
 from app.config import get_settings
 from app.db import SessionLocal
 from app.main import create_app
-from app.models import AnimeEpisode, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, StorageOutage, Torrent
+from app.models import (Anime, AnimeEpisode, AnimeEpisodeEvent, AnimeSeason, AnimeSeasonLink, AnimeSeasonRelease, StorageOutage,
+                        Torrent)
 from app.services import catalog, downloads, library, migration, pipeline, storage, tmdb, tvdb
 from app.services.engine import engine
 from app.services.tvdb import TvdbEpisode
@@ -149,9 +150,17 @@ async def test_the_resume_data_saved_at_shutdown_is_in_the_database_when_stop_re
         assert (await session.get(Torrent, torrent_id)).fastresume == b"saved at shutdown"
 
 
-async def download_until_importing(stack):
-    link_id, folder = await show(stack.url("/rss.xml"))
+async def until_queued(link_id):
+    """The release is chosen and its download waits: what you have was seen, so /media may go away from here on."""
     await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
+    await queue.proc_app.run_worker_async(queues=["fetch", "match"], wait=False, install_signal_handlers=False, listen_notify=False)
+    assert (await _episode_1()).anime_episode_state_code == "queued"
+
+
+async def download_until_importing(stack, when_queued=lambda: None):
+    link_id, folder = await show(stack.url("/rss.xml"))
+    await until_queued(link_id)
+    when_queued()
     for _ in range(200):
         await run_worker()
         async with SessionLocal() as session:
@@ -164,11 +173,11 @@ async def download_until_importing(stack):
 
 async def test_an_import_never_copies_into_an_empty_library_while_the_database_has_files(stack, tmp_path):
     link_id, folder = await show(stack.url("/rss.xml"))
+    await until_queued(link_id)
     async with SessionLocal() as session:
         ep2 = await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == 2))
         ep2.anime_episode_state_code, ep2.file_path = "in_library", f"{folder}/Season 01/ep2.mp4"
         await session.commit()
-    await queue.defer("fetch_feed", lock=f"fetch-{link_id}", link_id=link_id)
     for _ in range(200):
         await run_worker()
         async with SessionLocal() as session:
@@ -528,9 +537,8 @@ def _import_job(db):
 
 async def test_an_import_waits_while_media_is_lost_and_runs_when_it_is_back(stack, db, tmp_path):
     media_dir = tmp_path / "media"
-    media_dir.chmod(0)  # /media is away
     try:
-        ep, _ = await download_until_importing(stack)
+        ep, _ = await download_until_importing(stack, lambda: media_dir.chmod(0))  # /media goes away
         assert ep.anime_episode_state_code == "importing"
         job_id, status, attempts, scheduled_at = _import_job(db)
         assert status == "todo" and attempts == 1
@@ -591,7 +599,7 @@ async def test_a_share_error_during_the_library_scan_marks_nothing_removed(stack
     def lost(path):
         raise OSError(errno.EHOSTDOWN, "Host is down", path)
 
-    monkeypatch.setattr(library, "file_present", lost)
+    monkeypatch.setattr(library, "show_files", lost)
     assert await queue.reconcile_library() == 0
     async with SessionLocal() as session:
         assert (await session.get(AnimeEpisode, episode_id)).anime_episode_state_code == "in_library"
@@ -602,15 +610,15 @@ async def test_a_share_error_during_the_library_scan_marks_nothing_removed(stack
 async def test_the_library_scan_leaves_the_app_answering(stack, tmp_path, monkeypatch):
     link_id, folder = await show(stack.url("/rss.xml"))
     await _in_library_episode(folder, tmp_path)
-    original, ticks, during = library.file_present, 0, []
+    original, ticks, during = library.show_files, 0, []
 
     def slow(path):
         before = ticks
-        time.sleep(1)  # one file on a slow share
+        time.sleep(1)  # one folder on a slow share
         during.append(ticks - before)
         return original(path)
 
-    monkeypatch.setattr(library, "file_present", slow)
+    monkeypatch.setattr(library, "show_files", slow)
 
     async def ticker():
         nonlocal ticks
@@ -625,6 +633,97 @@ async def test_the_library_scan_leaves_the_app_answering(stack, tmp_path, monkey
         running.cancel()
     assert during and during[0] >= 10  # a 1-second check on the event loop would allow 0
 
+
+
+async def _by_number(n):
+    async with SessionLocal() as session:
+        return await session.scalar(select(AnimeEpisode).where(AnimeEpisode.episode_number == n))
+
+
+async def test_a_file_you_added_is_in_library_after_the_scan(stack):
+    _, folder = await show(stack.url("/rss.xml"))
+    path = Path(folder) / "Season 01" / "Test Anime - S01E01.mkv"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"mine")
+    assert await queue.reconcile_library() == 0
+    ep = await _by_number(1)
+    assert (ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes) == ("in_library", str(path), 4)
+
+
+async def test_a_renamed_file_stays_in_library_under_its_new_name_and_keeps_its_release(stack, tmp_path):
+    link_id, folder = await show(stack.url("/rss.xml"))
+    episode_id = await _in_library_episode(folder, tmp_path)
+    async with SessionLocal() as session:
+        ep = await session.get(AnimeEpisode, episode_id)
+        rel = AnimeSeasonRelease(anime_season_id=ep.anime_season_id, anime_episode_id=ep.id, release_source_code="rss", title=TITLE,
+                                 info_hash="ab" * 20, magnet_uri="magnet:?xt=urn:btih:" + "ab" * 20, published_time=queue.now())
+        session.add(rel)
+        await session.flush()
+        ep.anime_season_release_id, ep.file_size_bytes, release_id = rel.id, 1, rel.id
+        await session.commit()
+    old = Path((await _by_number(1)).file_path)
+    new = old.rename(old.with_name("My own name - S01E01.mp4"))
+    assert await queue.reconcile_library() == 0
+    ep = await _by_number(1)
+    assert (ep.anime_episode_state_code, ep.file_path, ep.anime_season_release_id) == ("in_library", str(new), release_id)
+    async with SessionLocal() as session:
+        assert await session.scalar(select(func.count()).select_from(AnimeEpisodeEvent)) == 0
+    new.unlink()
+    assert await queue.reconcile_library() == 1
+    ep = await _by_number(1)
+    assert (ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes) == ("removed", None, None)
+    async with SessionLocal() as session:
+        assert await session.scalar(select(AnimeEpisodeEvent.description)) == str(new)
+
+
+async def test_another_file_of_the_episode_takes_the_place_of_a_deleted_one(stack, tmp_path):
+    _, folder = await show(stack.url("/rss.xml"))
+    await _in_library_episode(folder, tmp_path)
+    old = Path((await _by_number(1)).file_path)
+    other = old.with_name("A better copy - S01E01.mkv")
+    other.write_bytes(b"better")
+    old.unlink()
+    assert await queue.reconcile_library() == 0
+    ep = await _by_number(1)
+    assert (ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes) == ("in_library", str(other), 6)
+
+
+async def test_a_renamed_show_folder_is_followed_by_its_id(stack, tmp_path):
+    _, folder = await show(stack.url("/rss.xml"))
+    await _in_library_episode(folder, tmp_path)
+    moved = Path(folder).rename(tmp_path / "media" / "測試 [tvdb-999001]")
+    assert await queue.reconcile_library() == 0
+    assert (await _by_number(1)).file_path.startswith(str(moved) + "/Season 01/")
+    async with SessionLocal() as session:
+        assert await session.scalar(select(Anime.library_folder)) == str(moved)
+
+
+async def test_a_folder_no_show_has_is_counted_and_never_added(stack, tmp_path, monkeypatch):
+    from app.services import folders
+
+    sent = []
+    monkeypatch.setattr(folders, "waiting", 0)
+    monkeypatch.setattr(folders.hub, "publish", lambda kind, data: sent.append((kind, data)))
+    await show(stack.url("/rss.xml"))
+    path = tmp_path / "media" / "Orb (2024) [tvdb-421583]" / "Season 01" / "Orb - S01E01.mkv"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"x")
+    for _ in range(2):
+        await queue.reconcile_library()
+    assert folders.waiting == 1 and sent == [("folders.updated", {"count": 1})]  # said once, when it changes
+    async with SessionLocal() as session:
+        assert await session.scalar(select(func.count()).select_from(Anime)) == 1
+
+
+async def test_the_scan_changes_no_file(stack, tmp_path):
+    _, folder = await show(stack.url("/rss.xml"))
+    await _in_library_episode(folder, tmp_path)
+    for name in ("Season 01/[ANi] 測試動畫 - 02 [1080P].mp4", "Season 01/Test Anime - S01E01.ass", "folder.jpg"):
+        (Path(folder) / name).write_bytes(b"abc")
+    seen = lambda: sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in (tmp_path / "media").rglob("*"))
+    before = seen()
+    await queue.reconcile_library()
+    assert seen() == before and (await _by_number(2)).anime_episode_state_code == "in_library"
 
 
 async def _in_library_then_damaged(stack, db, flip=True):
@@ -721,9 +820,8 @@ async def test_a_seeding_torrent_comes_back_from_a_lost_downloads_share_as_seedi
 
 async def test_waiting_for_a_lost_share_uses_none_of_the_five_tries(stack, db, tmp_path):
     media_dir = tmp_path / "media"
-    media_dir.chmod(0)
     try:
-        await download_until_importing(stack)
+        await download_until_importing(stack, lambda: media_dir.chmod(0))
         job_id, _, attempts, _ = _import_job(db)
         assert attempts == 1
         for _ in range(3):  # three more minutes with /media away

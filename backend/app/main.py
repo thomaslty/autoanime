@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app import logs, queue
 from app.api import collections as collections_api
 from app.api import downloads as downloads_api
+from app.api import folders as folders_api
 from app.api import images as images_api
 from app.api import library as library_api
 from app.api import schedule, settings, system
@@ -87,7 +88,7 @@ def create_app() -> FastAPI:
         return JSONResponse(body, status_code=422)
 
     for router in (system.router, schedule.router, library_api.router, downloads_api.router, settings.router, images_api.router,
-                   collections_api.router):
+                   collections_api.router, folders_api.router):
         app.include_router(router)
 
     dist: Path = get_settings().frontend_dir

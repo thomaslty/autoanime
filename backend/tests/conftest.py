@@ -57,8 +57,17 @@ def own_library(tmp_path_factory, monkeypatch):
     return root
 
 
+@pytest.fixture(autouse=True)
+def no_daily_bangumi_data(monkeypatch):
+    """A worker started in the 10 minutes after a quarter hour runs tick_bangumi_data too: it gets no answer, never the real
+    8 MB file. `sites` gives it a local one."""
+    from app.services import bangumi_data
+
+    monkeypatch.setattr(bangumi_data, "DATA_URL", "http://127.0.0.1:9/data.json")
+
+
 @pytest.fixture
-def sites(monkeypatch):
+def sites(monkeypatch, no_daily_bangumi_data):
     """The four Schedule sites on one local server; bgm.tv answers its "Can not connect to MySQL server" page until a
     test clears sites.mysql."""
     from app.services import acgsecrets, bangumi, bangumi_data, syoboi

@@ -154,7 +154,7 @@ def test_a_good_copy_has_the_downloads_bytes(media, tmp_path):
 
 def test_a_share_error_on_one_file_is_not_read_as_the_file_is_gone(media, monkeypatch):
     path = media / "Show (2026) [tvdb-1]" / "Season 01" / "Show - S01E04.mkv"
-    assert library.file_present(str(path)) is False  # really not there
+    assert library.size_of(path) is None  # really not there
 
     real_stat = os.stat
 
@@ -165,7 +165,7 @@ def test_a_share_error_on_one_file_is_not_read_as_the_file_is_gone(media, monkey
 
     monkeypatch.setattr(library.os, "stat", lost)
     with pytest.raises(OSError):
-        library.file_present(str(path))
+        library.size_of(path)
 
 
 # --- files already in /media: found by the id in the folder's name, read, never touched -----------------------------
