@@ -82,6 +82,15 @@ test("a backfill not started yet is in the sidebar's list, opens its page, and l
   await expect(page.getByTestId(`backfill-row-${second.id}`)).toHaveCount(0)
 })
 
+test("a list that failed to load comes in with the next live update", async ({ page, request }) => {
+  await page.route("**/api/collections", (route) => route.fulfill({ status: 500, json: { code: "unknown", detail: {} } }))
+  await page.goto("/collections")
+  await expect(page.getByText("Something unexpected went wrong")).toBeVisible()
+  await page.unroute("**/api/collections")
+  const c = await addBackfill(request, await findSeason(request), "after a failure")
+  await expect(page.getByTestId(`backfill-row-${c.id}`)).toBeVisible()
+})
+
 test("with no backfill yet, the list says where to start one", async ({ page }) => {
   await page.route("**/api/collections", (route) => route.fulfill({ json: [] }))
   await page.goto("/collections")

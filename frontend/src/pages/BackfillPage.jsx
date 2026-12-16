@@ -24,7 +24,7 @@ export function BackfillPage() {
     <div>
       <PageHeader title={t("nav.backfill")} description={t("backfill.listDesc")} />
       <div className="px-6 py-5">
-        {list.loading && !list.data ? (
+        {!list.data && !list.error ? (
           <GridSkeleton count={4} className="space-y-2" item="h-16" />
         ) : list.error ? (
           <ErrorState error={list.error} onRetry={() => list.reload()} />
