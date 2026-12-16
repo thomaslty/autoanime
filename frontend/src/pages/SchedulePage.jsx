@@ -11,7 +11,7 @@ import { useT } from "@/i18n"
 import { ErrorState, GridSkeleton, PageHeader, PosterArt, TvdbAttribution, WeekdayBadge } from "@/components/common"
 import { AddShowDialog } from "@/components/anime/AddShowDialog"
 import { ScheduleSyncButton } from "@/components/anime/ScheduleSyncButton"
-import { airSlot, formatMonthDay } from "@/lib/format"
+import { airSlot, formatMonthDay, formatSeasons } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 const CURRENT = "2026-10"
@@ -277,6 +277,12 @@ function WallTile({ entry, onOpen, language }) {
           ) : s.added ? (
             <span className="mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800" data-testid={`tile-added-${entry.bangumiId}`}>
               {t("wall.added")}
+            </span>
+          ) : null}
+          {/* nothing of this season yet, but you have others: a new season of a show you own never looks like a new show */}
+          {s.seasonsInLibrary?.length && !s.owned ? (
+            <span className={cn("mt-1.5 inline-block rounded bg-white/90 px-1.5 py-px text-[11px] font-semibold text-neutral-800", s.added && "ml-1")} data-testid={`tile-seasons-${entry.bangumiId}`}>
+              {t("wall.seasonsInLibrary", { seasons: formatSeasons(s.seasonsInLibrary) })}
             </span>
           ) : null}
         </div>
