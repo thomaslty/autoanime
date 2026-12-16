@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import get_settings
@@ -17,6 +18,10 @@ from app.services.storage import StorageUnreachable
 
 VIDEO = {".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm", ".mov", ".wmv", ".flv"}
 FOLDER_SUFFIX = re.compile(r" \(\d{4}\)(?: \[(?:tvdb|tmdb)-\d+\])?$")
+# The id in a show folder's name: [tvdb-N] as this app and Sonarr write it, [tvdbid-N] as Jellyfin's guide does.
+FOLDER_ID = re.compile(r"[\[{](tvdb|tmdb)(?:id)?[-=](\d+)[\]}]", re.I)
+SEASON_FOLDER = re.compile(r"(?:Season|S)\s*(\d{1,2})", re.I)
+EPISODE_CODE = re.compile(r"(?<![A-Za-z0-9])S(\d{1,2})[ ._]?((?:-?E\d{1,4})+)", re.I)
 
 
 class LibraryUnreachable(StorageUnreachable):
@@ -99,6 +104,72 @@ def episode_file_name(series: str, season: int, numbers: list[int], episode_titl
 def episode_path(library_folder: str, season: int, numbers: list[int], episode_titles: list[str | None], quality: str, ext: str) -> Path:
     name = episode_file_name(series_title(library_folder), season, numbers, episode_titles, quality, ext.lower())
     return Path(library_folder) / season_folder(season) / name
+
+
+@dataclass(frozen=True)
+class FoundFile:
+    """A video in a show's folder, read from its name: S01E05, else its season folder and the number a release name has."""
+    path: Path
+    season: int | None            # None: neither the name nor the folder says it
+    episodes: tuple[int, ...]     # empty: no number code can read
+    coded: bool                   # named S01E05, so its number counts inside the season
+
+
+def folder_id(name: str) -> tuple[str, int] | None:
+    """`… [tvdb-421583]` → ("tvdb", 421583)."""
+    m = FOLDER_ID.search(name)
+    return (m.group(1).lower(), int(m.group(2))) if m else None
+
+
+def name_and_year(name: str) -> tuple[str, int | None]:
+    """`Orb (2024) [tvdb-421583]` → ("Orb", 2024)."""
+    m = re.search(r" \((\d{4})\)$", FOLDER_ID.sub("", name).strip())
+    title = FOLDER_ID.sub("", name).strip()
+    return (title[:m.start()].strip(), int(m.group(1))) if m else (title, None)
+
+
+def _found(path: Path, season: int | None) -> FoundFile:
+    m = EPISODE_CODE.search(path.name)
+    if m:
+        numbers = [int(n) for n in re.findall(r"\d+", m.group(2))]
+        if len(numbers) == 2 and "-" in m.group(2) and numbers[0] < numbers[1]:
+            numbers = range(numbers[0], numbers[1] + 1)  # S02E01-E03 holds 1, 2 and 3
+        return FoundFile(path, int(m.group(1)), tuple(numbers), True)
+    p = titles.parse(path.stem)
+    return FoundFile(path, season if season is not None else p.season, (p.episode,) if p.episode is not None else (), False)
+
+
+def show_files(folder: Path) -> list[FoundFile]:
+    """The videos of a show's folder: in it, in its season folders and in Specials. A folder that is not there has none;
+    any other error, like a lost share, is raised: never read as "no files"."""
+    found = []
+
+    def look(directory: Path, season: int | None, top: bool) -> None:
+        try:
+            with os.scandir(directory) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        for e in entries:
+            if e.name.startswith("."):
+                continue
+            if Path(e.name).suffix.lower() in VIDEO:
+                if e.is_file():
+                    found.append(_found(Path(e.path), season))
+            elif top and e.is_dir():
+                m = SEASON_FOLDER.fullmatch(e.name.strip())
+                if m or e.name.strip().lower() == "specials":
+                    look(Path(e.path), int(m.group(1)) if m else 0, False)
+
+    look(folder, None, True)
+    return found
+
+
+def show_folders() -> list[Path]:
+    """Every folder in /media, by name."""
+    root = get_settings().library_dir
+    with os.scandir(root) as it:
+        return sorted((root / e.name for e in it if not e.name.startswith(".") and e.is_dir()), key=lambda p: p.name)
 
 
 def pick_video(files: list[tuple[str, int]]) -> tuple[str, int] | None:
@@ -195,10 +266,15 @@ def rename_episode_file(old: str, new: Path) -> bool:
     return True
 
 
-def file_present(path: str) -> bool:
-    """False only when the file is not there. Any other error, like a lost share, is raised: never read as gone."""
+def size_of(path: Path) -> int | None:
+    """A file's bytes, None only when the file is not there. Any other error, like a lost share, is raised: never read as
+    gone."""
     try:
         st = os.stat(path)
     except (FileNotFoundError, NotADirectoryError):
-        return False
-    return stat.S_ISREG(st.st_mode)
+        return None
+    return st.st_size if stat.S_ISREG(st.st_mode) else None
+
+
+def file_present(path: str) -> bool:
+    return size_of(Path(path)) is not None

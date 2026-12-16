@@ -166,3 +166,78 @@ def test_a_share_error_on_one_file_is_not_read_as_the_file_is_gone(media, monkey
     monkeypatch.setattr(library.os, "stat", lost)
     with pytest.raises(OSError):
         library.file_present(str(path))
+
+
+# --- files already in /media: found by the id in the folder's name, read, never touched -----------------------------
+
+def touch(path, size=1):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+@pytest.mark.parametrize(("name", "found"), [
+    ("Orb - On the Movements of the Earth (2024) [tvdb-421583]", ("tvdb", 421583)),
+    ("Orb (2024) [tvdbid-421583]", ("tvdb", 421583)),
+    ("Orb (2024) {tvdb-421583}", ("tvdb", 421583)),
+    ("Orb (2024) [tvdbid=421583]", ("tvdb", 421583)),
+    ("Orb (2024) [tmdb-204635]", ("tmdb", 204635)),
+    ("Orb (2024) [tmdbid-204635]", ("tmdb", 204635)),
+    ("[DBD-Raws][超超超超超喜欢你的100个女孩子][01-12TV全集][1080P]", None),
+])
+def test_a_folder_is_read_by_the_id_in_its_name(name, found):
+    assert library.folder_id(name) == found
+
+
+def test_a_sonarr_named_file_gives_its_season_and_episode(media):
+    show = media / "Oshi no Ko (2023) [tvdb-421069]"
+    one = touch(show / "Season 01" / "Oshi no Ko - S01E05 - Title WEBDL-1080p.mkv")
+    two = touch(show / "Specials" / "Oshi no Ko - S00E08-E09 - Part 1 + Part 2 WEBDL-1080p.mkv")
+    three = touch(show / "Season 02" / "Oshi no Ko - S02E01-E03 - Three HDTV-1080p.mp4")
+    found = {f.path: (f.season, f.episodes) for f in library.show_files(show)}
+    assert found == {one: (1, (5,)), two: (0, (8, 9)), three: (2, (1, 2, 3))}
+
+
+def test_a_release_named_file_takes_its_season_from_the_folder(media):
+    show = media / "Goblin (2026) [tvdb-475306]"
+    path = touch(show / "Season 02" / "[ANi] 轉生哥布林有問題嗎？ - 05 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4].mp4")
+    (f,) = library.show_files(show)
+    assert (f.path, f.season, f.episodes) == (path, 2, (5,))
+
+
+def test_a_file_straight_in_the_folder_has_no_season_unless_its_name_says_it(media):
+    show = media / "[DBD-Raws][超超超超超喜欢你的100个女孩子][01-12TV全集][1080P]"
+    for n in (1, 12):
+        touch(show / f"[DBD-Raws][超超超超超喜欢你的100个女孩子][{n:02d}][1080P][BDRip][HEVC-10bit][FLAC].mkv")
+    touch(show / "The.100.Girlfriends.S02E03.1080p.mkv")
+    touch(show / "[DBD-Raws][超超超超超喜欢你的100个女孩子][NCOP][1080P].mkv")
+    assert sorted(((f.season, f.episodes) for f in library.show_files(show)), key=str) == [(2, (3,)), (None, ()), (None, (1,)), (None, (12,))]
+
+
+def test_subtitles_posters_and_hidden_partial_files_are_not_read(media):
+    show = media / "Show (2026) [tvdb-1]"
+    for name in ("Show - S01E01 - One.ass", "Show - S01E01 - One-thumb.jpg", ".0a1b.partial", ".Show - S01E01.mkv"):
+        touch(show / "Season 01" / name)
+    touch(show / "extras" / "Show - S01E02 - Trailer.mkv")
+    touch(show / "folder.jpg")
+    assert library.show_files(show) == []
+
+
+def test_a_folder_that_is_not_there_has_no_files_but_a_lost_share_is_raised(media, monkeypatch):
+    assert library.show_files(media / "gone") == []
+
+    def lost(path):
+        raise OSError(errno.EHOSTDOWN, "Host is down", str(path))
+
+    monkeypatch.setattr(library.os, "scandir", lost)
+    with pytest.raises(OSError):
+        library.show_files(media)
+    with pytest.raises(OSError):
+        library.show_folders()
+
+
+def test_every_folder_in_media_is_listed_but_not_its_files(media):
+    (media / "Show (2026) [tvdb-1]").mkdir()
+    (media / ".trash").mkdir()
+    touch(media / "readme.txt")
+    assert [f.name for f in library.show_folders()] == ["Show (2026) [tvdb-1]"]
