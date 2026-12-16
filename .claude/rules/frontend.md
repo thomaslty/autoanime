@@ -17,6 +17,7 @@ Learned by dev-convention-learner. Edit freely — your edits win.
 - The collection page is layout A only (`components/collection/VariantTable.jsx`); the mockup's other layouts and its layout switch are not built, like `frontend/src/pages/CollectionPage.jsx` — seen 1, human, 2026-12-01
 - A screen built from an approved full mockup in `mockup/<slug>/` copies its component byte for byte: only the `@/api/mock` import becomes `@/api/client` and the calls' arguments change; anything the real app needs goes in the page around it, like `frontend/src/components/anime/BackfillDialog.jsx` and `RecognizeSubgroupDialog.jsx`, and their snapshots in `AnimeDetailPage.jsx` — seen 2, human, 2026-12-06
 - Backfill opens only from the show page, on the season tab you are on ("Backfill season N"), never from Schedule or Search, like `frontend/src/pages/AnimeDetailPage.jsx` — seen 1, human, 2026-12-06
+- Switching what a screen lists, like the Schedule's season, shows skeleton boxes (`GridSkeleton`) until the new list arrives, never the old list, like `frontend/src/pages/SchedulePage.jsx` — seen 1, human, 2026-12-15
 
 ## Layout
 - A card in a shadcn grid (`RadioGroup`, lists) that holds a `truncate` line gets `min-w-0` on the card itself, or the grid column grows to the full title and pushes badges off screen, like `CandidateCard` in `frontend/src/components/anime/ReleaseFinder.jsx` — seen 1, code, 2026-11-30
