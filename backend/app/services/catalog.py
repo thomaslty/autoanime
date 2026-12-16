@@ -4,7 +4,7 @@ import logging
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -35,7 +35,8 @@ async def ensure_anime(session: AsyncSession, *, tmdb_id: int, tvdb_id: int | No
     if folder is None:
         name = await asyncio.to_thread(library.folder_title, name_en, list(other_names), name_original or name_zh)
         folder = str(get_settings().library_dir / library.folder_name(name, year, tvdb_id, tmdb_id))
-        if await session.scalar(select(Anime.id).where(Anime.library_folder == folder)):
+        if await session.scalar(select(Anime.id).where(Anime.library_folder == folder)) or await session.scalar(
+                select(AnimeEpisode.id).where(AnimeEpisode.file_path.startswith(f"{folder}/", autoescape=True)).limit(1)):
             # you matched the folder with this name to another show: this one gets its own, with TMDB's id
             folder = str(get_settings().library_dir / library.folder_name(name, year, None, tmdb_id))
     anime = Anime(tmdb_id=tmdb_id, tvdb_id=tvdb_id, name_zh=name_zh, name_original=name_original, name_en=name_en,
@@ -225,9 +226,13 @@ async def take_files(session: AsyncSession, anime: Anime, found: list[library.Fo
     if not paths:
         return []
     sizes = await asyncio.to_thread(lambda: {i: library.size_of(p) for i, p in paths.items()})
+    # A failed episode with a file of its own failed to replace it, and one of a Backfill is that Backfill's: both keep
+    # their error and wait for your Retry.
+    in_backfill = exists().where(CollectionFile.anime_episode_id == AnimeEpisode.id)
     # read again under a lock: a download may have started while the files were looked at
     taken = (await session.scalars(select(AnimeEpisode).where(
-        AnimeEpisode.id.in_([i for i, size in sizes.items() if size is not None]), AnimeEpisode.anime_episode_state_code.in_(TAKEABLE))
+        AnimeEpisode.id.in_([i for i, size in sizes.items() if size is not None]), AnimeEpisode.anime_episode_state_code.in_(TAKEABLE),
+        or_(AnimeEpisode.anime_episode_state_code != "failed", and_(AnimeEpisode.file_path.is_(None), ~in_backfill)))
         .with_for_update().execution_options(populate_existing=True))).all()
     yours = []
     for ep in taken:

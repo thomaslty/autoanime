@@ -79,14 +79,20 @@ def title_of(name: str) -> str:
     return AFTER_TITLE.split(title)[0].strip(" -_.")
 
 
+def with_id(show: tmdb.TmdbShow, folder: str) -> tmdb.TmdbShow:
+    """TMDB has no TheTVDB id for it: the one in the folder's name is its, so its episodes are known."""
+    site, number = library.folder_id(folder) or (None, None)
+    return replace(show, tvdb_id=number) if site == "tvdb" and not show.tvdb_id else show
+
+
 async def _search(folder: str, *titles: str) -> list[tmdb.TmdbShow]:
     """The anime TMDB finds under the first title it has any for, three at most, with all their names. Never one with another
     TheTVDB id than the folder's name says: that is another show, like the main series for a spin-off TMDB does not have."""
     site, number = library.folder_id(folder) or (None, None)
     for title in titles:
         if title and (found := [s for s in await tmdb.search(title) if s.animation][:3]):
-            shows = await asyncio.gather(*(tmdb.details(s.tmdb_id) for s in found))
-            if shows := [s for s in shows if site != "tvdb" or s.tvdb_id in (None, number)]:
+            shows = [with_id(s, folder) for s in await asyncio.gather(*(tmdb.details(s.tmdb_id) for s in found))]
+            if shows := [s for s in shows if site != "tvdb" or s.tvdb_id == number]:
                 return shows
     return []
 
@@ -117,9 +123,10 @@ async def by_ai(session: AsyncSession, folder: UnmatchedFolder) -> tuple[str, ll
 
 async def match(session: AsyncSession, folder: UnmatchedFolder, anime: Anime, series: TvdbSeries | None, season_number: int | None) -> dict:
     """Give the folder's files to the show. `season_number`: the season of the files that don't say theirs, or say one the
-    show does not have. A show whose own folder is not in /media takes this one as its own."""
-    if not await asyncio.to_thread(Path(anime.library_folder).is_dir):
-        anime.library_folder = str(folder.path)
+    show does not have. A show with no folder in /media takes this one as its own when its name says it is the show's; a
+    release folder only keeps its files, and the next download gets a folder named the Sonarr way."""
+    own = Path(anime.library_folder)
+    await catalog.folders_for(session, anime, await asyncio.to_thread(lambda: [f for f in (own, folder.path) if f.is_dir()]))
     seasons = {0, *(series.season_numbers if series else [])}
     files = [replace(f, season=season_number) if season_number is not None and f.season not in seasons else f for f in folder.files]
     placed = await catalog.place_files(session, anime, files, series=series)
@@ -127,4 +134,4 @@ async def match(session: AsyncSession, folder: UnmatchedFolder, anime: Anime, se
     mine = {str(f.path) for f in files}
     log.info("folder %s: matched to show %s %s, %d episodes linked", folder.path.name, anime.id, anime.name_zh, len(linked))
     return {"linked": len(linked), "unread": sum(1 for f in files if f.path not in placed),
-            "alreadyHad": len({ep.id for eps in placed.values() for ep in eps if ep.file_path and ep.file_path not in mine})}
+            "alreadyHad": len({ep.id for eps in placed.values() for ep in eps if ep.file_path not in mine})}

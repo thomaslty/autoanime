@@ -17,7 +17,6 @@ from app.services import titles
 from app.services.storage import StorageUnreachable
 
 VIDEO = {".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm", ".mov", ".wmv", ".flv"}
-FOLDER_SUFFIX = re.compile(r" \(\d{4}\)(?: \[(?:tvdb|tmdb)-\d+\])?$")
 # The id in a show folder's name: [tvdb-N] as this app and Sonarr write it, [tvdbid-N] as Jellyfin's guide does.
 FOLDER_ID = re.compile(r"[\[{](tvdb|tmdb)(?:id)?[-=](\d+)[\]}]", re.I)
 SEASON_FOLDER = re.compile(r"(?:Season|S)\s*(\d{1,2})", re.I)
@@ -86,7 +85,7 @@ def folder_name(name: str, year: int | None, tvdb_id: int | None, tmdb_id: int) 
 
 def series_title(library_folder: str) -> str:
     """The title part of a show folder, as Sonarr puts it in every file name."""
-    return FOLDER_SUFFIX.sub("", Path(library_folder).name)
+    return name_and_year(Path(library_folder).name)[0]
 
 
 def episode_file_name(series: str, season: int, numbers: list[int], episode_titles: list[str | None], quality: str, ext: str) -> str:

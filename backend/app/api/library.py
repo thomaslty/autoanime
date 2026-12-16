@@ -39,8 +39,8 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    bangumi, catalog, collections, dmhy, finder, images, library, matcher, schedule, settings_row, storage, subgroups, titles, tmdb,
-    tvdb,
+    bangumi, catalog, collections, dmhy, finder, folders, images, library, matcher, schedule, settings_row, storage, subgroups, titles,
+    tmdb, tvdb,
 )
 
 router = APIRouter(prefix="/api")
@@ -279,11 +279,11 @@ async def _fetch_now(session: AsyncSession, link: AnimeSeasonLink) -> None:
     link.last_fetched_time = queue.now()
 
 
-async def _show(session: AsyncSession, tmdb_id: int, tvdb_id: int | None = None, name_zh: str | None = None, folder: str | None = None):
-    """The show from TMDB and TheTVDB, saved when it is new, with `folder` as its folder or one named the Sonarr way. Returns
-    the anime, TMDB's show and TheTVDB's series."""
+async def _show(session: AsyncSession, tmdb_id: int, tvdb_id: int | None = None, name_zh: str | None = None, folder: str = ""):
+    """The show from TMDB and TheTVDB, saved when it is new. `folder`: the name of the folder in /media you matched to it, whose
+    TheTVDB id counts when TMDB has none. Returns the anime, TMDB's show and TheTVDB's series."""
     try:
-        show = await tmdb.details(tmdb_id)
+        show = folders.with_id(await tmdb.details(tmdb_id), folder)
         tvdb_id = tvdb_id or show.tvdb_id
         series = await tvdb.series(tvdb_id) if tvdb_id else None
     except tmdb.TmdbError:
@@ -293,7 +293,7 @@ async def _show(session: AsyncSession, tmdb_id: int, tvdb_id: int | None = None,
     anime = await catalog.ensure_anime(
         session, tmdb_id=show.tmdb_id, tvdb_id=tvdb_id, name_zh=name_zh or show.name_zh, name_original=show.name_original,
         name_en=(series.name_en if series else None) or show.name_en, year=(series.year if series else None) or show.first_air_year,
-        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing", folder=folder,
+        overview=show.overview, poster_url=show.poster_url, status=series.status if series else "continuing",
         other_names=(series.aliases if series else []) + show.alt_titles)
     if name_zh and name_zh.strip() != show.name_zh and anime.name_zh == name_zh:
         anime.name_zh_set_by_user = True

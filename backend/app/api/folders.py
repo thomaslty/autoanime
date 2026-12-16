@@ -84,10 +84,12 @@ async def match_folder(body: MatchIn, session: AsyncSession = Depends(get_sessio
     """The folder is this show: its files turn In library, seasons nobody tracks in manual mode. Nothing downloads, and no
     file is moved or renamed."""
     found = await _folder(session, body.folder)
-    anime, show, series = await _show(session, body.tmdbId, folder=str(found.path))
+    anime, show, series = await _show(session, body.tmdbId, folder=found.path.name)
     await catalog.refresh_anime(session, anime, show, series)
     try:
         done = await folders.match(session, found, anime, series, body.seasonNumber)
+        if done["unread"] == len(found.files):  # nothing is saved, and the folder stays on the list
+            raise ApiError("folder_not_matched", 409)
         await session.commit()
         await folders.unmatched(session)  # the sidebar's count
     except OSError as e:

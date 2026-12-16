@@ -81,7 +81,7 @@ export function MatchFolderDialog({ folder, open, onOpenChange, onMatched }) {
       const name = title(picked)
       toast({
         variant: "success",
-        title: r.linked ? t("unmatched.matched", { n: r.linked, name }) : t("unmatched.matchedNone", { name }),
+        title: r.linked ? t("unmatched.matched", { n: r.linked, name }) : t("unmatched.matchedNone", { n: r.alreadyHad, name }),
         description: r.unread ? t("unmatched.matchedUnread", { n: r.unread }) : undefined,
       })
       onMatched()

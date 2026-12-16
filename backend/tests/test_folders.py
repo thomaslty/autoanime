@@ -161,11 +161,11 @@ async def test_the_ai_names_the_folder_and_tmdb_gives_the_show(api, ai):
     assert (r["state"], r["confidence"], r["reason"], [c["tmdbId"] for c in r["candidates"]]) == ("answered", 0.98, "簡體中文名", [223564])
 
 
-async def test_a_show_with_another_id_than_the_folders_is_never_offered(api, ai):
+async def test_a_show_with_another_id_than_the_folders_is_never_offered(api, ai, monkeypatch):
     """TMDB deleted Visions of Coleus: its title finds only the main show, whose Season 1 its 3 episodes would become."""
     folder = "Frieren - Visions (2023) [tvdb-441738]"
     put(folder, "Season 01", "Frieren - Visions - S01E01 - x.mkv")
-    SEARCHES["Frieren - Visions"] = [209867]
+    monkeypatch.setitem(SEARCHES, "Frieren - Visions", [209867])
     r = (await api.get("/api/folders/code", params={"folder": folder})).json()
     assert (r["by"], r["sure"], r["candidates"]) == (None, False, [])
     ai.reply = {"name_ja": "葬送のフリーレン 幻影", "name_en": "Frieren", "confidence": 0.95, "reason": "x"}
@@ -221,6 +221,45 @@ async def test_files_with_no_season_go_to_the_season_you_pick_and_later_ones_fol
     assert await queue.reconcile_library() == 0
     _, _, eps = await episodes(api, r["animeId"], season=2)
     assert eps[3]["state"] == "in_library"
+
+
+async def test_a_later_download_of_a_release_folder_gets_a_folder_named_the_sonarr_way(api):
+    """Your files stay in the release folder and are followed there; a new one never takes its name from [DBD-Raws][…]."""
+    raw(2)
+    r = await match(api, RAW, 223564, season=1)
+    raw(3)
+    await queue.reconcile_library()
+    detail, _, eps = await episodes(api, r["animeId"])
+    assert detail["folder"].endswith("/The 100 Girlfriends Who Really, Really, Really, Really, Really Love You (2023) [tvdb-424435]")
+    assert [eps[n]["state"] for n in (1, 2, 3, 4)] == ["in_library"] * 3 + ["wanted"] and RAW in eps[3]["file"]["path"]
+    assert await listed(api) == {}
+
+
+async def test_a_show_tmdb_has_no_thetvdb_id_for_takes_the_folders(api, monkeypatch):
+    folder = "Frieren Special (2023) [tvdb-424536]"
+    put(folder, "Season 01", "Frieren Special - S01E01.mkv")
+    monkeypatch.setitem(SHOWS, 1, show(1, None, "芙莉蓮特別篇", "フリーレン特別編", "Frieren Special", "2023-09-29"))
+    monkeypatch.delitem(SHOWS, 209867)
+    EPISODES_OF = tvdb.series
+
+    async def series(tvdb_id):
+        return tvdb.TvdbSeries(tvdb_id=tvdb_id, name="x", name_en="Frieren Special", name_zhtw=None, year=2023, status="ended",
+                               episodes=EPISODES[tvdb_id]) if tvdb_id == 424536 else await EPISODES_OF(tvdb_id)
+    monkeypatch.setattr(tvdb, "series", series)
+    monkeypatch.setitem(SEARCHES, "Frieren Special", [1])
+    r = (await api.get("/api/folders/code", params={"folder": folder})).json()
+    assert r["sure"] and [s["number"] for s in r["candidates"][0]["seasons"]] == [1, 2]
+    assert (await match(api, folder, 1))["linked"] == 1 and await listed(api) == {}
+
+
+async def test_a_folder_none_of_whose_files_can_be_matched_stays_on_the_list(api, monkeypatch):
+    put("No list", "Season 01", "x - S01E01.mkv")
+    monkeypatch.setitem(SHOWS, 1, show(1, None, "無集數", "集数なし", "No list", "2023-09-29"))
+    r = await api.post("/api/folders/match", json={"folder": "No list", "tmdbId": 1})
+    assert (r.status_code, r.json()["code"]) == (409, "folder_not_matched")
+    assert "No list" in await listed(api)
+    async with SessionLocal() as s:
+        assert await s.scalar(select(func.count()).select_from(Anime)) == 0
 
 
 async def test_files_of_a_season_the_show_does_not_have_go_to_the_season_you_pick(api):

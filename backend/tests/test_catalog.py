@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy import func, select
 
 from app.config import get_settings
-from app.models import (Anime, AnimeEpisode, AnimeEpisodeMedia, AnimeSeason, AnimeSeasonRelease, AnimeTvdbSeason, StorageOutage)
+from app.models import (Anime, AnimeEpisode, AnimeEpisodeMedia, AnimeSeason, AnimeSeasonRelease, AnimeTvdbSeason, Collection, CollectionFile,
+                        StorageOutage)
 from app.services import catalog, storage, tvdb
 from tests.factories import taikong, weekly
 
@@ -62,6 +63,30 @@ async def test_an_episode_on_its_way_is_left_alone(session, state):
     assert await catalog.look_for_files(session, anime) == []
     ep = (await by_number(session, season))[2]
     assert (ep.anime_episode_state_code, ep.file_path) == (state, None)
+
+
+@pytest.mark.parametrize("backfill", [False, True])
+async def test_a_failed_replacement_keeps_its_error_and_waits_for_retry(session, backfill):
+    """Override all files, or a re-download, that failed: the old file is still there, and the scan never hides the failure."""
+    anime, season = await taikong(session)
+    old = put(FOLDER, "Season 01", "Mercenary - S01E02 - Two WEBDL-1080p.mkv")
+    ep = (await by_number(session, season))[2]
+    rel = await release(session, season, ep, title="[ANi] show [01-12][1080P]")
+    ep.anime_episode_state_code, ep.file_path, ep.file_size_bytes = "failed", None if backfill else str(old), 3
+    session.add(AnimeEpisodeMedia(anime_episode_id=ep.id, source_path="/downloads/x", video_codec="h264", video_bit_depth=8,
+                                  media_plan_code="transcode", error_reason_code="convert_failed"))
+    if backfill:
+        c = Collection(anime_season_release_id=rel.id, collection_state_code="processing", season_decision_maker_code="you", season_confidence=1)
+        session.add(c)
+        await session.flush()
+        session.add(CollectionFile(collection_id=c.id, file_index=1, path="02.mkv", size_bytes=1, collection_file_role_code="episode",
+                                   collection_file_state_code="failed", episode_number=2, anime_episode_id=ep.id))
+    await session.flush()
+    assert await catalog.look_for_files(session, anime) == []
+    ep = (await by_number(session, season))[2]
+    assert (ep.anime_episode_state_code, ep.anime_season_release_id) == ("failed", rel.id)
+    assert await session.scalar(select(AnimeEpisodeMedia.error_reason_code)) == "convert_failed"
+    assert await session.scalar(select(func.count(CollectionFile.anime_episode_id))) == int(backfill)
 
 
 async def test_the_known_file_stays_when_a_second_one_is_there(session):

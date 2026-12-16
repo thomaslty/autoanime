@@ -45,6 +45,7 @@ def test_quality_from_release_titles():
 
 def test_imported_folder_keeps_its_name():
     assert library.series_title("/media/Re ZERO, Starting Life in Another World (2016) [tvdb-305089]") == "Re ZERO, Starting Life in Another World"
+    assert library.series_title("/media/Orb (2024) {tvdb-421583}") == library.series_title("/media/Orb (2024) [tvdbid-421583]") == "Orb"
 
 
 def test_copy_in_writes_the_file_with_its_size_even_at_255_bytes(media, tmp_path):
