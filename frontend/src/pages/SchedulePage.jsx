@@ -30,6 +30,8 @@ export function SchedulePage() {
   const seasons = useApi(listScheduleSeasons, [])
   const settings = useApi(getSettings, [])
   const wall = useApi(() => getScheduleWall(seasonKey), [seasonKey])
+  // the last season's list stays in wall.data while the next one loads: the page shows only the season in the URL
+  const shown = wall.data?.season?.key === seasonKey ? wall.data : null
   useEvents((e) => {
     if (e.type === "episode.updated") wall.reload({ quiet: true })
   })
@@ -40,7 +42,7 @@ export function SchedulePage() {
   const goSeason = (key) => setParams(key === CURRENT ? {} : { season: key })
 
   const entries = useMemo(() => {
-    let list = (wall.data?.entries || []).map((e) => ({ ...e, slot: airSlot(e.weekday, e.time, late) }))
+    let list = (shown?.entries || []).map((e) => ({ ...e, slot: airSlot(e.weekday, e.time, late) }))
     if (filter === "tracked") list = list.filter((e) => e.status.tracked)
     if (filter === "untracked") list = list.filter((e) => !e.status.tracked)
     if (filter === "attention") list = list.filter((e) => e.status.attention)
@@ -51,19 +53,19 @@ export function SchedulePage() {
     if (sort === "premiere") list.sort((a, b) => (b.premiere || "").localeCompare(a.premiere || "") || bySlot(a, b))
     if (sort === "tracked") list.sort((a, b) => Number(b.status.tracked) - Number(a.status.tracked) || bySlot(a, b))
     return list
-  }, [wall.data, filter, query, sort, late])
+  }, [shown, filter, query, sort, late])
 
   const counts = useMemo(() => {
-    const all = wall.data?.entries || []
+    const all = shown?.entries || []
     return {
       all: all.length,
       tracked: all.filter((e) => e.status.tracked).length,
       untracked: all.filter((e) => !e.status.tracked).length,
       attention: all.filter((e) => e.status.attention).length,
     }
-  }, [wall.data])
+  }, [shown])
 
-  const season = wall.data?.season || index[pos]
+  const season = shown?.season || index[pos]
   const today = ((now().getDay() + 6) % 7) + 1
 
   const groups = useMemo(() => {
@@ -87,7 +89,7 @@ export function SchedulePage() {
       <PageHeader
         title={season ? t("wall.title", { year: season.year, month: season.month }) : t("nav.wall")}
         description={
-          season
+          shown
             ? t("wall.subtitle", { quarter: t(`quarter.${season.quarter}`), total: counts.all, tracked: counts.tracked })
             : null
         }
@@ -163,7 +165,7 @@ export function SchedulePage() {
       </PageHeader>
 
       <div className="px-6 py-5">
-        {wall.loading && !wall.data ? (
+        {!shown && !wall.error ? (
           <GridSkeleton count={18} className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" />
         ) : wall.error ? (
           <ErrorState error={wall.error} onRetry={() => wall.reload()} retrying={wall.loading} />
