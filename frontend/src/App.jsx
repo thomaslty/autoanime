@@ -4,6 +4,7 @@ import { SchedulePage } from "@/pages/SchedulePage"
 import { LibraryPage } from "@/pages/LibraryPage"
 import { AnimeDetailPage } from "@/pages/AnimeDetailPage"
 import { SearchPage } from "@/pages/SearchPage"
+import { BackfillPage } from "@/pages/BackfillPage"
 import { CollectionPage } from "@/pages/CollectionPage"
 import { DownloadsPage } from "@/pages/DownloadsPage"
 import { QueuePage } from "@/pages/QueuePage"
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="/anime" element={<LibraryPage />} />
         <Route path="/anime/:id" element={<AnimeDetailPage />} />
         <Route path="/search" element={<SearchPage />} />
+        <Route path="/collections" element={<BackfillPage />} />
         <Route path="/collections/:id" element={<CollectionPage />} />
         <Route path="/downloads" element={<DownloadsPage />} />
         <Route path="/queue" element={<QueuePage />} />

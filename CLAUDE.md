@@ -89,7 +89,7 @@ cd frontend && npx shadcn@latest add <component-name>
 
 ### Frontend (`frontend/src/`)
 
-React SPA with React Router (`App.jsx`): `pages/` (Schedule wall, My anime, detail, Search, Downloads, Job queues, Settings), `components/anime/` (track dialog, release finder, episode dialogs), `i18n/` (English UI by default, Traditional Chinese titles), `api/client.js` (every backend call, plus `subscribeEvents`).
+React SPA with React Router (`App.jsx`): `pages/` (Schedule wall, My anime, detail, Search, Backfill, Downloads, Job queues, Settings), `components/anime/` (release finder, episode dialogs), `i18n/` (English UI by default, Traditional Chinese titles), `api/client.js` (every backend call, plus `subscribeEvents`).
 
 ### Database (PostgreSQL)
 
