@@ -1,7 +1,7 @@
 // UI strings. zh-TW is the default and the fallback; English is second.
 
 const zhTW = {
-  nav: { wall: "新番表", library: "我的動畫", search: "搜尋新增", downloads: "下載", queue: "工作佇列", settings: "設定" },
+  nav: { wall: "新番表", library: "我的動畫", search: "搜尋新增", backfill: "補齊", downloads: "下載", queue: "工作佇列", settings: "設定" },
   common: {
     retry: "重試", cancel: "取消", save: "儲存", edit: "編輯", remove: "移除", test: "測試",
     seasonN: "第 {n} 季", episodeN: "第 {n} 集", showAll: "顯示全部 {n} 筆", showLess: "收起",
@@ -317,6 +317,7 @@ const zhTW = {
     by: "{who} {pct}%",
   },
   backfill: {
+    listDesc: "每一個整季下載，新的在前。", listEmpty: "還沒有補齊過", listEmptyHint: "打開一部作品，在那一季按「補齊」。",
     season: "補齊第 {n} 季", seasonTitle: "補齊第 {n} 季",
     seasonDesc: "AutoAnime 會在 dmhy 找整季的合集。選一個，或用你自己的連結或 .torrent。下一頁按「開始」之前不會下載任何東西。",
     seasonLine: "第 {n} 季 · {count} 集 · {from} – {to}", owned: "媒體庫已有 {owned}/{total} 集",
@@ -496,7 +497,7 @@ const zhTW = {
 }
 
 const en = {
-  nav: { wall: "Schedule", library: "My anime", search: "Search & add", downloads: "Downloads", queue: "Job queues", settings: "Settings" },
+  nav: { wall: "Schedule", library: "My anime", search: "Search & add", backfill: "Backfill", downloads: "Downloads", queue: "Job queues", settings: "Settings" },
   common: {
     retry: "Retry", cancel: "Cancel", save: "Save", edit: "Edit", remove: "Remove", test: "Test",
     seasonN: "Season {n}", episodeN: "Ep {n}", showAll: "Show all {n}", showLess: "Show less",
@@ -775,6 +776,7 @@ const en = {
     by: "{who} {pct}%",
   },
   backfill: {
+    listDesc: "Every whole-season download, newest first.", listEmpty: "No backfills yet", listEmptyHint: "Open a show and press Backfill on its season.",
     season: "Backfill season {n}", seasonTitle: "Backfill season {n}",
     seasonDesc: "AutoAnime looks on dmhy for a release that holds the whole season. Pick one, or use your own link or .torrent. Nothing downloads until you press Start on the next page.",
     seasonLine: "Season {n} · {count} episodes · {from} – {to}", owned: "{owned} of {total} in the library",

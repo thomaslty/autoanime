@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
 import {
-  CalendarDays, Clapperboard, Database, Download, FlaskConical, HardDrive, ListChecks, RotateCcw, Search, Settings, Zap,
+  CalendarDays, Clapperboard, Database, Download, FlaskConical, HardDrive, ListChecks, PackagePlus, RotateCcw, Search, Settings, Zap,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset, SidebarMenu,
@@ -23,6 +23,7 @@ const NAV = [
   { key: "wall", href: "/", icon: CalendarDays },
   { key: "library", href: "/anime", icon: Clapperboard },
   { key: "search", href: "/search", icon: Search },
+  { key: "backfill", href: "/collections", icon: PackagePlus },
   { key: "downloads", href: "/downloads", icon: Download },
   { key: "queue", href: "/queue", icon: ListChecks },
   { key: "settings", href: "/settings", icon: Settings },
