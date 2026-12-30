@@ -16,7 +16,8 @@ class JellyfinServer:
         self.status = {ANIME: "Idle", MOVIES: "Idle"}
         self.answer: int | None = None  # every call answers this status code instead, like 503
         self.items: dict[str, dict] = {}  # series, seasons and episodes, as GET /Items gives them
-        self.titles: dict[str, tuple[int, int, str]] = {}  # episode id → what a full refresh finds; without one it stays broken
+        self.titles: dict[str, tuple[int, int, str | None]] = {}  # episode id → what a full refresh finds, None: no site has
+        # a title, so its name stays the file's; an episode not in here is never read
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -72,7 +73,7 @@ class JellyfinServer:
                                  "ProviderIds": {"Tvdb": "1"} if known else {}}
         for item_id, (path, season, number, title) in files.items():
             self.items[item_id] = {"Id": item_id, "Type": "Episode", "Name": title, "SeriesId": series_id, "SeriesName": name,
-                                   "Path": path, "ParentIndexNumber": season, "IndexNumber": number}
+                                   "Path": path, "ParentIndexNumber": season, "IndexNumber": number, "Etag": "1"}
         if any(f[1] is None for f in files.values()):
             self.items[f"{series_id}-unknown"] = {"Id": f"{series_id}-unknown", "Type": "Season", "Name": "Season Unknown",
                                                   "SeriesId": series_id}
@@ -92,7 +93,8 @@ class JellyfinServer:
         if query.get("replaceAllMetadata") == ["true"] and query["metadataRefreshMode"] == ["FullRefresh"]:
             for e in mine if item["Type"] == "Series" else [item]:
                 if e["Id"] in self.titles:
-                    e["ParentIndexNumber"], e["IndexNumber"], e["Name"] = self.titles[e["Id"]]
+                    e["ParentIndexNumber"], e["IndexNumber"], title = self.titles[e["Id"]]
+                    e["Name"], e["Etag"] = title or e["Name"], e["Etag"] + "1"  # a new Etag with every save
         if item["Type"] == "Series" and all(e["ParentIndexNumber"] is not None for e in mine):
             self.items.pop(f"{item_id}-unknown", None)
 

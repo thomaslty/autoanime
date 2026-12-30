@@ -302,6 +302,7 @@ const zhTW = {
     start: "修復", again: "再試一次", running: "修復中", done: "完成",
     progress: "{done} / {episodes} 集 · 正在修復「{name}」", close: "可以關掉這個頁面，修復會在背景繼續。",
     fixed: "已修復 {shows} 部作品的 {episodes} 集 · {at}", partly: "已修復 {done} / {episodes} 集。沒有修好：{names}",
+    untitled: "AutoAnime 的集數中有 {n} 集在 Jellyfin 顯示檔名：沒有資料來源有它們的標題。",
   },
   jellyfin: {
     desc: "新的一集一放進媒體庫，就馬上叫 Jellyfin 重新掃描你選的媒體庫；同時進來很多集時，最多每 {gap} 秒一次。",
@@ -770,6 +771,7 @@ const en = {
     start: "Fix", again: "Try again", running: "Running", done: "Done",
     progress: "{done} of {episodes} episodes · now {name}", close: "You can close this page. It keeps running.",
     fixed: "{episodes} episodes of {shows} shows fixed · {at}", partly: "{done} of {episodes} episodes fixed. Not fixed: {names}",
+    untitled: "{n} of AutoAnime's episodes show their file name in Jellyfin: no metadata site has a title for them.",
   },
   jellyfin: {
     desc: "Reloads the Jellyfin library you pick as soon as an episode lands; when many land at once, at most once every {gap} s.",

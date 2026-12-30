@@ -885,6 +885,7 @@ function OneTimeFix({ fix, onChange }) {
           {fix.brokenEpisodes ? t("fixes.broken", { episodes: fix.brokenEpisodes, shows: fix.brokenShows }) : t("fixes.nothing")}
         </p>
       )}
+      {fix.untitledEpisodes ? <p className="text-xs text-muted-foreground">{t("fixes.untitled", { n: fix.untitledEpisodes })}</p> : null}
       {fix.error ? (
         <p className="flex items-center gap-1.5 text-xs text-red-600"><XCircle className="size-3.5" />{t(`errors.${fix.error.code}`, fix.error.detail)}</p>
       ) : null}

@@ -64,8 +64,8 @@ async def libraries() -> list[dict]:
 
 
 async def items(parent_id: str, item_type: str) -> list[dict]:
-    """Every "Episode", "Season" or "Series" below a library or a show, with its path."""
-    r = await _call("GET", f"/Items?ParentId={parent_id}&IncludeItemTypes={item_type}&Recursive=true&Fields=Path"
+    """Every "Episode", "Season" or "Series" below a library or a show, with its path and its Etag, which is new with every save."""
+    r = await _call("GET", f"/Items?ParentId={parent_id}&IncludeItemTypes={item_type}&Recursive=true&Fields=Path,Etag"
                            "&EnableImages=false&EnableUserData=false")
     return _json(r).get("Items", [])
 

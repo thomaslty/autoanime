@@ -556,9 +556,11 @@ async def fix_jellyfin_show(context, series_id: str, name: str, episodes: int, r
                 raise NotRepaired()
             await asyncio.sleep(FIX_LOOK_SECONDS)
 
-    async def right() -> bool:
+    async def read_again() -> bool:
+        """Every one has its numbers and a title, or Jellyfin has saved it anew and no site has a title for it."""
         async with SessionLocal() as session:
-            return not await jellyfin_fix.broken(session, series_id)
+            return all(not jellyfin_fix.no_numbers(e) and e["Id"] in before and e.get("Etag") != before[e["Id"]]
+                       for e in await jellyfin_fix.broken(session, series_id))
 
     async def no_season_unknown() -> bool:
         if any(e.get("ParentIndexNumber") is None for e in await jellyfin.items(series_id, "Episode")):
@@ -568,10 +570,11 @@ async def fix_jellyfin_show(context, series_id: str, name: str, episodes: int, r
     try:
         async with SessionLocal() as session:
             left = await jellyfin_fix.broken(session, series_id)
+        before = {e["Id"]: e.get("Etag") for e in left}
         if left:
             for item_id in [e["Id"] for e in left] if await jellyfin.is_identified(series_id) else [series_id]:
                 await jellyfin.replace_metadata(item_id)
-            await until(right)
+            await until(read_again)
         if not await no_season_unknown():
             await jellyfin.refresh_library(series_id)
             await until(no_season_unknown)

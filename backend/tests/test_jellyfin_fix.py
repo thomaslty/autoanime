@@ -161,6 +161,26 @@ async def test_a_show_that_stays_broken_is_named_and_the_others_go_on(api, jf):
     assert (await one(api))["state"] == "done"
 
 
+async def test_an_episode_no_site_has_a_title_for_counts_as_read_again(api, jf):
+    """A Wild Last Boss Appeared! S02: TMDB has the show as one season, so Jellyfin finds no title and keeps the file's name."""
+    await nia(jf)
+    jf.titles["nia10"] = (1, 10, None)
+    await api.post(f"{FIXES}/jellyfin")
+    await work()
+    fix = await one(api)
+    assert (fix["state"], fix["doneEpisodes"], fix["brokenEpisodes"], fix["untitledEpisodes"]) == ("done", 2, 0, 1)
+    assert (await api.post(f"{FIXES}/jellyfin")).json()["state"] == "done"  # nothing left to start
+    assert len(list(await queue.proc_app.job_manager.list_jobs_async(task="fix_jellyfin_show"))) == 1
+
+
+async def test_an_episode_that_loses_its_season_after_the_fix_counts_as_broken_again(api, jf):
+    await nia(jf)
+    await api.post(f"{FIXES}/jellyfin")
+    await work()
+    jf.items["nia12"] |= {"ParentIndexNumber": None, "IndexNumber": None}
+    assert (await one(api))["brokenEpisodes"] == 1
+
+
 async def test_a_show_cut_off_by_a_restart_goes_on_by_itself(api, jf, db):
     await nia(jf)
     await api.post(f"{FIXES}/jellyfin")
