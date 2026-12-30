@@ -33,13 +33,13 @@ test("a finished repair says Done, with its count and time", async ({ page }) =>
   await expect(card).toContainText("Done")
   await expect(card).toContainText("24 of AutoAnime's episodes show their file name")
   await expect(card.getByTestId("one-time-fix-look")).toBeVisible()
-  await expect(card).toContainText("80 episodes of 12 shows fixed")
+  await expect(card).toContainText("Jellyfin read 80 episodes of 12 shows again")
   await page.screenshot({ path: "test/screenshots/one-time-fix-done.png" })
 })
 
 test("a show that was not repaired is named, with Try again", async ({ page }) => {
   const card = await open(page, { ...FIX, state: "failed", shows: 12, episodes: 80, doneEpisodes: 77, failedShows: ["Nia Liston"], brokenEpisodes: 3, brokenShows: 1 })
-  await expect(card).toContainText("77 of 80 episodes fixed. Not fixed: Nia Liston")
+  await expect(card).toContainText("Jellyfin read 77 of 80 episodes again. Not fixed: Nia Liston")
   await expect(card.getByTestId("one-time-fix-start")).toHaveText("Try again")
   await page.screenshot({ path: "test/screenshots/one-time-fix-failed.png" })
 })

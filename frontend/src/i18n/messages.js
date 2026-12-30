@@ -301,7 +301,7 @@ const zhTW = {
     broken: "{shows} 部作品的 {episodes} 集沒有季數或標題。", nothing: "沒有需要修復的集數。", checking: "正在檢查 Jellyfin…",
     start: "修復", again: "再試一次", look: "再找一次", running: "修復中", done: "完成",
     progress: "{done} / {episodes} 集 · 正在修復「{name}」", close: "可以關掉這個頁面，修復會在背景繼續。",
-    fixed: "已修復 {shows} 部作品的 {episodes} 集 · {at}", partly: "已修復 {done} / {episodes} 集。沒有修好：{names}",
+    fixed: "Jellyfin 已重新讀取 {shows} 部作品的 {episodes} 集 · {at}", partly: "Jellyfin 已重新讀取 {done} / {episodes} 集。沒有修好：{names}",
     untitled: "AutoAnime 的集數中有 {n} 集在 Jellyfin 顯示檔名：沒有資料來源有它們的標題。",
   },
   jellyfin: {
@@ -770,7 +770,7 @@ const en = {
     broken: "{episodes} episodes of {shows} shows have no season or no title.", nothing: "Nothing to fix.", checking: "Checking Jellyfin…",
     start: "Fix", again: "Try again", look: "Look again", running: "Running", done: "Done",
     progress: "{done} of {episodes} episodes · now {name}", close: "You can close this page. It keeps running.",
-    fixed: "{episodes} episodes of {shows} shows fixed · {at}", partly: "{done} of {episodes} episodes fixed. Not fixed: {names}",
+    fixed: "Jellyfin read {episodes} episodes of {shows} shows again · {at}", partly: "Jellyfin read {done} of {episodes} episodes again. Not fixed: {names}",
     untitled: "{n} of AutoAnime's episodes show their file name in Jellyfin: no metadata site has a title for them.",
   },
   jellyfin: {
