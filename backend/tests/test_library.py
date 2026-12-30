@@ -149,6 +149,14 @@ def test_a_long_episode_title_is_shortened_so_the_file_name_fits_255_bytes():
     assert name.endswith("... WEBDL-1080p.mp4")
 
 
+def test_a_long_title_with_colons_still_fits_255_bytes():
+    """Each ": " becomes " - ", one byte more: the title is cut again for it."""
+    folder = "/media/The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life (2026) [tvdb-473642]"
+    title = "Part 2: Naked Twice: " + "There's Something I've Learned: From Ending Up Naked Twice " * 5
+    name = library.episode_path(folder, None, 1, [4], [title], "WEBDL-1080p v2", ".mp4").name
+    assert 245 < len(name.encode()) <= 255 and name.endswith("... WEBDL-1080p v2.mp4")
+
+
 # A show folder is named in English or romaji, never in Japanese: TheTVDB's or TMDB's English name, the original
 # title when it is already in Latin letters, a romaji or English other name, and last romaji made from the Japanese title.
 

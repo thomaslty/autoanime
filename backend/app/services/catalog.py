@@ -119,8 +119,9 @@ async def rename_tba_files(session: AsyncSession, anime_id: int) -> list[int]:
     due = []
     for ep, season, anime, release in rows:
         quality, ext = library.quality_of(release.title), Path(ep.file_path).suffix
-        old = library.episode_path(anime.library_folder, anime.name_en, season.season_number, [ep.episode_number], [None], quality, ext)
-        if str(old) == ep.file_path:
+        old = Path(ep.file_path)
+        # by its end, not its show title: the English name may have come after the file
+        if old.name.endswith(f" - S{season.season_number:02d}E{ep.episode_number:02d} - TBA {quality}{ext}"):
             due.append((ep, old, library.episode_path(anime.library_folder, anime.name_en, season.season_number, [ep.episode_number], [ep.title],
                                                       quality, ext)))
     if not due:

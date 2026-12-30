@@ -126,9 +126,14 @@ def episode_file_name(show: str, season: int, numbers: list[int], episode_titles
     code = f"S{season:02d}E{numbers[0]:02d}" + (f"-E{numbers[-1]:02d}" if len(numbers) > 1 else "")
     head = f"{sonarr_clean(show)} - {code} - "
     room = 255 - _size(f"{head} {quality}{ext}")  # Linux's limit for one file name
-    title = sonarr_clean(_episode_title([t for t in episode_titles if t] or ["TBA"], room))
-    name = re.sub(r"[- ._]+$", "", _no_repeats(f"{head}{title} {quality}")).replace(ELLIPSIS, "...")
-    return DEVICE_NAME.sub(r"\1_", name) + ext
+    while True:
+        title = sonarr_clean(_episode_title([t for t in episode_titles if t] or ["TBA"], room))
+        name = re.sub(r"[- ._]+$", "", _no_repeats(f"{head}{title} {quality}")).replace(ELLIPSIS, "...")
+        name = DEVICE_NAME.sub(r"\1_", name) + ext
+        over = _size(name) - 255  # cleaning made a cut title longer (": " → " - "): cut that much more
+        if over <= 0 or room <= 0:
+            return name
+        room -= over
 
 
 def episode_path(library_folder: str, name_en: str | None, season: int, numbers: list[int], episode_titles: list[str | None],

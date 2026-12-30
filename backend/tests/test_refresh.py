@@ -208,6 +208,19 @@ async def test_a_tba_file_is_renamed_when_its_title_arrives(session, sites, medi
     assert ep9.file_path == str(new) and new.read_bytes() == b"x" * 100 and not old.exists()
 
 
+async def test_a_tba_file_is_renamed_also_when_the_shows_english_name_changed(session, sites, media):
+    anime, season, ep9 = await tracked(session)
+    old = await in_library_as_tba(session, media, anime, season, ep9)
+    romaji = old.with_name(f"Mezametara Saikyou Soubi - S01E09 - TBA {library.quality_of(RELEASE)}.mp4")  # named before it had one
+    old.rename(romaji)
+    ep9.file_path = str(romaji)
+    await session.commit()
+    sites.episodes[8].title = "Sleeping Beauty"
+    await queue.refresh_due_shows()
+    await session.refresh(ep9)
+    assert ep9.file_path == str(old.with_name(old.name.replace(" - TBA ", " - Sleeping Beauty "))) and not romaji.exists()
+
+
 async def test_a_file_the_app_did_not_name_is_left_alone(session, sites, media):
     anime, season, ep9 = await tracked(session)
     old = await in_library_as_tba(session, media, anime, season, ep9)
