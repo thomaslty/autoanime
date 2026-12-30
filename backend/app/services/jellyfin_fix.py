@@ -47,14 +47,14 @@ async def broken(session: AsyncSession, parent_id: str) -> list[dict]:
             if _place(e.get("Path") or "") in made and (no_numbers(e) or FILE_NAME.search(e.get("Name") or ""))]
 
 
-async def _left(session: AsyncSession, library_id: str) -> tuple[list[dict], int]:
-    """The episodes a run can still repair, and how many only lack a title in a show already repaired: no metadata site
-    has one, like season 2 of a show TMDB keeps as one long season, so Jellyfin shows the file's name."""
+async def _left(session: AsyncSession, library_id: str) -> tuple[list[dict], list[dict]]:
+    """The episodes not repaired yet, and those that only lack a title in a show already repaired: no metadata site has
+    one, like season 2 of a show TMDB keeps as one long season, so Jellyfin shows the file's name."""
     repaired = set(await session.scalars(text("SELECT DISTINCT args->>'series_id' FROM procrastinate_jobs "
                                               "WHERE task_name = 'fix_jellyfin_show' AND status = 'succeeded'")))
     found = await broken(session, library_id)
     left = [e for e in found if no_numbers(e) or e["SeriesId"] not in repaired]
-    return left, len(found) - len(left)
+    return left, [e for e in found if e not in left]
 
 
 async def _library(session: AsyncSession) -> str:
@@ -93,21 +93,23 @@ async def status(session: AsyncSession) -> dict:
     if out["state"] != "running":
         try:
             left, untitled = await _left(session, await _library(session))
-            out |= {"brokenEpisodes": len(left), "brokenShows": len({e["SeriesId"] for e in left}), "untitledEpisodes": untitled}
+            out |= {"brokenEpisodes": len(left), "brokenShows": len({e["SeriesId"] for e in left}), "untitledEpisodes": len(untitled)}
         except jellyfin.JellyfinError as e:
             out["error"] = {"code": e.code, "detail": {"status": e.status}}
     return out
 
 
 async def start(session: AsyncSession) -> dict:
-    """One job per show with a broken episode. While a run is on, this starts nothing."""
+    """One job per show with a broken episode; with none left, the ones without a title are looked up again. While a run
+    is on, this starts nothing."""
     from app import queue
 
     async with _starting:
         run = await _last_run(session)
         if run is None or run["state"] != "running":
             shows: dict[str, list[dict]] = {}
-            for e in (await _left(session, await _library(session)))[0]:
+            left, untitled = await _left(session, await _library(session))
+            for e in left or untitled:
                 shows.setdefault(e["SeriesId"], []).append(e)
             started = datetime.now(timezone.utc).isoformat()
             for series_id, episodes in shows.items():

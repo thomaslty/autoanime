@@ -169,8 +169,21 @@ async def test_an_episode_no_site_has_a_title_for_counts_as_read_again(api, jf):
     await work()
     fix = await one(api)
     assert (fix["state"], fix["doneEpisodes"], fix["brokenEpisodes"], fix["untitledEpisodes"]) == ("done", 2, 0, 1)
-    assert (await api.post(f"{FIXES}/jellyfin")).json()["state"] == "done"  # nothing left to start
-    assert len(list(await queue.proc_app.job_manager.list_jobs_async(task="fix_jellyfin_show"))) == 1
+    jf.titles["nia10"] = (1, 10, "公主和狗狗都在跑")  # a site has it now: Look again takes only that one
+    assert (await api.post(f"{FIXES}/jellyfin")).json()["episodes"] == 1
+    await work()
+    fix = await one(api)
+    assert (fix["state"], fix["untitledEpisodes"]) == ("done", 0) and jf.items["nia10"]["Name"] == "公主和狗狗都在跑"
+
+
+async def test_a_show_jellyfin_still_cannot_identify_is_not_called_fixed(api, jf):
+    await overgeared(jf)
+    jf.sites_answer = False
+    jf.titles |= {"over1": (1, 1, None), "over2": (1, 2, None)}
+    await api.post(f"{FIXES}/jellyfin")
+    await work()
+    fix = await one(api)
+    assert (fix["state"], fix["failedShows"], fix["brokenEpisodes"]) == ("failed", ["Overgeared (2026) [tvdb-478752]"], 2)
 
 
 async def test_an_episode_of_a_season_no_site_knows_keeps_its_number(api, jf):

@@ -16,6 +16,7 @@ class JellyfinServer:
         self.calls: list[tuple[str, str, str]] = []  # (method, path, Authorization header)
         self.status = {ANIME: "Idle", MOVIES: "Idle"}
         self.answer: int | None = None  # every call answers this status code instead, like 503
+        self.sites_answer = True  # False: TMDB and TheTVDB are down, so a show stays not identified
         self.items: dict[str, dict] = {}  # series, seasons and episodes, as GET /Items gives them
         self.titles: dict[str, tuple[int, int, str | None]] = {}  # episode id → what a full refresh finds, None: no site has
         # a title, so its name stays the file's; an episode not in here is never read
@@ -92,6 +93,8 @@ class JellyfinServer:
         item = self.items[item_id]
         mine = [i for i in self.items.values() if i["Type"] == "Episode" and i["SeriesId"] == item["SeriesId"]]
         if query.get("replaceAllMetadata") == ["true"] and query["metadataRefreshMode"] == ["FullRefresh"]:
+            if item["Type"] == "Series" and self.sites_answer:
+                item["ProviderIds"] = {"Tvdb": "1"}
             for e in mine if item["Type"] == "Series" else [item]:
                 if e["Id"] in self.titles:
                     e["ParentIndexNumber"], e["IndexNumber"], title = self.titles[e["Id"]]

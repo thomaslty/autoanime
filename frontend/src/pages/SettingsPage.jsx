@@ -885,7 +885,16 @@ function OneTimeFix({ fix, onChange }) {
           {fix.brokenEpisodes ? t("fixes.broken", { episodes: fix.brokenEpisodes, shows: fix.brokenShows }) : t("fixes.nothing")}
         </p>
       )}
-      {fix.untitledEpisodes ? <p className="text-xs text-muted-foreground">{t("fixes.untitled", { n: fix.untitledEpisodes })}</p> : null}
+      {fix.untitledEpisodes && !running ? (
+        <div className="flex items-center justify-between gap-3">
+          <p className="min-w-0 text-xs text-muted-foreground">{t("fixes.untitled", { n: fix.untitledEpisodes })}</p>
+          {fix.brokenEpisodes === 0 ? (
+            <Button size="xs" variant="ghost" onClick={start} disabled={starting} data-testid="one-time-fix-look">
+              <RotateCcw className={cn(starting && "animate-spin")} />{t("fixes.look")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {fix.error ? (
         <p className="flex items-center gap-1.5 text-xs text-red-600"><XCircle className="size-3.5" />{t(`errors.${fix.error.code}`, fix.error.detail)}</p>
       ) : null}

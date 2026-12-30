@@ -577,7 +577,7 @@ async def fix_jellyfin_show(context, series_id: str, name: str, episodes: int, r
             left = await jellyfin_fix.broken(session, series_id)
         before = {e["Id"]: e.get("Etag") for e in left}
         if left:
-            for item_id in [e["Id"] for e in left] if await jellyfin.is_identified(series_id) else [series_id]:
+            for item_id in list(before) if await jellyfin.is_identified(series_id) else [series_id]:
                 await jellyfin.replace_metadata(item_id)
             await until(read_again)
             # an episode no site knows lost its number to the replace: it comes back from the file's name
@@ -585,6 +585,7 @@ async def fix_jellyfin_show(context, series_id: str, name: str, episodes: int, r
                 if jellyfin_fix.no_numbers(e):
                     await jellyfin.fill_metadata(e["Id"])
             await until(numbered)
+            await until(lambda: jellyfin.is_identified(series_id))
         if not await no_season_unknown():
             await jellyfin.refresh_library(series_id)
             await until(no_season_unknown)

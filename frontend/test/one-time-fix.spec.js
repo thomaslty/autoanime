@@ -32,6 +32,7 @@ test("a finished repair says Done, with its count and time", async ({ page }) =>
   const card = await open(page, { ...FIX, state: "done", shows: 12, episodes: 80, doneEpisodes: 80, finishedAt: "2026-12-30T14:05:00+00:00", brokenEpisodes: 0, brokenShows: 0, untitledEpisodes: 24 })
   await expect(card).toContainText("Done")
   await expect(card).toContainText("24 of AutoAnime's episodes show their file name")
+  await expect(card.getByTestId("one-time-fix-look")).toBeVisible()
   await expect(card).toContainText("80 episodes of 12 shows fixed")
   await page.screenshot({ path: "test/screenshots/one-time-fix-done.png" })
 })
