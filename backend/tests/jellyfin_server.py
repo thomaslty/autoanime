@@ -40,7 +40,7 @@ class JellyfinServer:
                          "RefreshStatus": server.status[ANIME], "RefreshProgress": None},
                         {"Name": "Movies", "ItemId": MOVIES, "CollectionType": "movies", "Locations": ["/data/movies"],
                          "RefreshStatus": server.status[MOVIES], "RefreshProgress": None}])
-                parts = self.path.split("/")
+                parts = self.path.split("?")[0].split("/")
                 if method == "POST" and len(parts) == 4 and parts[1] == "Items" and parts[3] == "Refresh":
                     return self._reply(204 if parts[2] in server.status else 404)
                 return self._reply(404)
@@ -62,7 +62,7 @@ class JellyfinServer:
         return f"http://127.0.0.1:{self.httpd.server_port}"
 
     def refreshes(self, library_id: str = ANIME) -> int:
-        return sum(1 for m, p, _ in self.calls if m == "POST" and p == f"/Items/{library_id}/Refresh")
+        return sum(1 for m, p, _ in self.calls if m == "POST" and p.split("?")[0] == f"/Items/{library_id}/Refresh")
 
     def close(self):
         self.httpd.shutdown()

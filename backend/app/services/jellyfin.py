@@ -64,5 +64,6 @@ async def libraries() -> list[dict]:
 
 
 async def refresh_library(library_id: str) -> None:
-    """Jellyfin queues a second call behind a running scan of the same library; it never cancels it."""
-    await _call("POST", f"/Items/{library_id}/Refresh")
+    """Jellyfin queues a second call behind a running scan of the same library; it never cancels it. The two modes are
+    those of its own scan: without them it adds a new file and reads nothing about it, so the episode has no season."""
+    await _call("POST", f"/Items/{library_id}/Refresh?metadataRefreshMode=Default&imageRefreshMode=Default")
