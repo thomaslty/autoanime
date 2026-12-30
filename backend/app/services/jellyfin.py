@@ -63,6 +63,24 @@ async def libraries() -> list[dict]:
              "refreshStatus": f.get("RefreshStatus")} for f in _json(await _call("GET", "/Library/VirtualFolders"))]
 
 
+async def items(parent_id: str, item_type: str) -> list[dict]:
+    """Every "Episode", "Season" or "Series" below a library or a show, with its path."""
+    r = await _call("GET", f"/Items?ParentId={parent_id}&IncludeItemTypes={item_type}&Recursive=true&Fields=Path"
+                           "&EnableImages=false&EnableUserData=false")
+    return _json(r).get("Items", [])
+
+
+async def is_identified(series_id: str) -> bool:
+    """False for a show Jellyfin found on no metadata site: it has no name but its folder's."""
+    found = _json(await _call("GET", f"/Items?Ids={series_id}&Fields=ProviderIds")).get("Items", [])
+    return bool(found and found[0].get("ProviderIds"))
+
+
+async def replace_metadata(item_id: str) -> None:
+    """Jellyfin's Refresh metadata → Replace all metadata, for one episode, or a show with every episode in it."""
+    await _call("POST", f"/Items/{item_id}/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=FullRefresh&replaceAllMetadata=true")
+
+
 async def refresh_library(library_id: str) -> None:
     """Jellyfin queues a second call behind a running scan of the same library; it never cancels it. The two modes are
     those of its own scan: without them it adds a new file and reads nothing about it, so the episode has no season."""
