@@ -556,11 +556,16 @@ async def fix_jellyfin_show(context, series_id: str, name: str, episodes: int, r
                 raise NotRepaired()
             await asyncio.sleep(FIX_LOOK_SECONDS)
 
-    async def read_again() -> bool:
-        """Every one has its numbers and a title, or Jellyfin has saved it anew and no site has a title for it."""
+    async def still_broken() -> list[dict]:
         async with SessionLocal() as session:
-            return all(not jellyfin_fix.no_numbers(e) and e["Id"] in before and e.get("Etag") != before[e["Id"]]
-                       for e in await jellyfin_fix.broken(session, series_id))
+            return await jellyfin_fix.broken(session, series_id)
+
+    async def read_again() -> bool:
+        """Every one is right, or Jellyfin has saved it anew and no site has a title for it."""
+        return all(e.get("Etag") != before.get(e["Id"]) for e in await still_broken())
+
+    async def numbered() -> bool:
+        return not any(jellyfin_fix.no_numbers(e) for e in await still_broken())
 
     async def no_season_unknown() -> bool:
         if any(e.get("ParentIndexNumber") is None for e in await jellyfin.items(series_id, "Episode")):
@@ -575,6 +580,11 @@ async def fix_jellyfin_show(context, series_id: str, name: str, episodes: int, r
             for item_id in [e["Id"] for e in left] if await jellyfin.is_identified(series_id) else [series_id]:
                 await jellyfin.replace_metadata(item_id)
             await until(read_again)
+            # an episode no site knows lost its number to the replace: it comes back from the file's name
+            for e in await still_broken():
+                if jellyfin_fix.no_numbers(e):
+                    await jellyfin.fill_metadata(e["Id"])
+            await until(numbered)
         if not await no_season_unknown():
             await jellyfin.refresh_library(series_id)
             await until(no_season_unknown)

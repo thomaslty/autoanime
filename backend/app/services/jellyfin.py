@@ -81,6 +81,11 @@ async def replace_metadata(item_id: str) -> None:
     await _call("POST", f"/Items/{item_id}/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=FullRefresh&replaceAllMetadata=true")
 
 
+async def fill_metadata(item_id: str) -> None:
+    """Jellyfin's Refresh metadata → Search for missing metadata: an empty number comes from the file's name, nothing goes."""
+    await _call("POST", f"/Items/{item_id}/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=Default")
+
+
 async def refresh_library(library_id: str) -> None:
     """Jellyfin queues a second call behind a running scan of the same library; it never cancels it. The two modes are
     those of its own scan: without them it adds a new file and reads nothing about it, so the episode has no season."""

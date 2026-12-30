@@ -173,6 +173,17 @@ async def test_an_episode_no_site_has_a_title_for_counts_as_read_again(api, jf):
     assert len(list(await queue.proc_app.job_manager.list_jobs_async(task="fix_jellyfin_show"))) == 1
 
 
+async def test_an_episode_of_a_season_no_site_knows_keeps_its_number(api, jf):
+    """Jellyfin's Replace all metadata takes the episode number away when no site knows the episode."""
+    await nia(jf)
+    jf.titles["nia10"] = jf.titles["nia12"] = (1, None, None)
+    await api.post(f"{FIXES}/jellyfin")
+    await work()
+    fix = await one(api)
+    assert (fix["state"], fix["brokenEpisodes"], fix["untitledEpisodes"]) == ("done", 0, 2)
+    assert [(jf.items[i]["ParentIndexNumber"], jf.items[i]["IndexNumber"]) for i in ("nia10", "nia12")] == [(1, 10), (1, 12)]
+
+
 async def test_an_episode_that_loses_its_season_after_the_fix_counts_as_broken_again(api, jf):
     await nia(jf)
     await api.post(f"{FIXES}/jellyfin")

@@ -1,6 +1,7 @@
 """A small Jellyfin for tests: /System/Info, /Library/VirtualFolders, /Items and /Items/{id}/Refresh, with its API key
 checked the way 10.11 does it, every call recorded with its method, path and Authorization header."""
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -95,11 +96,14 @@ class JellyfinServer:
                 if e["Id"] in self.titles:
                     e["ParentIndexNumber"], e["IndexNumber"], title = self.titles[e["Id"]]
                     e["Name"], e["Etag"] = title or e["Name"], e["Etag"] + "1"  # a new Etag with every save
+        elif query["metadataRefreshMode"] == ["FullRefresh"]:  # the numbers come from the file's name, nothing is taken away
+            numbers = re.search(r"S(\d+)E(\d+)", item["Path"])
+            item["ParentIndexNumber"], item["IndexNumber"] = int(numbers[1]), int(numbers[2])
         if item["Type"] == "Series" and all(e["ParentIndexNumber"] is not None for e in mine):
             self.items.pop(f"{item_id}-unknown", None)
 
     def full_refreshes(self) -> list[str]:
-        return [p.split("/")[2] for m, p, _ in self.calls if m == "POST" and "FullRefresh" in p]
+        return [p.split("/")[2] for m, p, _ in self.calls if m == "POST" and "replaceAllMetadata=true" in p]
 
     @property
     def url(self) -> str:
