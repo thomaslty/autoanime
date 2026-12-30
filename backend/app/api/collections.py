@@ -146,7 +146,7 @@ def _library_path(d: Loaded, f: CollectionFile, plan: str) -> str | None:
     if ep is None:
         return None
     ext = Path(f.path).suffix if plan == "none" else ".mp4"
-    return str(library.episode_path(d.anime.library_folder, d.season.season_number, [ep.episode_number], [ep.title],
+    return str(library.episode_path(d.anime.library_folder, d.anime.name_en, d.season.season_number, [ep.episode_number], [ep.title],
                                     library.quality_of(d.release.title), ext))
 
 

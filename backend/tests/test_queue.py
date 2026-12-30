@@ -359,7 +359,7 @@ async def sonarr_then_track(stack, tmp_path, monkeypatch, sonarr_files: set[int]
     s = get_settings()
     folder = s.library_dir / SHOW_FOLDER
     tv = [TvdbEpisode(1, n, f"Episode {n}", date(2026, 1, 4) + timedelta(days=7 * (n - 1))) for n in range(1, 13)]
-    names = {n: library.episode_path(str(folder), 1, [n], [f"Episode {n}"], library.quality_of(ani(n)), ".mp4") for n in range(1, 13)}
+    names = {n: library.episode_path(str(folder), None, 1, [n], [f"Episode {n}"], library.quality_of(ani(n)), ".mp4") for n in range(1, 13)}
     before = {}
     for n in sorted(on_disk):
         names[n].parent.mkdir(parents=True, exist_ok=True)

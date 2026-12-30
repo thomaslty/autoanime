@@ -76,7 +76,7 @@ def test_filter_without_ep_is_refused():
         titles.filter_to_regex("[ANi] 太空船 [1080P]")
 
 
-def test_v2_and_quality_source():
+def test_v2_and_quality():
     assert titles.parse("[LoliHouse] Kusuriya no Hitorigoto - 37v2 [WebRip 1080p HEVC-10bit AAC]").version == 2
-    assert titles.quality_source("[ANi] x - 09 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]") == "WEBDL"
-    assert titles.quality_source("[LoliHouse] x - 09 [WebRip 1080p HEVC-10bit AAC]") == "WEBRip"
+    assert titles.quality("[ANi] x - 09 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]") == "WEBDL-1080p"
+    assert titles.quality("[LoliHouse] x - 09 [WebRip 1080p HEVC-10bit AAC]") == "WEBRip-1080p"

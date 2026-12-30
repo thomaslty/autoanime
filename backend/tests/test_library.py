@@ -19,7 +19,7 @@ def media(tmp_path, monkeypatch):
 
 def test_frieren_name_matches_the_server_library_byte_for_byte():
     folder = "/media/" + library.folder_name("Frieren: Beyond Journey's End", 2023, 424536, 209867)
-    path = library.episode_path(folder, 1, [1], ["The Journey's End"], "HDTV-1080p", ".mp4")
+    path = library.episode_path(folder, None, 1, [1], ["The Journey's End"], "HDTV-1080p", ".mp4")
     assert str(path) == ("/media/Frieren - Beyond Journey's End (2023) [tvdb-424536]/Season 01/"
                          "Frieren - Beyond Journey's End - S01E01 - The Journey's End HDTV-1080p.mp4")
 
@@ -31,16 +31,79 @@ def test_sonarr_character_rules():
 
 def test_specials_multi_episode_and_missing_title():
     folder = "/media/Oshi no Ko (2023) [tvdb-421069]"
-    assert library.episode_path(folder, 0, [8, 9], ["Part 1", "Part 2"], "WEBDL-1080p", ".MKV").name == \
-        "Oshi no Ko - S00E08-E09 - Part 1 + Part 2 WEBDL-1080p.mkv"
-    assert library.episode_path(folder, 2, [3], [None], "WEBDL-1080p", ".mp4").parent.name == "Season 02"
-    assert library.episode_path(folder, 2, [3], [None], "WEBDL-1080p", ".mp4").name == "Oshi no Ko - S02E03 - TBA WEBDL-1080p.mp4"
+    assert library.episode_path(folder, None, 0, [8, 9], ["Part 1", "Part 2"], "WEBDL-1080p", ".MKV").name == \
+        "Oshi no Ko - S00E08-E09 - Part 1 + Part 2 WEBDL-1080p.MKV"
+    assert library.episode_path(folder, None, 2, [3], [None], "WEBDL-1080p", ".mp4").parent.name == "Season 02"
+    assert library.episode_path(folder, None, 2, [3], [None], "WEBDL-1080p", ".mp4").name == "Oshi no Ko - S02E03 - TBA WEBDL-1080p.mp4"
 
 
 def test_quality_from_release_titles():
     assert library.quality_of("[ANi]  轉生哥布林有問題嗎？ - 08 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]") == "WEBDL-1080p"
     assert library.quality_of("[LoliHouse] Kusuriya no Hitorigoto - 37v2 [WebRip 1080p HEVC-10bit AAC]") == "WEBRip-1080p v2"
     assert library.quality_of("[桜都字幕组] 无职转生 第三季 [12][1080P][繁体内嵌]") == "HDTV-1080p"
+
+
+@pytest.mark.parametrize("title, quality", [
+    ("[Group] Show - 05 [DVDRip 480p x264]", "DVD"),
+    ("[Group] Show - 05 [BDRip 480p]", "Bluray-480p"),
+    ("[Group] Show - 05 [BD 1080p HEVC]", "Bluray-1080p"),
+    ("[Group] Show - 05 [BD 480p]", "Bluray-480p"),
+    ("[Group] Show - 05 [BluRay 1080p Remux]", "Bluray-1080p Remux"),
+    ("[Group] Show - 05 [BDRip 1080p Remux]", "Bluray-1080p"),
+    ("[Group] Show - 05 [480p]", "SDTV"),
+    ("[Group] Show - 05 [576p]", "SDTV"),
+    ("[Group] Show - 05 [WebRip 480p]", "WEBRip-480p"),
+    ("[Group] Show - 05 [WEB 1080p]", "WEBDL-1080p"),
+    ("[Group] Show - 05 [1440p]", "HDTV-1080p"),
+    ("[Group] Show - 05v3 [WebRip 1080p]", "WEBRip-1080p v3"),
+    ("[Group] Show - 05 [1080p] Proper", "HDTV-1080p v2"),
+    ("[Group] Show - 05v2 [1080p] Proper", "HDTV-1080p v3"),
+    ("[Group] Show - 05 [WEB-DL 1080p] REPACK", "WEBDL-1080p v2"),
+    ("[Group] Show - 05 (CR 1920x1080 AVC AAC MKV)", "HDTV-1080p"),
+])
+def test_quality_equals_the_one_sonarr_gives(title, quality):
+    """What Sonarr 4.0.17's GET /api/v3/parse answers for each title."""
+    assert library.quality_of(title) == quality
+
+
+def test_a_title_with_no_resolution_counts_as_1080p():
+    assert library.quality_of("[Group] Show - 05 [WebRip HEVC]") == "WEBRip-1080p"
+    assert library.quality_of("[Group] Show - 05 [HEVC AAC]") == "HDTV-1080p"
+
+
+@pytest.mark.parametrize("folder, show, season, numbers, episodes, name", [
+    ("FX Fighter Kurumi-chan (2026) [tvdb-472962]", "FX Fighter Kurumi-chan", 1, [1], ["What's Forex?"],
+     "FX Fighter Kurumi-chan - S01E01 - What's Forex HDTV-1080p.mp4"),
+    ("The Eminence in Shadow (2022) [tvdb-415188]", "The Eminence in Shadow", 1, [5], ["I Am..."],
+     "The Eminence in Shadow - S01E05 - I Am HDTV-1080p.mp4"),
+    ("The Kingdoms of Ruin (2023) [tvdb-430047]", "The Kingdoms of Ruin", 1, [7], ["Stand by him. Stand by her."],
+     "The Kingdoms of Ruin - S01E07 - Stand by him. Stand by her HDTV-1080p.mp4"),
+    ("NieR-Automata Ver1.1a (2023) [tvdb-416998]", "NieR:Automata Ver1.1a", 1, [8], ["aji wo [K]utta ?"],
+     "NieR-Automata Ver1.1a - S01E08 - aji wo [K]utta HDTV-1080p.mp4"),
+    ("Bang Brave Bang Bravern (2024) [tvdb-435466]", "Brave Bang Bravern!", 1, [1], ["Pilot"],
+     "Brave Bang Bravern! - S01E01 - Pilot HDTV-1080p.mp4"),
+    ("The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life (2026) [tvdb-1]",
+     "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life", 1, [4],
+     ["There’s Something I’ve Learned From Ending Up Naked Twice... When You’re Naked, You Get Bitten Twice."],
+     "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life - S01E04 - There’s Something I’ve Learned From "
+     "Ending Up Naked Twice. When You’re Naked, You Get Bitten Twice HDTV-1080p.mp4"),
+    ("Show (2026) [tvdb-1]", "Show", 1, [1, 2, 3], ["The War (1)", "The War (2)", "The War (3)"],
+     "Show - S01E01-E03 - The War HDTV-1080p.mp4"),
+    ("Con (2026) [tvdb-1]", "con. man", 1, [1], ["Pilot"], "con_ man - S01E01 - Pilot HDTV-1080p.mp4"),
+])
+def test_names_equal_the_ones_sonarr_gives(folder, show, season, numbers, episodes, name):
+    """Real names from sonarr-anime's own files and rename preview (4.0.17); the last two by its FileNameBuilder.cs."""
+    assert library.episode_path(f"/media/{folder}", show, season, numbers, episodes, "HDTV-1080p", ".mp4").name == name
+
+
+def test_a_show_with_no_name_in_latin_letters_keeps_its_folders_title():
+    assert library.episode_path("/media/Yuusha Party no Kaikeishi (2026) [tvdb-1]", "勇者パーティーの会計士", 1, [1], ["Pilot"],
+                                "HDTV-1080p", ".mp4").name == "Yuusha Party no Kaikeishi - S01E01 - Pilot HDTV-1080p.mp4"
+
+
+def test_folder_names_equal_the_ones_sonarr_gives():
+    assert library.folder_name("NieR:Automata Ver1.1a", 2023, 416998, 1) == "NieR-Automata Ver1.1a (2023) [tvdb-416998]"
+    assert library.folder_name("Ikebukuro West Gate Park (2020)", 2020, 381769, 1) == "Ikebukuro West Gate Park (2020) [tvdb-381769]"
 
 
 def test_imported_folder_keeps_its_name():
@@ -50,7 +113,7 @@ def test_imported_folder_keeps_its_name():
 def test_copy_in_writes_the_file_with_its_size_even_at_255_bytes(media, tmp_path):
     src = tmp_path / "dl.mp4"
     src.write_bytes(b"x" * 4096)
-    name = library.episode_path("/media/Show (2026) [tvdb-1]", 1, [1], ["x" * 300], "WEBDL-1080p", ".mp4").name
+    name = library.episode_path("/media/Show (2026) [tvdb-1]", None, 1, [1], ["x" * 300], "WEBDL-1080p", ".mp4").name
     assert len(name.encode()) == 255
     dest = media / "Show (2026) [tvdb-1]" / "Season 01" / name
     assert library.copy_in(src, dest) == 4096
@@ -80,7 +143,7 @@ def test_pick_video_takes_the_largest_video():
 def test_a_long_episode_title_is_shortened_so_the_file_name_fits_255_bytes():
     folder = "/media/I Was Reincarnated as the 7th Prince so I Can Take My Time Perfecting My Magical Ability (2024) [tvdb-433082]"
     title = "Everyone Knows What It's Like When Nothing Goes Right, but What Do I Do When That Happens! Why, It's Obvious! I Run and Scream My Head Off! (Part 1)"
-    name = library.episode_path(folder, 1, [1], [title], "WEBDL-1080p", ".mp4").name
+    name = library.episode_path(folder, None, 1, [1], [title], "WEBDL-1080p", ".mp4").name
     assert len(name.encode()) <= 255
     assert name.startswith("I Was Reincarnated as the 7th Prince so I Can Take My Time Perfecting My Magical Ability - S01E01 - Everyone Knows")
     assert name.endswith("... WEBDL-1080p.mp4")

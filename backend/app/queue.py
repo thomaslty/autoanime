@@ -228,7 +228,7 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
         if reason := await storage.probe_media(session):
             await storage.report("media", reason)
             raise await _waits_for(context, library.LibraryUnreachable(reason))
-        dest = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title],
+        dest = library.episode_path(anime.library_folder, anime.name_en, season.season_number, [ep.episode_number], [ep.title],
                                     library.quality_of(release.title), source.suffix)
         state = ep.anime_episode_state_code
         log.debug("import ep %s: %s → %s", ep.id, source, dest)

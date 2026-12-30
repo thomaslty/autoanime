@@ -185,7 +185,7 @@ async def test_the_finder_on_a_tracked_season_asks_no_outside_site(api, session,
 async def in_library_as_tba(session, media, anime, season, ep9):
     folder = media / FOLDER_NAME
     anime.library_folder = str(folder)
-    old = library.episode_path(str(folder), 1, [9], [None], library.quality_of(RELEASE), ".mp4")
+    old = library.episode_path(str(folder), None, 1, [9], [None], library.quality_of(RELEASE), ".mp4")
     old.parent.mkdir(parents=True)
     old.write_bytes(b"x" * 100)
     rel = AnimeSeasonRelease(anime_season_id=season.id, release_source_code="rss", title=RELEASE, info_hash="a" * 40,
