@@ -184,17 +184,76 @@ def parse(title: str) -> ParsedTitle:
     return p
 
 
-def quality_source(title: str) -> str:
-    """Sonarr's source name from a release title."""
-    if re.search(r"web-?dl", title, re.I):
-        return "WEBDL"
-    if re.search(r"web-?rip", title, re.I):
-        return "WEBRip"
-    if re.search(r"blu-?ray|bdrip|\bbd\b", title, re.I):
-        return "Bluray"
-    if re.search(r"\bweb\b|baha|crunchyroll|\bcr\b|netflix|viutv", title, re.I):
-        return "WEBDL"
-    return "HDTV"
+# --- the quality in a file name ---------------------------------------------------------
+# Sonarr 4.0.17's QualityParser.cs, regex by regex. The last source in the title wins.
+
+SOURCE = re.compile(r"""\b(?:
+    (?P<bluray>BluRay|Blu-Ray|HD-?DVD|BDMux|BD(?!$))|
+    (?P<webdl>WEB[-_. ]DL(?:mux)?|WEBDL|AmazonHD|AmazonSD|iTunesHD|MaxdomeHD|NetflixU?HD|WebHD|HBOMaxHD|DisneyHD
+        |[. ]WEB[. ](?:[xh][ .]?26[45]|AVC|HEVC|DDP?5[. ]1)|[. ](?-i:WEB)$|(?:720|1080|2160)p[-. ]WEB[-. ]
+        |[-. ]WEB[-. ](?:720|1080|2160)p|\b\s/\sWEB\s/\s\b|(?:AMZN|NF|DP)[. -]WEB[. -](?!Rip))|
+    (?P<webrip>WebRip|Web-Rip|WEBMux)|
+    (?P<hdtv>HDTV)|
+    (?P<bdrip>BDRip|BDLight|BRRip)|
+    (?P<dvd>DVD|DVDRip|NTSC|PAL|xvidvd)|
+    (?P<sdtv>WS[-_. ]DSR|DSR|PDTV|SDTV|TVRip)
+    )(?:\b|$|[ .])""", re.I | re.X)
+HEIGHT = re.compile(r"\b(?:(?P<h360>360p)|(?P<h480>480p|480i|640x480|848x480)|(?P<h540>540p)|(?P<h576>576p)|(?P<h720>720p|1280x720|960p)"
+                    r"|(?P<h1080>1080p|1920x1080|1440p|FHD|1080i|4kto1080p)"
+                    r"|(?P<h2160>2160p|3840x2160|4k[-_. ](?:UHD|HEVC|BD|H265)|(?:UHD|HEVC|BD|H265)[-_. ]4k))\b", re.I)
+HEIGHT_4K = re.compile(r"\bUHD\b|\[4K\]", re.I)
+RAW_HD = re.compile(r"\bRaw[-_. ]?HD\b", re.I)
+MPEG2 = re.compile(r"\bMPEG[-_. ]?2\b")
+OLD_CODEC = re.compile(r"\b(?:Xvid|divx)\b", re.I)
+REMUX = re.compile(r"(?:[_. ]|\d{4}p-|\bHybrid-)(?:(?:BD|UHD)[-_. ]?)?Remux\b|(?:(?:BD|UHD)[-_. ]?)?Remux[_. ]\d{4}p", re.I)
+ANIME_BLURAY = re.compile(r"bd(?:720|1080|2160)|(?<=[-_. (\[])bd(?=[-_. )\]])", re.I)
+ANIME_WEB = re.compile(r"\[WEB\]|[\[(]WEB[ .]", re.I)
+REVISION = re.compile(r"\d[-._ ]?v(\d)[-._ ]|\[v(\d)\]|repack(\d)|rerip(\d)|(?:480|576|720|1080|2160)p[._ ]v(\d)", re.I)
+PROPER = re.compile(r"\b(?:proper|repack\d?|rerip\d?)\b", re.I)
+
+
+def quality(title: str) -> str:
+    """The quality Sonarr writes in a file name for this release: `WEBRip-1080p v2`. A title with no resolution counts as
+    1080p, where Sonarr would look into the video."""
+    name = title.replace("_", " ").strip()
+    m = REVISION.search(name)
+    version = int(next(g for g in m.groups() if g)) if m else 1
+    if PROPER.search(name):
+        version += 1
+    return _quality(name) + (f" v{version}" if version > 1 else "")
+
+
+def _quality(name: str) -> str:
+    if RAW_HD.search(name):
+        return "Raw-HD"
+    m = HEIGHT.search(name)
+    known = int(m.lastgroup[1:]) if m else 2160 if HEIGHT_4K.search(name) else None
+    height = known or 1080
+    low = height < 720
+    source = next((s.lastgroup for s in reversed(list(SOURCE.finditer(name)))), None)
+    remux = bool(REMUX.search(name))
+    bluray = f"Bluray-{height}p" + (" Remux" if remux and height >= 1080 else "")
+    if source == "bluray":
+        if OLD_CODEC.search(name) or low and height != 576:
+            return "Bluray-480p"
+        return bluray
+    if source in ("webdl", "webrip"):
+        return f"{'WEBDL' if source == 'webdl' else 'WEBRip'}-{480 if low else height}p"
+    if source == "hdtv":
+        return "Raw-HD" if MPEG2.search(name) else "SDTV" if low else f"HDTV-{height}p"
+    if source == "bdrip":
+        return f"Bluray-{480 if low else height}p"
+    if source == "dvd":
+        return "DVD"
+    if source == "sdtv":
+        return f"HDTV-{known}p" if known in (720, 1080) else "SDTV"
+    if remux and known:
+        return "Bluray-480p" if low else bluray
+    if ANIME_BLURAY.search(name):
+        return "DVD" if low else bluray
+    if ANIME_WEB.search(name):
+        return f"WEBDL-{480 if low else height}p"
+    return "SDTV" if low else f"HDTV-{height}p"
 
 
 # --- `:ep:` filters -------------------------------------------------------------------

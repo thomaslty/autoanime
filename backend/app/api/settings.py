@@ -15,7 +15,7 @@ from app.db import get_session
 from app.events import hub
 from app.models import AnimeEpisode, AnimeSeasonRelease, Subgroup
 from app.api.library import ScheduleSyncIn
-from app.services import bangumi, jellyfin, llm, media_tools, schedule, settings_row, storage, subgroups, titles, tmdb
+from app.services import bangumi, jellyfin, jellyfin_fix, llm, media_tools, schedule, settings_row, storage, subgroups, titles, tmdb
 from app.services.engine import engine
 
 router = APIRouter(prefix="/api")
@@ -292,3 +292,18 @@ async def test_jellyfin():
     except jellyfin.JellyfinError as e:
         raise _jellyfin_error(e)
     return {"ok": True, **info, "latencyMs": int((time.monotonic() - started) * 1000)}
+
+
+@router.get("/settings/one-time-fixes")
+async def one_time_fixes(session: AsyncSession = Depends(get_session)):
+    return [await jellyfin_fix.status(session)]
+
+
+@router.post("/settings/one-time-fixes/jellyfin")
+async def start_jellyfin_fix(session: AsyncSession = Depends(get_session)):
+    try:
+        return await jellyfin_fix.start(session)
+    except (jellyfin_fix.NotConfigured, jellyfin_fix.NoLibrary) as e:
+        raise ApiError(e.code)
+    except jellyfin.JellyfinError as e:
+        raise _jellyfin_error(e)

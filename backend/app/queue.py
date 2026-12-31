@@ -8,6 +8,7 @@
   import   import_episode(torrent_id)   a finished torrent → the file in /media, named the Sonarr way
   collection read_collection(collection_id)  a Backfill link → its files, tracks and a plan (collections.read)
   import   reload_jellyfin()            the picked Jellyfin library reloads at once; a burst waits for one more
+  import   fix_jellyfin_show(series_id) Settings → One-time fixes: Jellyfin reads a show's broken episodes again
 """
 import asyncio
 import functools
@@ -39,7 +40,7 @@ from app.models import (
     Torrent,
 )
 from app.services import (
-    catalog, checks, collections, convert, dmhy, jellyfin, library, matcher, media, pipeline, settings_row, storage, subgroups, tmdb,
+    catalog, checks, collections, convert, dmhy, jellyfin, jellyfin_fix, library, matcher, media, pipeline, settings_row, storage, subgroups, tmdb,
     tvdb, zhconvert,
 )
 from app.services.engine import engine
@@ -228,7 +229,7 @@ async def import_episode(context, torrent_id: int, episode_id: int | None = None
         if reason := await storage.probe_media(session):
             await storage.report("media", reason)
             raise await _waits_for(context, library.LibraryUnreachable(reason))
-        dest = library.episode_path(anime.library_folder, season.season_number, [ep.episode_number], [ep.title],
+        dest = library.episode_path(anime.library_folder, anime.name_en, season.season_number, [ep.episode_number], [ep.title],
                                     library.quality_of(release.title), source.suffix)
         state = ep.anime_episode_state_code
         log.debug("import ep %s: %s → %s", ep.id, source, dest)
@@ -532,6 +533,67 @@ async def reload_jellyfin(context) -> None:
         raise
     last_jellyfin_reload = time.monotonic()
     log.info("Jellyfin library reload sent")
+
+
+FIX_LOOK_SECONDS = 2  # between looks at a show Jellyfin repairs
+FIX_LIMIT_SECONDS = 300  # then the show counts as not repaired and the next one goes
+
+
+class NotRepaired(Exception):
+    code = "jellyfin_not_repaired"
+
+
+@proc_app.task(name="fix_jellyfin_show", queue="import", retry=JELLYFIN_RETRY, pass_context=True)
+@announced
+async def fix_jellyfin_show(context, series_id: str, name: str, episodes: int, run: str) -> None:
+    """Settings → One-time fixes: Jellyfin reads one show's broken episodes again. In a show it knows, only those, so what
+    you edited on the others stays. Season Unknown goes with a plain refresh of the show, sent once the episodes are right:
+    sent earlier it can stay."""
+    async def until(done) -> None:
+        end = time.monotonic() + FIX_LIMIT_SECONDS
+        while not await done():
+            if time.monotonic() > end:
+                raise NotRepaired()
+            await asyncio.sleep(FIX_LOOK_SECONDS)
+
+    async def still_broken() -> list[dict]:
+        async with SessionLocal() as session:
+            return await jellyfin_fix.broken(session, series_id)
+
+    async def read_again() -> bool:
+        """Every one is right, or Jellyfin has saved it anew and no site has a title for it."""
+        return all(e.get("Etag") != before.get(e["Id"]) for e in await still_broken())
+
+    async def numbered() -> bool:
+        return not any(jellyfin_fix.no_numbers(e) for e in await still_broken())
+
+    async def no_season_unknown() -> bool:
+        if any(e.get("ParentIndexNumber") is None for e in await jellyfin.items(series_id, "Episode")):
+            return True  # a file AutoAnime did not make sits in it
+        return all(s.get("IndexNumber") is not None for s in await jellyfin.items(series_id, "Season"))
+
+    try:
+        async with SessionLocal() as session:
+            left = await jellyfin_fix.broken(session, series_id)
+        before = {e["Id"]: e.get("Etag") for e in left}
+        if left:
+            for item_id in list(before) if await jellyfin.is_identified(series_id) else [series_id]:
+                await jellyfin.replace_metadata(item_id)
+            await until(read_again)
+            # an episode no site knows lost its number to the replace: it comes back from the file's name
+            for e in await still_broken():
+                if jellyfin_fix.no_numbers(e):
+                    await jellyfin.fill_metadata(e["Id"])
+            await until(numbered)
+            await until(lambda: jellyfin.is_identified(series_id))
+        if not await no_season_unknown():
+            await jellyfin.refresh_library(series_id)
+            await until(no_season_unknown)
+    except (jellyfin.JellyfinError, NotRepaired) as e:
+        _remember_error(context, e.code, status=getattr(e, "status", None))
+        log.warning("one-time fix: %s not repaired in Jellyfin: %s", name, e.code)
+        raise
+    log.info("one-time fix: %s repaired in Jellyfin, %d episodes", name, episodes)
 
 
 # --- periodic ticks -------------------------------------------------------------------

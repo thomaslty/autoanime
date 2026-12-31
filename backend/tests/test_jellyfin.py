@@ -26,8 +26,15 @@ def free_port() -> int:
 
 async def test_the_key_goes_in_the_header_never_the_address(jf):
     await jellyfin.refresh_library(ANIME)
-    assert jf.calls == [("POST", f"/Items/{ANIME}/Refresh", f'MediaBrowser Token="{KEY}"')]
-    assert KEY not in jf.calls[0][1]
+    [(method, path, header)] = jf.calls
+    assert method == "POST" and path.split("?")[0] == f"/Items/{ANIME}/Refresh" and header == f'MediaBrowser Token="{KEY}"'
+    assert KEY not in path
+
+
+async def test_the_reload_asks_jellyfin_to_read_new_files(jf):
+    """With no mode Jellyfin 10.11 adds a new file and reads nothing about it: the episode lands under Season Unknown."""
+    await jellyfin.refresh_library(ANIME)
+    assert jf.calls[0][1] == f"/Items/{ANIME}/Refresh?metadataRefreshMode=Default&imageRefreshMode=Default"
 
 
 async def test_server_info_gives_the_name_and_version(jf):

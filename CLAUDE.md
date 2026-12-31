@@ -71,7 +71,7 @@ cd frontend && npx shadcn@latest add <component-name>
 ### Backend (`backend/app/`)
 
 - `api/` — one router per screen (`library.py`, `schedule.py`, `downloads.py`, `settings.py`, `system.py`), plus `images.py` (`GET /api/images/{bangumi|tmdb}/…`: covers and posters from `/data/images`); `shapes.py` builds the JSON the screens read (camelCase). Errors are `{code, detail}` via `ApiError`.
-- `services/` — `dmhy` (RSS fetch and parse), `titles` (release title parsing, the `:ep:` filter), `tmdb`, `tvdb`, `bangumi`, `images` (download a cover or poster once, keep it as WebP), `jellyfin` (library list, test, one-library reload), `catalog` (shows and episodes; `refresh_anime` brings one up to date), `finder` (builds a season's RSS link from your subgroup list), `matcher` (releases → the one chosen release per episode), `engine` (libtorrent in a thread), `downloads` (engine ↔ database), `library` (Sonarr naming, copy into `/media`), `migration` (first-start import), `llm` (optional checker).
+- `services/` — `dmhy` (RSS fetch and parse), `titles` (release title parsing, the `:ep:` filter), `tmdb`, `tvdb`, `bangumi`, `images` (download a cover or poster once, keep it as WebP), `jellyfin` (library list, test, one-library reload), `jellyfin_fix` (the one-time fix for episodes Jellyfin could not read), `catalog` (shows and episodes; `refresh_anime` brings one up to date), `finder` (builds a season's RSS link from your subgroup list), `matcher` (releases → the one chosen release per episode), `engine` (libtorrent in a thread), `downloads` (engine ↔ database), `library` (Sonarr naming, copy into `/media`), `migration` (first-start import), `llm` (optional checker).
 - `queue.py` — Procrastinate queues, jobs stored in Postgres:
 
 | Queue / task | Does |
@@ -82,6 +82,7 @@ cd frontend && npx shadcn@latest add <component-name>
 | import · `import_episode(torrent_id)` | the finished file → `/media`, Sonarr name |
 | `tick_feeds` (1 min), `tick_aired` (10 min), `tick_seeding` (1 min), `tick_library` (15 min) | periodic |
 | import · `reload_jellyfin` | the picked Jellyfin library, at once after an import; later imports join one waiting job, sent when Jellyfin is idle and `JELLYFIN_RELOAD_GAP_SECONDS` (30) passed |
+| import · `fix_jellyfin_show(series_id)` | Settings → One-time fixes: Jellyfin reads one show's broken episodes again (`services/jellyfin_fix.py`) |
 | `tick_metadata` (1 h) | ≤ 20 shows not ended and fetched over 12 h ago: titles, dates, names again; a `TBA` file the app named gets its title |
 
 - `main.py` — lifespan: Alembic upgrade + `seed.sql`, first-start migration, engine, worker; serves `frontend/dist`.

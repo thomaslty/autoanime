@@ -177,6 +177,8 @@ export const testTmdbKey = () => post("/api/settings/test-tmdb")
 export const testJellyfin = () => post("/api/settings/test-jellyfin")
 export const testMediaTools = () => post("/api/settings/test-media")
 export const getJellyfinLibraries = () => get("/api/settings/jellyfin-libraries")
+export const getOneTimeFixes = () => get("/api/settings/one-time-fixes")
+export const startJellyfinFix = () => post("/api/settings/one-time-fixes/jellyfin")
 export const checkPath = (path) => post("/api/settings/check-path", { path })
 
 export const listSubgroups = () => get("/api/subgroups")

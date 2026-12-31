@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import {
   AlertTriangle, ArrowDown, ArrowUp, Bot, CalendarDays, Check, CheckCircle2, Cpu, Database, FlaskConical, Folder, Globe, Languages, ListOrdered, Loader2,
-  Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, Tv, WandSparkles, XCircle, Zap,
+  Pencil, Plus, RotateCcw, Save, SlidersHorizontal, Sparkles, Trash2, Tv, WandSparkles, Wrench, XCircle, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -14,8 +14,8 @@ import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
-  checkPath, deleteSubgroup, dropLegacyTables, getJellyfinLibraries, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups,
-  retryMigration, testJellyfin, testLlm, testMediaTools, testScheduleSource, testTmdbKey, updateSettings,
+  checkPath, deleteSubgroup, dropLegacyTables, getJellyfinLibraries, getOneTimeFixes, getSettings, getSystemStatus, listSubgroups, now, reorderSubgroups,
+  retryMigration, startJellyfinFix, testJellyfin, testLlm, testMediaTools, testScheduleSource, testTmdbKey, updateSettings,
 } from "@/api/client"
 import { useApi, useEvents } from "@/hooks/useApi"
 import { useT } from "@/i18n"
@@ -38,6 +38,7 @@ const SECTIONS = [
   { id: "metadata", icon: Globe },
   { id: "schedule", icon: CalendarDays },
   { id: "migration", icon: Database },
+  { id: "fixes", icon: Wrench },
 ]
 
 export function SettingsPage() {
@@ -85,6 +86,7 @@ export function SettingsPage() {
             <MetadataCard settings={settings} />
             <ScheduleSourcesCard />
             <MigrationCard />
+            <OneTimeFixesCard />
           </div>
         </div>
       )}
@@ -806,5 +808,96 @@ function MigrationCard() {
         }}
       />
     </Section>
+  )
+}
+
+/* ---------------- One-time fixes ---------------- */
+
+function OneTimeFixesCard() {
+  const { t } = useT()
+  const { data: fixes, error, reload, setData } = useApi(getOneTimeFixes, [])
+  const running = fixes?.some((f) => f.state === "running")
+  useEvents((e) => {
+    // each show is a job: the bar moves when one starts or ends
+    if (e.type === "job.updated" && running) reload({ quiet: true })
+  })
+  return (
+    <Section id="fixes" icon={Wrench} title={t("settings.section.fixes")} description={t("fixes.desc")}>
+      {error ? (
+        <ErrorState error={error} onRetry={reload} compact />
+      ) : !fixes ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t("fixes.checking")}</p>
+      ) : (
+        fixes.map((f) => <OneTimeFix key={f.id} fix={f} onChange={(next) => setData((all) => all.map((x) => (x.id === next.id ? next : x)))} />)
+      )}
+    </Section>
+  )
+}
+
+function OneTimeFix({ fix, onChange }) {
+  const { t, language } = useT()
+  const toast = useToast()
+  const [starting, setStarting] = useState(false)
+  const running = fix.state === "running"
+  const failed = fix.state === "failed" && fix.brokenEpisodes !== 0
+  const done = fix.state !== "idle" && !running && fix.brokenEpisodes === 0
+  const start = async () => {
+    setStarting(true)
+    try {
+      onChange(await startJellyfinFix())
+    } catch (e) {
+      toast({ variant: "error", title: t(`errors.${e.code || "unknown"}`) })
+    } finally {
+      setStarting(false)
+    }
+  }
+  return (
+    <div className="space-y-2 rounded-lg border p-3" data-testid={`one-time-fix-${fix.id}`}>
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 text-sm font-semibold">{t(`fixes.${fix.id}`)}</p>
+        {running ? (
+          <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium", STEP_BADGE.running)}>
+            <Loader2 className="size-3 animate-spin" />{t("fixes.running")}
+          </span>
+        ) : done ? (
+          <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium", STEP_BADGE.done)}>
+            <Check className="size-3" />{t("fixes.done")}
+          </span>
+        ) : (
+          <Button size="sm" variant="outline" onClick={start} disabled={starting || !fix.brokenEpisodes} data-testid="one-time-fix-start">
+            {starting ? <Loader2 className="animate-spin" /> : <Wrench />}
+            {t(failed ? "fixes.again" : "fixes.start")}
+          </Button>
+        )}
+      </div>
+      {running ? (
+        <>
+          <Progress value={(fix.doneEpisodes / fix.episodes) * 100} className="h-1.5" />
+          <p className="text-xs text-muted-foreground">{t("fixes.progress", { done: fix.doneEpisodes, episodes: fix.episodes, name: fix.current })}</p>
+          <p className="text-xs text-muted-foreground">{t("fixes.close")}</p>
+        </>
+      ) : failed ? (
+        <p className="text-xs text-red-600">{t("fixes.partly", { done: fix.doneEpisodes, episodes: fix.episodes, names: fix.failedShows.join(", ") })}</p>
+      ) : done && fix.state === "done" ? (
+        <p className="text-xs text-muted-foreground">{t("fixes.fixed", { episodes: fix.episodes, shows: fix.shows, at: formatDateTime(fix.finishedAt, language) })}</p>
+      ) : fix.brokenEpisodes === null ? null : (
+        <p className="text-xs text-muted-foreground">
+          {fix.brokenEpisodes ? t("fixes.broken", { episodes: fix.brokenEpisodes, shows: fix.brokenShows }) : t("fixes.nothing")}
+        </p>
+      )}
+      {fix.untitledEpisodes && !running ? (
+        <div className="flex items-center justify-between gap-3">
+          <p className="min-w-0 text-xs text-muted-foreground">{t("fixes.untitled", { n: fix.untitledEpisodes })}</p>
+          {fix.brokenEpisodes === 0 ? (
+            <Button size="xs" variant="ghost" onClick={start} disabled={starting} data-testid="one-time-fix-look">
+              <RotateCcw className={cn(starting && "animate-spin")} />{t("fixes.look")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {fix.error ? (
+        <p className="flex items-center gap-1.5 text-xs text-red-600"><XCircle className="size-3.5" />{t(`errors.${fix.error.code}`, fix.error.detail)}</p>
+      ) : null}
+    </div>
   )
 }

@@ -185,7 +185,7 @@ async def test_the_finder_on_a_tracked_season_asks_no_outside_site(api, session,
 async def in_library_as_tba(session, media, anime, season, ep9):
     folder = media / FOLDER_NAME
     anime.library_folder = str(folder)
-    old = library.episode_path(str(folder), 1, [9], [None], library.quality_of(RELEASE), ".mp4")
+    old = library.episode_path(str(folder), None, 1, [9], [None], library.quality_of(RELEASE), ".mp4")
     old.parent.mkdir(parents=True)
     old.write_bytes(b"x" * 100)
     rel = AnimeSeasonRelease(anime_season_id=season.id, release_source_code="rss", title=RELEASE, info_hash="a" * 40,
@@ -206,6 +206,19 @@ async def test_a_tba_file_is_renamed_when_its_title_arrives(session, sites, medi
     await session.refresh(ep9)
     new = old.with_name(old.name.replace(" - TBA ", " - Sleeping Beauty "))
     assert ep9.file_path == str(new) and new.read_bytes() == b"x" * 100 and not old.exists()
+
+
+async def test_a_tba_file_is_renamed_also_when_the_shows_english_name_changed(session, sites, media):
+    anime, season, ep9 = await tracked(session)
+    old = await in_library_as_tba(session, media, anime, season, ep9)
+    romaji = old.with_name(f"Mezametara Saikyou Soubi - S01E09 - TBA {library.quality_of(RELEASE)}.mp4")  # named before it had one
+    old.rename(romaji)
+    ep9.file_path = str(romaji)
+    await session.commit()
+    sites.episodes[8].title = "Sleeping Beauty"
+    await queue.refresh_due_shows()
+    await session.refresh(ep9)
+    assert ep9.file_path == str(old.with_name(old.name.replace(" - TBA ", " - Sleeping Beauty "))) and not romaji.exists()
 
 
 async def test_a_file_the_app_did_not_name_is_left_alone(session, sites, media):
